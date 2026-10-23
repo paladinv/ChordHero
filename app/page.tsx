@@ -2,74 +2,97 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { useLocale } from "../lib/localeClient";
+import {
+  PRACTICE_STATE_EVENT,
+  buildDailyPracticePlan,
+  emptyPracticePlatformState,
+  ensureDailyPracticePlan,
+  readPracticePlatformState,
+  updatePracticePlatformState,
+  type PracticePlatformState
+} from "../lib/practicePlatform";
 
-type PinnedChart = { id: string; name: string; selectedIds?: unknown[]; pinned?: boolean };
-const CHART_STORAGE_KEY = "chord-hero:chart-builder:v1";
-const dashboardTranslations = {
-  "/practice": ["dailyPlan", "dailyPlanDescription"],
-  "/trainer": ["trainer", "trainerDescription"],
-  "/right-hand": ["rightHand", "rightHandDescription"],
-  "/songs": ["songs", "songCoachDescription"],
-  "/song-builder": ["songBuilder", "songBuilderDescription"],
-  "/library": ["library", "libraryDescription"],
-  "/chords": ["chordChart", "chordChartDescription"],
-  "/about": ["about", "aboutDescription"]
-} as const;
-
-const dashboardCards = [
-  { href: "/practice", symbol: "00" }, { href: "/trainer", symbol: "01" },
-  { href: "/right-hand", symbol: "02" }, { href: "/songs", symbol: "03" },
-  { href: "/song-builder", symbol: "04" }, { href: "/library", symbol: "05" },
-  { href: "/chords", symbol: "06" }, { href: "/about", symbol: "07" }
+const workspaces = [
+  { href: "/practice", title: "Practice", detail: "Trainer and right-hand sessions" },
+  { href: "/song-library", title: "Songs", detail: "Browse, learn, and arrange songs" },
+  { href: "/library", title: "Chords", detail: "Explore shapes and practice voicings" },
+  { href: "/tools", title: "Tools", detail: "Profiles, access, and your data" }
 ];
 
 export default function HomePage() {
-  const { t } = useLocale();
-  const [pinnedCharts, setPinnedCharts] = useState<PinnedChart[]>([]);
+  const [state, setState] = useState<PracticePlatformState>(() => emptyPracticePlatformState());
+
   useEffect(() => {
-    try {
-      const parsed: unknown = JSON.parse(window.localStorage.getItem(CHART_STORAGE_KEY) ?? "[]");
-      if (Array.isArray(parsed)) setPinnedCharts(parsed.flatMap((value) => {
-        if (!value || typeof value !== "object") return [];
-        const chart = value as Partial<PinnedChart>;
-        return chart.pinned === true && typeof chart.id === "string" && typeof chart.name === "string"
-          ? [{ id: chart.id, name: chart.name, selectedIds: Array.isArray(chart.selectedIds) ? chart.selectedIds : [] }]
-          : [];
-      }).slice(0, 6));
-    } catch { setPinnedCharts([]); }
+    ensureDailyPracticePlan();
+    const refresh = () => setState(readPracticePlatformState());
+    refresh();
+    window.addEventListener(PRACTICE_STATE_EVENT, refresh);
+    return () => window.removeEventListener(PRACTICE_STATE_EVENT, refresh);
   }, []);
+
+  const today = buildDailyPracticePlan(state);
+  const done = today.tasks.filter((task) => task.completedAt).length;
+  const nextTask = today.tasks.find((task) => !task.completedAt) ?? today.tasks[0];
+  const lastSession = state.events.at(-1);
+
+  const toggleTask = (taskId: string) => {
+    updatePracticePlatformState((current) => ({
+      ...current,
+      plans: current.plans.map((plan) => plan.date !== today.date ? plan : {
+        ...plan,
+        tasks: plan.tasks.map((task) => task.id !== taskId ? task : {
+          ...task,
+          completedAt: task.completedAt ? undefined : new Date().toISOString()
+        })
+      })
+    }));
+  };
+
   return (
-    <main className="page dashboard-page">
-      <section className="dashboard-hero studio-heading">
+    <main className="page today-dashboard">
+      <section className="today-intro">
         <div>
-          <span className="tag">Chord Hero</span>
-          <h1>{t("homeHeadline")}</h1>
-          <p>
-            {t("homeIntro")}
-          </p>
+          <span className="eyebrow">CHORD HERO · PRACTICE STUDIO</span>
+          <h1>Make today count.</h1>
+          <p>A clear next step for your guitar practice, with the tools close at hand.</p>
         </div>
-        <Link className="dashboard-primary studio-session-note" href="/trainer">
-          <span className="label">{t("homeStart")}</span>
-          <strong>{t("homeOpenTrainer")}</strong>
-          <span>{t("homeTrainerSummary")}</span>
-        </Link>
+        <div className="today-progress" aria-label={`${done} of ${today.tasks.length} practice steps complete`}>
+          <span className="label">TODAY&apos;S PLAN</span>
+          <strong>{done}<span> / {today.tasks.length}</span></strong>
+          <small>steps complete</small>
+        </div>
       </section>
 
-      <section className="dashboard-grid" aria-label="Chord Hero tools">
-        {dashboardCards.map((card) => {
-          const [titleKey, descriptionKey] = dashboardTranslations[card.href as keyof typeof dashboardTranslations];
-          return <Link key={card.href} href={card.href} className="dashboard-card">
-            <span className="dashboard-card-symbol" aria-hidden="true">{card.symbol}</span>
-            <div className="dashboard-card-copy">
-              <h2>{t(titleKey)}</h2>
-              <p>{t(descriptionKey)}</p>
-            </div>
-            <span className="dashboard-card-arrow" aria-hidden="true">›</span>
-          </Link>;
-        })}
+      <section className="today-main-grid" aria-label="Today's practice">
+        <div className="today-next-step">
+          <span className="label">{done === today.tasks.length ? "READY WHEN YOU ARE" : "YOUR NEXT STEP"}</span>
+          <h2>{done === today.tasks.length ? "Keep the momentum going" : nextTask.title}</h2>
+          <p>{done === today.tasks.length ? "Your plan is complete. Choose another focused session." : nextTask.reason}</p>
+          <div className="today-next-actions">
+            <Link className="btn primary" href={done === today.tasks.length ? "/trainer" : nextTask.href}>
+              {done === today.tasks.length ? "Start another session" : "Resume practice"}
+            </Link>
+            {lastSession ? <span>Last session · {lastSession.title}</span> : <span>Short sessions, saved on this device</span>}
+          </div>
+        </div>
+        <div className="today-plan-list">
+          <div className="today-section-heading"><h2>Today&apos;s plan</h2><span>{today.tasks.reduce((sum, task) => sum + task.minutes, 0)} min</span></div>
+          {today.tasks.map((task) => <div className={`today-plan-row ${task.completedAt ? "is-complete" : ""}`} key={task.id}>
+            <label><input type="checkbox" checked={Boolean(task.completedAt)} onChange={() => toggleTask(task.id)} /><span><strong>{task.title}</strong><small>{task.minutes} min · {task.area === "rightHand" ? "Right hand" : task.area === "chords" ? "Chords" : "Songs"}</small></span></label>
+            <Link href={task.href} aria-label={`Start ${task.title}`}>Start <span aria-hidden="true">→</span></Link>
+          </div>)}
+        </div>
       </section>
-      {pinnedCharts.length ? <section className="dashboard-pinned-charts" aria-label="Pinned chord charts"><div><span className="label">Quick rehearsal</span><h2>Pinned chord charts</h2><p>Saved locally in this browser for one-tap access.</p></div><div className="dashboard-pinned-list">{pinnedCharts.map((chart) => <Link key={chart.id} className="dashboard-pinned-card" href={`/chords?chart=${encodeURIComponent(chart.id)}`}><strong>{chart.name}</strong><span>{chart.selectedIds?.length ?? 0} selected cards</span><span aria-hidden="true">›</span></Link>)}</div></section> : null}
+
+      <section className="today-workspaces" aria-labelledby="workspace-heading">
+        <div className="today-section-heading"><div><span className="eyebrow">YOUR WORKSPACES</span><h2 id="workspace-heading">Pick up where you want</h2></div></div>
+        <div className="workspace-link-grid">
+          {workspaces.map((workspace) => <Link href={workspace.href} className="workspace-link" key={workspace.href}>
+            <span><strong>{workspace.title}</strong><small>{workspace.detail}</small></span>
+            <span className="workspace-link-arrow" aria-hidden="true">→</span>
+          </Link>)}
+        </div>
+      </section>
     </main>
   );
 }

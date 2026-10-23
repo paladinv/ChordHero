@@ -15,6 +15,7 @@
     <string name="all">すべて</string>
     <string name="anchor_from">アンカー開始</string>
     <string name="anchor_to">アンカー終了</string>
+    <string name="appearance">外観</string>
     <string name="audio">オーディオ</string>
     <string name="backing_groove">シンプルなローカル伴奏</string>
     <string name="barre_chords_only">バレーコードのみ</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">毎日のプラン</string>
     <string name="daily_plan_description">コード、曲、リズムの練習を計画します。</string>
     <string name="daily_session_goal_label">毎日の練習目標</string>
+    <string name="dark">ダーク</string>
     <string name="day">曜日</string>
     <string name="default_tempo">標準テンポ</string>
     <string name="delete">削除</string>
@@ -96,6 +98,7 @@
     <string name="library">ライブラリ</string>
     <string name="library_description">コードを探し、フォームを保存して復習します。</string>
     <string name="license">ライセンス:</string>
+    <string name="light">ライト</string>
     <string name="listening">聞き取り中…</string>
     <string name="load_warmup">1分ウォームアップを読み込む</string>
     <string name="loading">読み込み中…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Chord Heroをカスタマイズ</string>
     <string name="manual_non_timed">手動 / 時間制限なし</string>
     <string name="mark_clean">成功として記録</string>
+    <string name="menu">メニュー</string>
     <string name="micro_goal">小目標：共通の指を3回押さえたままにする</string>
     <string name="minutes">分</string>
     <string name="missed">ミス</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">ストローク合図</string>
     <string name="strumming_description">ダウンとアップ、アクセント、ミュートを使って、力みのない安定したグルーヴを作ります。</string>
     <string name="surprise_me">おまかせ</string>
+    <string name="system">システム</string>
     <string name="technique">テクニック</string>
     <string name="technique_click">テクニッククリック</string>
     <string name="tempo">テンポ</string>
     <string name="to">終了</string>
+    <string name="today">今日</string>
     <string name="today_practice_unfinished">今日の練習はまだ完了していません。</string>
     <string name="too_fast">速すぎる</string>
+    <string name="tools">ツール</string>
     <string name="trainer">トレーナー</string>
     <string name="trainer_description">時間制ラウンドで10回のコードチェンジを練習します。</string>
     <string name="trainer_intro">適応型ラウンドを作り、各チェンジを正直に評価して、ミスを次の役立つ練習につなげます。</string>

@@ -15,6 +15,7 @@
     <string name="all">全部</string>
     <string name="anchor_from">锚点起始</string>
     <string name="anchor_to">锚点目标</string>
+    <string name="appearance">外观</string>
     <string name="audio">音频</string>
     <string name="backing_groove">简单的本地伴奏</string>
     <string name="barre_chords_only">仅横按和弦</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">每日计划</string>
     <string name="daily_plan_description">规划和弦、歌曲和节奏练习。</string>
     <string name="daily_session_goal_label">每日练习目标</string>
+    <string name="dark">深色</string>
     <string name="day">星期</string>
     <string name="default_tempo">默认速度</string>
     <string name="delete">删除</string>
@@ -96,6 +98,7 @@
     <string name="library">和弦库</string>
     <string name="library_description">探索和弦，保存指法并复习。</string>
     <string name="license">许可证：</string>
+    <string name="light">浅色</string>
     <string name="listening">正在聆听…</string>
     <string name="load_warmup">加载 1 分钟热身</string>
     <string name="loading">正在加载…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">自定义 Chord Hero</string>
     <string name="manual_non_timed">手动 / 不计时</string>
     <string name="mark_clean">标记为干净</string>
+    <string name="menu">菜单</string>
     <string name="micro_goal">小目标：保持一个共同手指按弦 3 次</string>
     <string name="minutes">分钟</string>
     <string name="missed">错过</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">扫弦提示</string>
     <string name="strumming_description">用下扫、上扫、重音和闷音练出放松、均匀的律动。</string>
     <string name="surprise_me">随机选择</string>
+    <string name="system">跟随系统</string>
     <string name="technique">技巧</string>
     <string name="technique_click">技巧节拍</string>
     <string name="tempo">速度</string>
     <string name="to">目标</string>
+    <string name="today">今天</string>
     <string name="today_practice_unfinished">今天的练习尚未完成。</string>
     <string name="too_fast">太快</string>
+    <string name="tools">工具</string>
     <string name="trainer">训练器</string>
     <string name="trainer_description">通过计时回合练习十次和弦转换。</string>
     <string name="trainer_intro">创建自适应回合，诚实评价每次转换，并把每次失误变成下一项有用练习。</string>

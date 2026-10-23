@@ -133,6 +133,7 @@ struct SongDefinition: Codable, Identifiable, Hashable, Sendable {
     let artist: String
     let source: String
     let license: String
+    let rights: SongRightsMetadata? = nil
     let difficulty: String
     let bpm: Int
     let key: String
@@ -140,6 +141,9 @@ struct SongDefinition: Codable, Identifiable, Hashable, Sendable {
     let tags: [String]
     let sections: [SongSection]
     let variations: [SongVariation]
+    let origin: String? = nil
+    let sourceUrl: String? = nil
+    let notes: String? = nil
 
     var chords: [String] {
         sections.flatMap { section in section.blocks.compactMap { block in block.type == .chords ? block.chords : nil }.flatMap { $0 } }
@@ -147,6 +151,13 @@ struct SongDefinition: Codable, Identifiable, Hashable, Sendable {
 
     var strumPattern: String { variations.first?.pattern ?? "D - D -" }
     var strumFeel: String { variations.first?.feel ?? "Practice the changes slowly." }
+}
+
+struct SongRightsMetadata: Codable, Hashable, Sendable {
+    let status: String
+    let evidence: String?
+    let provider: String?
+    let verifiedAt: String?
 }
 
 struct SongSection: Codable, Identifiable, Hashable, Sendable {

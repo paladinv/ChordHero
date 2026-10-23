@@ -74,6 +74,16 @@ data class SongLibraryEntity(
     val archivedAt: Long? = null,
     val transitionBreakSeconds: Int = 30,
     val localRole: String = "owner",
+    val setlistEntriesJson: String = "[]",
+)
+
+@Entity(tableName = "custom_song_records")
+data class CustomSongEntity(
+    @PrimaryKey val id: String,
+    val profileId: String,
+    val songJson: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
 )
 
 @Entity(tableName = "imported_song_records")
@@ -86,6 +96,8 @@ data class ImportedSongEntity(
     val notes: String = "",
     val importedAt: Long = System.currentTimeMillis(),
     val archivedAt: Long? = null,
+    val rightsStatus: String = "unknown",
+    val rightsEvidence: String = "",
 )
 
 @Entity(tableName = "song_practice_records", primaryKeys = ["profileId", "songId"])
@@ -197,6 +209,12 @@ interface SongLibraryDao {
 }
 
 @Dao
+interface CustomSongDao {
+    @Query("SELECT * FROM custom_song_records WHERE profileId = :profileId ORDER BY createdAt") fun observe(profileId: String): Flow<List<CustomSongEntity>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(song: CustomSongEntity)
+}
+
+@Dao
 interface ImportedSongDao {
     @Query("SELECT * FROM imported_song_records WHERE profileId = :profileId ORDER BY importedAt DESC") fun observe(profileId: String): Flow<List<ImportedSongEntity>>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insert(song: ImportedSongEntity)
@@ -240,8 +258,8 @@ interface SongCommentDao {
 }
 
 @Database(
-    entities = [StudentProfileEntity::class, ChordProgressEntity::class, CustomPracticePackEntity::class, SongLibraryEntity::class, ImportedSongEntity::class, SongPracticeEntity::class, SongQueueHistoryEntity::class, WeeklyPracticeGoalEntity::class, SongRecordingEntity::class, SongAnnotationEntity::class, SongCollaboratorCommentEntity::class],
-    version = 6,
+    entities = [StudentProfileEntity::class, ChordProgressEntity::class, CustomPracticePackEntity::class, SongLibraryEntity::class, CustomSongEntity::class, ImportedSongEntity::class, SongPracticeEntity::class, SongQueueHistoryEntity::class, WeeklyPracticeGoalEntity::class, SongRecordingEntity::class, SongAnnotationEntity::class, SongCollaboratorCommentEntity::class],
+    version = 8,
     exportSchema = true,
 )
 @TypeConverters(StringListConverter::class)
@@ -250,6 +268,7 @@ abstract class ChordHeroDatabase : RoomDatabase() {
     abstract fun progress(): ProgressDao
     abstract fun packs(): PackDao
     abstract fun songLibraries(): SongLibraryDao
+    abstract fun customSongs(): CustomSongDao
     abstract fun importedSongs(): ImportedSongDao
     abstract fun songPractice(): SongPracticeDao
     abstract fun songQueueHistory(): SongQueueHistoryDao
@@ -301,6 +320,16 @@ abstract class ChordHeroDatabase : RoomDatabase() {
                         db.execSQL("ALTER TABLE song_practice_records ADD COLUMN targetTempo INTEGER")
                         db.execSQL("ALTER TABLE song_recordings ADD COLUMN archivedAt INTEGER")
                     }
+                }, object : androidx.room.migration.Migration(6, 7) {
+                    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                        db.execSQL("ALTER TABLE song_library_collections ADD COLUMN setlistEntriesJson TEXT NOT NULL DEFAULT '[]'")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS custom_song_records (id TEXT NOT NULL PRIMARY KEY, profileId TEXT NOT NULL, songJson TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL)")
+                    }
+                }, object : androidx.room.migration.Migration(7, 8) {
+                    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                        db.execSQL("ALTER TABLE imported_song_records ADD COLUMN rightsStatus TEXT NOT NULL DEFAULT 'unknown'")
+                        db.execSQL("ALTER TABLE imported_song_records ADD COLUMN rightsEvidence TEXT NOT NULL DEFAULT ''")
+                    }
                 }).build()
     }
 }
@@ -319,7 +348,11 @@ interface ProgressRepository {
     suspend fun deletePack(id: String)
     fun songLibraries(profileId: String): Flow<List<SongLibraryEntity>>
     fun importedSongs(profileId: String): Flow<List<ImportedSongEntity>>
+    fun customSongs(profileId: String): Flow<List<CustomSongEntity>>
     suspend fun saveSongLibrary(collection: SongLibraryEntity)
+    suspend fun saveSongLibraryAndSources(collection: SongLibraryEntity, sources: List<ImportedSongEntity>)
+    suspend fun saveSongLibraryPack(collection: SongLibraryEntity, sources: List<ImportedSongEntity>, songs: List<CustomSongEntity>)
+    suspend fun saveCustomSong(song: CustomSongEntity)
     suspend fun deleteSongLibrary(id: String)
     suspend fun saveImportedSong(song: ImportedSongEntity)
     fun songPractice(profileId: String): Flow<List<SongPracticeEntity>>
@@ -384,7 +417,22 @@ class RoomProgressRepository(private val db: ChordHeroDatabase) : ProgressReposi
 
     override fun songLibraries(profileId: String): Flow<List<SongLibraryEntity>> = db.songLibraries().observe(profileId)
     override fun importedSongs(profileId: String): Flow<List<ImportedSongEntity>> = db.importedSongs().observe(profileId)
+    override fun customSongs(profileId: String): Flow<List<CustomSongEntity>> = db.customSongs().observe(profileId)
     override suspend fun saveSongLibrary(collection: SongLibraryEntity) = db.songLibraries().upsert(collection.copy(songIds = collection.songIds.distinct()))
+    override suspend fun saveSongLibraryAndSources(collection: SongLibraryEntity, sources: List<ImportedSongEntity>) {
+        db.withTransaction {
+            db.songLibraries().upsert(collection.copy(songIds = collection.songIds.distinct()))
+            sources.forEach { db.importedSongs().insert(it) }
+        }
+    }
+    override suspend fun saveSongLibraryPack(collection: SongLibraryEntity, sources: List<ImportedSongEntity>, songs: List<CustomSongEntity>) {
+        db.withTransaction {
+            db.songLibraries().upsert(collection.copy(songIds = collection.songIds.distinct()))
+            sources.forEach { db.importedSongs().insert(it) }
+            songs.forEach { db.customSongs().upsert(it) }
+        }
+    }
+    override suspend fun saveCustomSong(song: CustomSongEntity) = db.customSongs().upsert(song)
     override suspend fun deleteSongLibrary(id: String) = db.songLibraries().delete(id)
     override suspend fun saveImportedSong(song: ImportedSongEntity) = db.importedSongs().insert(song)
     override fun songPractice(profileId: String): Flow<List<SongPracticeEntity>> = db.songPractice().observe(profileId)

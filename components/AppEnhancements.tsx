@@ -3,6 +3,12 @@
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { useLocale } from "../lib/localeClient";
+import {
+  APPEARANCE_CHANGE_EVENT,
+  APPEARANCE_STORAGE_KEY,
+  applyAppearance,
+  readAppearancePreference
+} from "../lib/appearance";
 
 const AccessibilityPanel = dynamic(() => import("./AccessibilityPanel"), {
   ssr: false,
@@ -10,8 +16,10 @@ const AccessibilityPanel = dynamic(() => import("./AccessibilityPanel"), {
 });
 
 const STORAGE_KEY = "chord-hero:practice-platform:v1";
+const OPEN_ACCESSIBILITY_EVENT = "chord-hero:open-accessibility";
 
 function applySavedPreferences() {
+  applyAppearance(readAppearancePreference());
   try {
     const state = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null");
     const preferences = state?.accessibility;
@@ -44,8 +52,31 @@ export default function AppEnhancements() {
       event.preventDefault();
       setInstallPrompt(event);
     };
+    const onOpenAccessibility = () => setSettingsOpen(true);
+    const onStorageChange = (event: StorageEvent) => {
+      if (event.key === APPEARANCE_STORAGE_KEY) applyAppearance(readAppearancePreference());
+      else applySavedPreferences();
+    };
+    const onPracticeStateChange = () => applySavedPreferences();
+    const onAppearanceChange = () => applyAppearance(readAppearancePreference());
+    const onSystemAppearanceChange = () => {
+      if (readAppearancePreference() === "system") applyAppearance("system");
+    };
+    const colorScheme = window.matchMedia("(prefers-color-scheme: dark)");
     window.addEventListener("beforeinstallprompt", onInstall);
-    return () => window.removeEventListener("beforeinstallprompt", onInstall);
+    window.addEventListener(OPEN_ACCESSIBILITY_EVENT, onOpenAccessibility);
+    window.addEventListener("storage", onStorageChange);
+    window.addEventListener("chord-hero:practice-state", onPracticeStateChange);
+    window.addEventListener(APPEARANCE_CHANGE_EVENT, onAppearanceChange);
+    colorScheme.addEventListener("change", onSystemAppearanceChange);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onInstall);
+      window.removeEventListener(OPEN_ACCESSIBILITY_EVENT, onOpenAccessibility);
+      window.removeEventListener("storage", onStorageChange);
+      window.removeEventListener("chord-hero:practice-state", onPracticeStateChange);
+      window.removeEventListener(APPEARANCE_CHANGE_EVENT, onAppearanceChange);
+      colorScheme.removeEventListener("change", onSystemAppearanceChange);
+    };
   }, []);
 
   return (

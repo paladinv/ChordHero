@@ -7,6 +7,7 @@ import {
   updatePracticePlatformState,
   type AccessibilityPreferences
 } from "../lib/practicePlatform";
+import { applyAppearance, readAppearancePreference, writeAppearancePreference, type AppearancePreference } from "../lib/appearance";
 import { LANGUAGE_OPTIONS, useLocale, type LocalePreference } from "../lib/localeClient";
 
 type Props = {
@@ -33,6 +34,7 @@ export default function AccessibilityPanel({ offlineReady, installPrompt, onInst
     if (typeof window === "undefined") return DEFAULT_ACCESSIBILITY;
     return readPracticePlatformState().accessibility;
   });
+  const [appearance, setAppearance] = useState<AppearancePreference>(() => readAppearancePreference());
 
   const update = useCallback((next: Partial<AccessibilityPreferences>) => {
     setPreferences((previous) => {
@@ -42,6 +44,12 @@ export default function AccessibilityPanel({ offlineReady, installPrompt, onInst
       return value;
     });
   }, []);
+
+  const updateAppearance = (value: AppearancePreference) => {
+    setAppearance(value);
+    writeAppearancePreference(value);
+    applyAppearance(value);
+  };
 
   const install = async () => {
     const prompt = installPrompt as Event & { prompt?: () => Promise<void> };
@@ -56,6 +64,19 @@ export default function AccessibilityPanel({ offlineReady, installPrompt, onInst
         <option value="auto">{t("deviceLanguage")}</option>
         {LANGUAGE_OPTIONS.map(([code, name]) => <option value={code} key={code}>{name}</option>)}
       </select></label>
+      <fieldset className="appearance-setting">
+        <legend>{t("appearance")}</legend>
+        <div className="appearance-segmented" role="group" aria-label={t("appearance")}>
+          {(["system", "light", "dark"] as const).map((value) => (
+            <button
+              type="button"
+              key={appearance}
+              aria-pressed={appearance === value}
+              onClick={() => updateAppearance(value)}
+            >{t(value)}</button>
+          ))}
+        </div>
+      </fieldset>
       <label><span>{t("reducedMotion")}</span><input type="checkbox" checked={preferences.reducedMotion} onChange={(event) => update({ reducedMotion: event.target.checked })} /></label>
       <label><span>{t("highContrast")}</span><input type="checkbox" checked={preferences.highContrast} onChange={(event) => update({ highContrast: event.target.checked })} /></label>
       <label><span>{t("colorBlindSafe")}</span><input type="checkbox" checked={preferences.colorBlindSafe} onChange={(event) => update({ colorBlindSafe: event.target.checked })} /></label>

@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const target = process.argv[2];
 const onlyTesting = {
@@ -35,7 +37,9 @@ if (!simulator) {
   process.exit(1);
 }
 
-const derivedData = mkdtempSync(path.join(tmpdir(), `chord-hero-${target}-`));
+// Keep Xcode's generated products inside this checkout. The exact directory is
+// removed when xcodebuild exits, so simulator builds do not accumulate here.
+const derivedData = mkdtempSync(path.join(root, `.ios-derived-${target}-`));
 const args = [
   "test",
   "-project", "ios/ChordHero/ChordHero.xcodeproj",
@@ -46,7 +50,7 @@ const args = [
   "CODE_SIGNING_ALLOWED=NO",
 ];
 
-const child = spawn("xcodebuild", args, { stdio: "inherit", cwd: process.cwd() });
+const child = spawn("xcodebuild", args, { stdio: "inherit", cwd: root });
 child.once("error", (error) => {
   console.error(error.message);
   rmSync(derivedData, { recursive: true, force: true });

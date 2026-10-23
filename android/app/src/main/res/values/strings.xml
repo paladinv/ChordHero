@@ -15,6 +15,7 @@
     <string name="all">All</string>
     <string name="anchor_from">Anchor from</string>
     <string name="anchor_to">Anchor to</string>
+    <string name="appearance">Appearance</string>
     <string name="audio">Audio</string>
     <string name="backing_groove">Simple local backing groove</string>
     <string name="barre_chords_only">Barre chords only</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">Daily Plan</string>
     <string name="daily_plan_description">Plan chord, song, and rhythm practice.</string>
     <string name="daily_session_goal_label">Daily session goal</string>
+    <string name="dark">Dark</string>
     <string name="day">Day</string>
     <string name="default_tempo">Default tempo</string>
     <string name="delete">Delete</string>
@@ -96,6 +98,7 @@
     <string name="library">Library</string>
     <string name="library_description">Explore chords, save shapes, and review.</string>
     <string name="license">License:</string>
+    <string name="light">Light</string>
     <string name="listening">Listening…</string>
     <string name="load_warmup">Load 1-minute warm-up</string>
     <string name="loading">Loading…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Make Chord Hero yours</string>
     <string name="manual_non_timed">Manual / non-timed</string>
     <string name="mark_clean">Mark clean</string>
+    <string name="menu">Menu</string>
     <string name="micro_goal">Micro-goal: keep a shared finger down 3 times</string>
     <string name="minutes">minutes</string>
     <string name="missed">Missed</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">Strumming cue</string>
     <string name="strumming_description">Build a relaxed, even groove with downstrokes, upstrokes, accents, and mutes.</string>
     <string name="surprise_me">Surprise me</string>
+    <string name="system">System</string>
     <string name="technique">Technique</string>
     <string name="technique_click">Technique click</string>
     <string name="tempo">Tempo</string>
     <string name="to">To</string>
+    <string name="today">Today</string>
     <string name="today_practice_unfinished">Today’s practice is unfinished.</string>
     <string name="too_fast">Too fast</string>
+    <string name="tools">Tools</string>
     <string name="trainer">Trainer</string>
     <string name="trainer_description">Practice ten chord changes with timed rounds.</string>
     <string name="trainer_intro">Build an adaptive round, mark each change honestly, and turn every miss into the next useful drill.</string>

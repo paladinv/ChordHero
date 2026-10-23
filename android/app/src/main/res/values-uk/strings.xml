@@ -15,6 +15,7 @@
     <string name="all">Усі</string>
     <string name="anchor_from">Якір від</string>
     <string name="anchor_to">Якір до</string>
+    <string name="appearance">Оформлення</string>
     <string name="audio">Звук</string>
     <string name="backing_groove">Простий локальний супровід</string>
     <string name="barre_chords_only">Лише баре-акорди</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">План на день</string>
     <string name="daily_plan_description">Плануйте вправи для акордів, пісень і ритму.</string>
     <string name="daily_session_goal_label">Щоденна мета</string>
+    <string name="dark">Темна</string>
     <string name="day">День</string>
     <string name="default_tempo">Темп за замовчуванням</string>
     <string name="delete">Видалити</string>
@@ -96,6 +98,7 @@
     <string name="library">Бібліотека</string>
     <string name="library_description">Вивчайте акорди, зберігайте аплікатури й повторюйте.</string>
     <string name="license">Ліцензія:</string>
+    <string name="light">Світла</string>
     <string name="listening">Слухаю…</string>
     <string name="load_warmup">Запустити хвилинну розминку</string>
     <string name="loading">Завантаження…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Налаштуйте Chord Hero</string>
     <string name="manual_non_timed">Вручну / без таймера</string>
     <string name="mark_clean">Позначити як чисто</string>
+    <string name="menu">Меню</string>
     <string name="micro_goal">Мікромета: тричі залишити спільний палець на місці</string>
     <string name="minutes">хвилини</string>
     <string name="missed">Пропущено</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">Підказка для бою</string>
     <string name="strumming_description">Створюйте невимушений рівний ритм ударами вниз і вгору, акцентами та приглушеннями.</string>
     <string name="surprise_me">Здивуй мене</string>
+    <string name="system">Системна</string>
     <string name="technique">Техніка</string>
     <string name="technique_click">Клік техніки</string>
     <string name="tempo">Темп</string>
     <string name="to">До</string>
+    <string name="today">Сьогодні</string>
     <string name="today_practice_unfinished">Сьогоднішнє заняття не завершено.</string>
     <string name="too_fast">Занадто швидко</string>
+    <string name="tools">Інструменти</string>
     <string name="trainer">Тренажер</string>
     <string name="trainer_description">Тренуйте десять змін акордів у раундах на час.</string>
     <string name="trainer_intro">Створіть адаптивний раунд, чесно оцінюйте кожну зміну й перетворюйте помилки на корисні вправи.</string>

@@ -15,6 +15,7 @@
     <string name="all">Все</string>
     <string name="anchor_from">Якорь от</string>
     <string name="anchor_to">Якорь до</string>
+    <string name="appearance">Оформление</string>
     <string name="audio">Звук</string>
     <string name="backing_groove">Простой локальный аккомпанемент</string>
     <string name="barre_chords_only">Только баррэ-аккорды</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">План на день</string>
     <string name="daily_plan_description">Планируйте занятия по аккордам, песням и ритму.</string>
     <string name="daily_session_goal_label">Дневная цель</string>
+    <string name="dark">Тёмная</string>
     <string name="day">День</string>
     <string name="default_tempo">Темп по умолчанию</string>
     <string name="delete">Удалить</string>
@@ -96,6 +98,7 @@
     <string name="library">Библиотека</string>
     <string name="library_description">Изучайте аккорды, сохраняйте аппликатуры и повторяйте.</string>
     <string name="license">Лицензия:</string>
+    <string name="light">Светлая</string>
     <string name="listening">Слушаю…</string>
     <string name="load_warmup">Запустить минутную разминку</string>
     <string name="loading">Загрузка…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Настройте Chord Hero</string>
     <string name="manual_non_timed">Вручную / без таймера</string>
     <string name="mark_clean">Отметить как чисто</string>
+    <string name="menu">Меню</string>
     <string name="micro_goal">Микроцель: трижды оставить общий палец на месте</string>
     <string name="minutes">минуты</string>
     <string name="missed">Пропущено</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">Подсказка для боя</string>
     <string name="strumming_description">Создайте свободный ровный ритм с ударами вниз и вверх, акцентами и приглушением.</string>
     <string name="surprise_me">Удиви меня</string>
+    <string name="system">Системная</string>
     <string name="technique">Техника</string>
     <string name="technique_click">Щелчок техники</string>
     <string name="tempo">Темп</string>
     <string name="to">До</string>
+    <string name="today">Сегодня</string>
     <string name="today_practice_unfinished">Сегодняшняя тренировка не завершена.</string>
     <string name="too_fast">Слишком быстро</string>
+    <string name="tools">Инструменты</string>
     <string name="trainer">Тренажёр</string>
     <string name="trainer_description">Тренируйте десять смен аккордов в раундах на время.</string>
     <string name="trainer_intro">Соберите адаптивный раунд, честно оценивайте каждую смену и превращайте промахи в полезные упражнения.</string>

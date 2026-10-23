@@ -141,6 +141,8 @@ export function normalizePracticePlatformState(value: unknown): PracticePlatform
   const fallback = emptyPracticePlatformState();
   if (!value || typeof value !== "object") return fallback;
   const source = value as Partial<PracticePlatformState>;
+  const accessibility = { ...DEFAULT_ACCESSIBILITY, ...(source.accessibility ?? {}) };
+  delete (accessibility as AccessibilityPreferences & { appearance?: unknown }).appearance;
   return {
     schemaVersion: 1,
     updatedAt: typeof source.updatedAt === "string" ? source.updatedAt : fallback.updatedAt,
@@ -148,7 +150,7 @@ export function normalizePracticePlatformState(value: unknown): PracticePlatform
     plans: Array.isArray(source.plans) ? source.plans.slice(-31) : [],
     assignments: Array.isArray(source.assignments) ? source.assignments.map(normalizePracticeAssignment).filter((assignment): assignment is PracticeAssignment => Boolean(assignment)) : [],
     customRoutines: Array.isArray(source.customRoutines) ? source.customRoutines : [],
-    accessibility: { ...DEFAULT_ACCESSIBILITY, ...(source.accessibility ?? {}) },
+    accessibility,
     weeklyRightHandGoal: { targetMinutes: 45, minimumTechniquePercent: 20, ...(source.weeklyRightHandGoal ?? {}) }
   };
 }

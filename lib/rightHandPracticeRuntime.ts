@@ -43,8 +43,6 @@ export function validRightHandPatternToken(token: string, technique: RightHandTe
   if (typeof token !== "string" || token.length > 16) return false;
   if (technique === "strumming") return /^(?:[DUX]|·|-)!?$/.test(token);
   if (technique === "plectrum") return /^(?:[1-6][DUX]|[DUX]|·|-)!?$/.test(token);
-  // Fingerpicking accepts a finger group with an optional string and compact
-  // pinch notation such as P6+ima or im2+3, matching the authored patterns.
   return /^(?:[Ppima]{1,3}(?:[1-6])?(?:\+(?:[Ppima]{1,3}(?:[1-6])?|[1-6]))*)!?$/.test(token) || token === "·" || token === "-";
 }
 

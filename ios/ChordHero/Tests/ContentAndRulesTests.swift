@@ -14,6 +14,20 @@ final class ContentAndRulesTests: XCTestCase {
         XCTAssertTrue(content.levels.flatMap(\.chordIds).allSatisfy { content.chordByID[$0] != nil })
     }
 
+    func testSharedOfflinePackGoldenFixturePreservesOrderedSetlistDetails() throws {
+        var repositoryRoot = URL(fileURLWithPath: #filePath)
+        for _ in 0..<4 { repositoryRoot.deleteLastPathComponent() }
+        let fixture = repositoryRoot.appendingPathComponent("shared/content/v1/song-library-pack-golden.json")
+        let pack = try JSONDecoder().decode(OfflineRehearsalPack.self, from: Data(contentsOf: fixture))
+        XCTAssertEqual(pack.setlist.targetDurationMinutes, 35)
+        XCTAssertEqual(pack.setlist.entries.count, 3)
+        XCTAssertEqual(pack.setlist.entries[0].songId, pack.setlist.entries[1].songId)
+        XCTAssertEqual(pack.setlist.entries[0].performance?.tempo, 72)
+        XCTAssertEqual(pack.setlist.entries[1].capo, 5)
+        XCTAssertEqual(pack.sourceOnly.first?.rights?.status, "unknown")
+        XCTAssertEqual(pack.setlist.entries[2].songId, "link-only-song")
+    }
+
     func testBaseFretAndTransposition() {
         XCTAssertEqual(PracticeRules.baseFret(for: ChordDefinition(name: "C", frets: [-1, 3, 2, 0, 1, 0], barre: nil, fingers: [nil, 3, 2, nil, 1, nil])), 1)
         XCTAssertEqual(PracticeRules.baseFret(for: ChordDefinition(name: "C", frets: [-1, 3, 5, 5, 5, 3], barre: BarreDefinition(fret: 3, from: 1, to: 5), fingers: [nil, 1, 3, 4, 4, 1])), 3)
@@ -59,7 +73,7 @@ final class ContentAndRulesTests: XCTestCase {
     @MainActor
     func testProfileIsolationAndPersistence() throws {
         let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
-        let container = try ModelContainer(for: StudentProfile.self, ChordProgress.self, CustomPracticePack.self, SongLibraryCollection.self, ImportedSongRecord.self, configurations: configuration)
+        let container = try ModelContainer(for: StudentProfile.self, ChordProgress.self, CustomPracticePack.self, SongLibraryCollection.self, ImportedSongRecord.self, CustomSongRecord.self, configurations: configuration)
         let context = container.mainContext
         let first = StudentProfile(name: "First", isSelected: true)
         let second = StudentProfile(name: "Second")
@@ -69,5 +83,22 @@ final class ContentAndRulesTests: XCTestCase {
         let secondProgress = try PersistenceCoordinator.progress(profileID: second.id, chordID: "c-major-open", in: context)
         XCTAssertFalse(secondProgress.isFavorite)
         XCTAssertNotEqual(firstProgress.compoundID, secondProgress.compoundID)
+    }
+
+    @MainActor
+    func testCustomSongSheetPersistsAsOfflineJsonPerProfile() throws {
+        let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: StudentProfile.self, CustomSongRecord.self, configurations: configuration)
+        let context = container.mainContext
+        let profile = StudentProfile(name: "Local player")
+        context.insert(profile)
+        let fixtureSong = try BundleContentRepository(bundle: Bundle(for: ContentAndRulesTests.self)).load().songs[0]
+        let data = try JSONEncoder().encode(fixtureSong)
+        let record = CustomSongRecord(id: fixtureSong.id, profileID: profile.id, songJSON: String(decoding: data, as: UTF8.self))
+        context.insert(record)
+        try context.save()
+        let fetched = try context.fetch(FetchDescriptor<CustomSongRecord>())
+        XCTAssertEqual(fetched.count, 1)
+        XCTAssertEqual(try JSONDecoder().decode(SongDefinition.self, from: Data(fetched[0].songJSON.utf8)), fixtureSong)
     }
 }

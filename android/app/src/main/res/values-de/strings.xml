@@ -15,6 +15,7 @@
     <string name="all">Alle</string>
     <string name="anchor_from">Anker von</string>
     <string name="anchor_to">Anker nach</string>
+    <string name="appearance">Darstellung</string>
     <string name="audio">Audio</string>
     <string name="backing_groove">Einfache lokale Begleitung</string>
     <string name="barre_chords_only">Nur Barré-Akkorde</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">Tagesplan</string>
     <string name="daily_plan_description">Plane Akkorde, Songs und Rhythmus.</string>
     <string name="daily_session_goal_label">Tagesziel</string>
+    <string name="dark">Dunkel</string>
     <string name="day">Tag</string>
     <string name="default_tempo">Standardtempo</string>
     <string name="delete">Löschen</string>
@@ -96,6 +98,7 @@
     <string name="library">Bibliothek</string>
     <string name="library_description">Entdecke Akkorde, speichere Griffe und wiederhole.</string>
     <string name="license">Lizenz:</string>
+    <string name="light">Hell</string>
     <string name="listening">Hört zu…</string>
     <string name="load_warmup">Einminütiges Aufwärmen laden</string>
     <string name="loading">Wird geladen…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Chord Hero anpassen</string>
     <string name="manual_non_timed">Manuell / ohne Zeitlimit</string>
     <string name="mark_clean">Fehlerfrei markieren</string>
+    <string name="menu">Menü</string>
     <string name="micro_goal">Mikroziel: einen gemeinsamen Finger dreimal liegen lassen</string>
     <string name="minutes">Minuten</string>
     <string name="missed">Verpasst</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">Strumming-Hinweis</string>
     <string name="strumming_description">Entwickle einen lockeren, gleichmäßigen Groove mit Abschlägen, Aufschlägen, Akzenten und gedämpften Schlägen.</string>
     <string name="surprise_me">Überrasch mich</string>
+    <string name="system">System</string>
     <string name="technique">Technik</string>
     <string name="technique_click">Technik-Klick</string>
     <string name="tempo">Tempo</string>
     <string name="to">Nach</string>
+    <string name="today">Heute</string>
     <string name="today_practice_unfinished">Das heutige Training ist noch nicht abgeschlossen.</string>
     <string name="too_fast">Zu schnell</string>
+    <string name="tools">Werkzeuge</string>
     <string name="trainer">Trainer</string>
     <string name="trainer_description">Übe zehn Akkordwechsel in Runden mit Zeitlimit.</string>
     <string name="trainer_intro">Stelle eine adaptive Runde zusammen, bewerte jeden Wechsel ehrlich und mache aus jedem Fehler eine passende Übung.</string>

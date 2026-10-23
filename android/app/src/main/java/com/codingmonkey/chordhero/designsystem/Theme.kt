@@ -18,18 +18,29 @@ private val LightColors = lightColorScheme(
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFFFFB68F),
-    primaryContainer = Color(0xFF6B2B08),
-    secondary = Color(0xFFA8C8FC),
-    tertiary = Color(0xFFDAC66D),
-    background = Color(0xFF17120F),
-    surface = Color(0xFF17120F),
+    primary = Color(0xFF83D2C0),
+    onPrimary = Color(0xFF08251F),
+    primaryContainer = Color(0xFF1C493F),
+    onPrimaryContainer = Color(0xFFD2F4EB),
+    secondary = Color(0xFFB4CDBE),
+    tertiary = Color(0xFFF1C16C),
+    background = Color(0xFF101817),
+    surface = Color(0xFF182321),
+    surfaceVariant = Color(0xFF273632),
+    onSurface = Color(0xFFEDF4F1),
+    onSurfaceVariant = Color(0xFFB0BFBA),
+    outline = Color(0xFF52635D),
 )
 
 @Composable
-fun ChordHeroTheme(content: @Composable () -> Unit) {
+fun ChordHeroTheme(appearance: String = "system", content: @Composable () -> Unit) {
+    val colorScheme = when (appearance) {
+        "dark" -> DarkColors
+        "light" -> LightColors
+        else -> if (isSystemInDarkTheme()) DarkColors else LightColors
+    }
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
+        colorScheme = colorScheme,
         content = content,
     )
 }

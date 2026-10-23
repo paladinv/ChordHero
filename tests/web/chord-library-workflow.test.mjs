@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
 const root = process.cwd();
-const compiled = path.join(root, ".test-artifacts/chord-workflow/compiled");
+const compiled = path.join(root, ".test-artifacts", `chord-workflow-${process.pid}`, "compiled");
 mkdirSync(path.dirname(compiled), { recursive: true });
 rmSync(compiled, { recursive: true, force: true });
 try {
@@ -22,12 +22,12 @@ try {
   assert.ok(require("node:fs").existsSync(path.join(compiled, "lib/chordLibraryWorkflow.js")), "workflow test compilation emitted runnable JavaScript");
   const workflow = require(path.join(compiled, "lib/chordLibraryWorkflow.js"));
   const { reviewQueue, completenessAudit, inversionBassDegree } = require(path.join(compiled, "lib/chordLab.js"));
-  const { buildChordQualityReport, chordLibraryCoverage, scoreVoicing } = require(path.join(compiled, "lib/chordLibraryEnhancements.js"));
+  const { buildChordQualityReport, chordLibraryCoverage, rankVoicings, scoreVoicing } = require(path.join(compiled, "lib/chordLibraryEnhancements.js"));
   const { CHORD_QUALITIES } = require(path.join(compiled, "lib/chordQualities.js"));
   const chordLibrary = JSON.parse(readFileSync("shared/content/v1/chords.json", "utf8")).chordLibrary;
   const {
-    buildLocalShapeReviewPacket, generatePlayableVoicings, identifyChordFromPitchClasses, parseChordIdentity, provenanceConfidence,
-    validateLibraryBackup, validateLocalChordShapes, validateSoundingHarmony, validateTransitionLog,
+    buildLocalShapeReviewPacket, findCatalogChordMatches, generatePlayableVoicings, identifyChordFromPitchClasses, importLocalShapeReviewPacket, parseChordIdentity, provenanceConfidence,
+    recordHumanShapeReview, validateLibraryBackup, validateLocalChordShapes, validateLocalShapeReviewPacket, validatePendingShapeReviews, validateSoundingHarmony, validateTransitionLog,
     classifyFingerMovements, suggestVoicingCorrections,
   } = workflow;
 
@@ -90,7 +90,19 @@ assert.equal(suggestVoicingCorrections(cMajor,standard).length,0,"valid charts d
 assert.ok(validateSoundingHarmony(invalidNearby,standard).stringIssues.length>0,"theory report identifies offending string and fret");
 const coverage=chordLibraryCoverage([cMajor,cOverE],standard);
 assert.equal(coverage.scanned,2);
-assert.ok(coverage.cells.find(cell=>cell.root==="C"&&cell.quality==="major").byDegree["3rd in bass"]>0,"coverage groups actual inversion degrees");
+const cMajorCoverage=coverage.cells.find(cell=>cell.root==="C"&&cell.quality==="major");
+assert.ok(cMajorCoverage.byDegree["3rd in bass"]>0,"coverage groups actual inversion degrees");
+assert.deepEqual(cMajorCoverage.validation,{pass:2,invalid:0,unverified:0},"coverage exposes family-level validation buckets");
+assert.deepEqual(cMajorCoverage.byDegreeValidation["3rd in bass"],{total:1,validated:1,pass:1,invalid:0,unverified:0},"each bass degree exposes total and passing chart counts");
+const coverageInvalid={...cMajor,id:"coverage-invalid",chord:{...cMajor.chord,frets:[-1,3,2,0,1,1]}};
+const coverageUnverified={...cMajor,id:"coverage-unverified",chord:{...cMajor.chord,frets:[-1,3,2]}};
+const mixedCoverage=chordLibraryCoverage([cMajor,coverageInvalid,coverageUnverified],standard).cells.find(cell=>cell.root==="C"&&cell.quality==="major");
+assert.deepEqual(mixedCoverage.validation,{pass:1,invalid:1,unverified:1},"coverage separates passing, invalid, and unverified charts within a family");
+assert.equal(Object.values(mixedCoverage.byDegreeValidation).reduce((sum,degree)=>sum+degree.total,0),3,"bass-position totals account for every stored family shape");
+const capoCoverage=chordLibraryCoverage([cMajor],standard,2);
+const capoCMajor=capoCoverage.cells.find(cell=>cell.root==="C"&&cell.quality==="major");
+assert.equal(capoCMajor.byDegree["root position"],1,"capo coverage compares the bass with the capo-transposed root");
+assert.equal(capoCMajor.byDegree["other / slash bass"],0,"capo root-position shapes are not mislabeled as slash bass voicings");
 const report=buildChordQualityReport([cMajor,wrongQuality,unsupported],standard);
 assert.deepEqual(report.counts.theory,{pass:1,invalid:1,unverified:1},"export report totals pass, invalid, and unverified separately");
 assert.ok(report.coverage.cells.length<=12*23,"coverage export is bounded by root and supported quality sets");
@@ -99,9 +111,11 @@ assert.equal(legacyLocal[0].reviewStatus,"unreviewed","legacy local shapes remai
 const approved=validateLocalChordShapes([{...dOverA[0],reviewStatus:"user-verified",reviewedAt:"2026-10-21T12:00:00Z"}]);
 assert.equal(approved[0].reviewStatus,"user-verified","approved status stays local and survives validation");
 const manualReviewShape = {...approved[0],id:"local-manual-review-fixture",provenance:"manual",reviewStatus:"unreviewed"};
-const reviewPacket = buildLocalShapeReviewPacket([manualReviewShape, approved[0], ...dOverA], standard);
+const reviewPacket = buildLocalShapeReviewPacket([manualReviewShape, approved[0], ...dOverA], standard, 0, { submittedBy:"A. Reviewer", note:"Check the bass movement." });
 assert.equal(reviewPacket.kind,"local-chord-shape-review-packet");
+assert.equal(reviewPacket.schemaVersion,2);
 assert.equal(reviewPacket.canonicalPromotion,false,"review export never promotes local shapes to canonical content");
+assert.equal(reviewPacket.attribution.submittedBy,"A. Reviewer");
 assert.equal(reviewPacket.entries[0].provenance,"manual");
 assert.equal(reviewPacket.entries[0].reviewStatus,"unreviewed");
 assert.equal(reviewPacket.entries[1].provenance,"generated");
@@ -112,12 +126,46 @@ assert.ok(!JSON.stringify(reviewPacket).toLowerCase().includes("teacher verified
 const boundedPacket = buildLocalShapeReviewPacket(Array.from({length:205},(_,i)=>({...dOverA[0],id:`local-generated-review-${i}`})),standard);
 assert.equal(boundedPacket.entries.length,200,"review export is capped at the local-shape import bound");
 assert.equal(boundedPacket.scope.capped,true);
+assert.equal(validateLocalShapeReviewPacket(reviewPacket).ok,true,"attributed review packets pass the bounded packet validator");
+assert.equal(validateLocalShapeReviewPacket({...reviewPacket,canonicalPromotion:true}).ok,false,"review imports reject any canonical-promotion claim");
+assert.equal(validateLocalShapeReviewPacket({...reviewPacket,entries:[{shape:{id:"bad"}}]}).ok,false,"malformed review shapes are rejected before queue import");
+const importedReviews=importLocalShapeReviewPacket(reviewPacket,[],"2026-10-22T12:00:00Z");
+assert.equal(importedReviews.ok,true);
+assert.equal(importedReviews.importedCount,reviewPacket.entries.length,"every validated packet entry enters the pending local queue");
+assert.equal(importedReviews.data[0].attributedBy,"A. Reviewer");
+assert.equal(importedReviews.data[0].history.length,0,"automated packet validation does not create a human decision");
+const duplicateImport=importLocalShapeReviewPacket(reviewPacket,importedReviews.data,"2026-10-22T12:05:00Z");
+assert.equal(duplicateImport.importedCount,0,"re-importing the same packet does not duplicate pending reviews");
+const reviewedQueue=recordHumanShapeReview(importedReviews.data,importedReviews.data[0].id,"changes-requested","Morgan","Bass string buzzes","2026-10-22T13:00:00Z");
+assert.deepEqual(reviewedQueue[0].history[0],{reviewer:"Morgan",decision:"changes-requested",note:"Bass string buzzes",timestamp:"2026-10-22T13:00:00.000Z",source:"human"},"explicit human decisions retain reviewer, note, and timestamp");
+assert.equal(reviewedQueue[0].shape.reviewStatus,"unreviewed","queue decisions do not silently promote the local shape");
+assert.equal(recordHumanShapeReview(reviewedQueue,reviewedQueue[0].id,"approved","","", "2026-10-22T14:00:00Z")[0].history.length,1,"blank reviewer names cannot create human verification");
+assert.ok(validatePendingShapeReviews(Array.from({length:210},(_,index)=>({...reviewedQueue[0],id:`review-local-manual-bounded-${index}`}))).length<=200,"pending review storage is bounded");
 const baseScore=scoreVoicing(cMajor,19,25.5,"medium"), unseenScore=scoreVoicing(cMajor,19,25.5,"medium",undefined,[0,0,0,0,0,0],0,{reps:0,clean:0,misses:0});
 assert.equal(baseScore.score,unseenScore.score,"unpracticed voicings have no hidden score penalty");
 const practiceScore=scoreVoicing(cMajor,19,25.5,"medium",undefined,[0,0,0,0,0,0],0,{reps:10,clean:9,misses:1});
 assert.ok(practiceScore.score>=baseScore.score-6&&practiceScore.score<=baseScore.score+4,"practice score remains conservatively bounded");
 assert.ok(practiceScore.reasons.some(reason=>reason.includes("Practice signal")),"practice score explains the measured adjustment");
 assert.ok(baseScore.reasons.some(reason=>reason.includes("No practice penalty")),"unpracticed score rationale is explicit");
+const rankingContext={handSpanCm:19,scaleLengthInches:25.5,action:"medium",tuningOffsets:[0,0,0,0,0,0],capo:0,selected:cMajor};
+const highFret={...cMajor,id:"high-fret",chord:{...cMajor.chord,frets:cMajor.chord.frets.map(fret=>fret>0?fret+5:fret)}};
+const rankingInput=[highFret,cMajor];
+assert.equal(rankVoicings(rankingInput,"default",rankingContext),rankingInput,"default ranking returns the original list without changing order");
+assert.equal(rankVoicings(rankingInput,"lower",rankingContext)[0].id,cMajor.id,"lower-fret preference moves the lower-position shape first");
+assert.equal(rankVoicings(rankingInput,"easier",rankingContext).length,rankingInput.length,"easier-grip ranking retains all matching shapes");
+const instrumentFit={...cMajor,id:"instrument-fit"}, unratedFit={...cMajor,id:"unrated-fit"}, awkwardFit={...cMajor,id:"awkward-fit"};
+const personalRanking=rankVoicings([awkwardFit,unratedFit,instrumentFit,cMajor],"personal",{...rankingContext,personalRatings:{[cMajor.id]:"comfortable",[instrumentFit.id]:"instrument-specific",[awkwardFit.id]:"awkward"}});
+assert.deepEqual(personalRanking.map(entry=>entry.id),[cMajor.id,instrumentFit.id,unratedFit.id,awkwardFit.id],"personal fit ranks comfortable, instrument-specific, unrated, then awkward while preserving ties");
+const customPitches=cMajor.chord.frets.flatMap((fret,index)=>fret<0?[]:[([40,45,50,55,59,64][index]+fret)%12]);
+const customMatches=findCatalogChordMatches(customPitches,[cMajor],standard,0,5);
+assert.equal(customMatches[0]?.entry.id,cMajor.id,"custom sounding notes match a stored chart");
+assert.equal(customMatches[0]?.match,"exact");
+assert.equal(findCatalogChordMatches(customPitches,[cMajor],standard,0,99).length,1,"catalog matching returns only available bounded entries");
+assert.deepEqual(findCatalogChordMatches([],chordLibrary,standard),[],"empty custom shapes do not trigger guessed catalog matches");
+const capoCustomPitches=cMajor.chord.frets.flatMap((fret,index)=>fret<0?[]:[([40,45,50,55,59,64][index]+2+fret)%12]);
+assert.equal(findCatalogChordMatches(capoCustomPitches,[cMajor],standard,2)[0]?.match,"exact","custom chart comparison includes capo and tuning offsets");
+const capoNearMatch = { ...cMajor, chord: { ...cMajor.chord, frets: cMajor.chord.frets.map((fret, index) => index === 3 ? 1 : fret) } };
+assert.equal(findCatalogChordMatches(capoCustomPitches,[capoNearMatch],standard,2)[0]?.match,"close","nearby custom matches compare the capo-transposed chord identity");
 
 const edgeFailures = [];
 const edgeCase = (name, run) => {
@@ -205,5 +253,5 @@ if (edgeFailures.length) {
 
   console.log("Chord library workflow acceptance tests passed.");
 } finally {
-  rmSync(compiled, { recursive: true, force: true });
+  rmSync(path.dirname(compiled), { recursive: true, force: true });
 }

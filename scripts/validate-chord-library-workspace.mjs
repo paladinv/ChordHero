@@ -23,7 +23,7 @@ const overridesModule = require(path.join(compiled, "lib/chordOverrides.js"));
 const spellingModule = require(path.join(compiled, "lib/noteSpelling.js"));
 const harmony = require(path.join(compiled, "lib/harmony.js"));
 const { validateFilterSnapshot, validateLibraryFilters, validateSavedSearches } = workspace;
-const { actualChordName, completenessAudit, optimizeProgression, soundingSummary } = lab;
+const { actualChordName, completenessAudit, groupSoundEquivalentVoicings, optimizeProgression, optimizeProgressionRoutes, soundingSummary } = lab;
 const { auditChordLibrary, scoreVoicing, validateChordCollections } = enhancements;
 const { validateChordOverrides } = overridesModule;
 const { spellPitchClass } = spellingModule;
@@ -37,11 +37,13 @@ const dropD = { label: "Drop D", strings: ["D", "A", "D", "G", "B", "E"], semito
 const validFilters = {
   root: "C", quality: "major", inversion: "all", tag: "beginner", functionKey: "C",
   mode: "major", event: "diatonic", role: "I", search: "C open", fret: "all", strings: "all",
-  collection: "all", packId: "all",
+  noBarre: "exclude", maxSpan: "4", collection: "all", packId: "all",
 };
 const savedSearch = { id: "c-major", name: "C major shapes", filters: validFilters };
 
 assert.deepEqual(validateLibraryFilters(validFilters, ["walking-bass"]), validFilters, "valid presets round-trip unchanged");
+const { noBarre: _noBarre, maxSpan: _maxSpan, ...legacyFilters } = validFilters;
+assert.deepEqual(validateLibraryFilters(legacyFilters, ["walking-bass"]), { ...legacyFilters, noBarre: "allow", maxSpan: "all" }, "legacy presets receive safe defaults for new shape constraints");
 const secondaryDominantFilters = { ...validFilters, event: "secondary-dominant", role: "V/V" };
 assert.deepEqual(
   validateLibraryFilters(secondaryDominantFilters, ["walking-bass"]),
@@ -119,12 +121,25 @@ for (const a of groups[0]) for (const b of groups[1]) for (const c of groups[2])
 const optimized = optimizeProgression(groups, standard);
 assert.ok(optimized, "valid progression has a route");
 assert.ok(Math.abs(optimized.total - bruteBest) < 1e-9, "dynamic programming returns global minimum versus exhaustive search");
+const alternateRoutes = optimizeProgressionRoutes(groups, standard);
+assert.equal(alternateRoutes.length, 2, "optimizer exposes two genuinely distinct bounded routes when available");
+assert.ok(Math.abs(alternateRoutes[0].total - bruteBest) < 1e-9, "route A remains the global minimum");
+assert.notEqual(alternateRoutes[0].path.map(entry => entry.id).join("/"), alternateRoutes[1].path.map(entry => entry.id).join("/"), "route B has a distinct voicing path");
 const greedy = [groups[0][0]];
 for (const choices of groups.slice(1)) greedy.push(choices.toSorted((a, b) => cost(greedy.at(-1), a) - cost(greedy.at(-1), b))[0]);
 assert.ok(greedy.reduce((sum, entry, index) => index ? sum + cost(greedy[index - 1], entry) : sum, 0) > bruteBest, "fixture distinguishes global optimization from greedy nearest-neighbor selection");
 assert.equal(optimizeProgression([], standard), null, "empty progression is rejected");
 assert.equal(optimizeProgression([[]], standard), null, "empty identity group is rejected");
 assert.equal(optimizeProgression([[{ ...cOpen, chord: { ...cOpen.chord, frets: [0] } }]], standard), null, "unsupported voicing input is rejected");
+assert.deepEqual(optimizeProgressionRoutes([], standard), [], "route comparison does not fabricate a second route for invalid input");
+
+const equivalentA = mk("same-a", [-1, 3, 2, 0, 1, 0]);
+const equivalentB = mk("same-b", [-1, 3, 2, 0, 1, 0]);
+const distinct = mk("different", [-1, 3, 2, 0, 1, -1]);
+const equivalentGroups = groupSoundEquivalentVoicings([equivalentA, equivalentB, distinct], standard, 0, 3);
+assert.equal(equivalentGroups.length, 2, "exact sounding MIDI-note multisets form separate groups");
+assert.deepEqual(equivalentGroups[0].entries.map(entry => entry.id), ["same-a", "same-b"], "sound-equivalent grouping preserves every alternate and input order");
+assert.equal(groupSoundEquivalentVoicings([equivalentA, equivalentB], standard, 0, 1)[0].entries.length, 1, "sound-equivalent grouping obeys its visible-list bound");
 
 const validOverride = {
   chord: { name: "C custom", frets: [...cOpen.chord.frets], fingers: [...cOpen.chord.fingers] },

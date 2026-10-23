@@ -15,6 +15,7 @@
     <string name="all">सभी</string>
     <string name="anchor_from">एंकर से</string>
     <string name="anchor_to">एंकर तक</string>
+    <string name="appearance">रूप</string>
     <string name="audio">ऑडियो</string>
     <string name="backing_groove">सरल स्थानीय संगत</string>
     <string name="barre_chords_only">केवल बैरे कॉर्ड</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">दैनिक योजना</string>
     <string name="daily_plan_description">कॉर्ड, गीत और ताल का अभ्यास तय करें।</string>
     <string name="daily_session_goal_label">दैनिक सत्र लक्ष्य</string>
+    <string name="dark">गहरा</string>
     <string name="day">दिन</string>
     <string name="default_tempo">डिफ़ॉल्ट गति</string>
     <string name="delete">हटाएँ</string>
@@ -96,6 +98,7 @@
     <string name="library">लाइब्रेरी</string>
     <string name="library_description">कॉर्ड देखें, शेप सहेजें और दोहराएँ।</string>
     <string name="license">लाइसेंस:</string>
+    <string name="light">हल्का</string>
     <string name="listening">सुन रहा है…</string>
     <string name="load_warmup">1 मिनट का वार्म-अप लोड करें</string>
     <string name="loading">लोड हो रहा है…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Chord Hero को अपनी पसंद का बनाएँ</string>
     <string name="manual_non_timed">मैनुअल / बिना समय सीमा</string>
     <string name="mark_clean">साफ़ चिह्नित करें</string>
+    <string name="menu">मेनू</string>
     <string name="micro_goal">छोटा लक्ष्य: साझा उंगली को 3 बार दबाए रखें</string>
     <string name="minutes">मिनट</string>
     <string name="missed">छूट गया</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">स्ट्रमिंग संकेत</string>
     <string name="strumming_description">नीचे और ऊपर की स्ट्रमिंग, ज़ोर और म्यूट का उपयोग करके सहज, स्थिर ताल बनाएँ।</string>
     <string name="surprise_me">मुझे चौंकाएँ</string>
+    <string name="system">प्रणाली</string>
     <string name="technique">तकनीक</string>
     <string name="technique_click">तकनीक क्लिक</string>
     <string name="tempo">गति</string>
     <string name="to">तक</string>
+    <string name="today">आज</string>
     <string name="today_practice_unfinished">आज का अभ्यास पूरा नहीं हुआ है।</string>
     <string name="too_fast">बहुत तेज़</string>
+    <string name="tools">उपकरण</string>
     <string name="trainer">प्रशिक्षक</string>
     <string name="trainer_description">समयबद्ध राउंड में दस कॉर्ड बदलावों का अभ्यास करें।</string>
     <string name="trainer_intro">अनुकूल राउंड बनाएँ, हर बदलाव को ईमानदारी से आँकें और हर चूक को अगले उपयोगी अभ्यास में बदलें।</string>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chordQualityPitchClasses, filterVoicingsByBass, identifyChordShape, soundingShapeBassPitchClass, soundingShapePitchClasses, spellChordName } from "../../lib/chordChartShape.ts";
+import { chordQualityPitchClasses, filterVoicingsByBass, identifyChordShape, parseCompactFretPattern, soundingShapeBassPitchClass, soundingShapePitchClasses, spellChordName } from "../../lib/chordChartShape.ts";
 
 const item = (id, root, quality, name = root) => ({ id, root, quality, qualityLabel: quality, inversion: "standard", position: "Open shape", chord: { name, frets: [] }, difficultyTags: [], summary: "", recommendedVariant: "", alternateFingerings: [], functionContexts: [], mutingNotes: [], avoidStrings: [], nearbyAlternatives: [], practiceFocus: "" });
 
@@ -38,5 +38,14 @@ test("bass helper follows capo and returns only matching local voicings", () => 
   const g = { id: "g", chord: { frets: [3, 2, 0, 0, 0, 3] } };
   assert.equal(soundingShapeBassPitchClass(c.chord.frets, ["E", "A", "D", "G", "B", "E"], 2), 2);
   assert.deepEqual(filterVoicingsByBass([c, g], "D", ["E", "A", "D", "G", "B", "E"], 2).map((entry) => entry.id), ["c"]);
+});
+
+test("compact fret parser validates exact strings and rejects malformed tokens", () => {
+  assert.deepEqual(parseCompactFretPattern("x32010").frets, [-1, 3, 2, 0, 1, 0]);
+  assert.deepEqual(parseCompactFretPattern("X,3,2,0,1,0").frets, [-1, 3, 2, 0, 1, 0]);
+  assert.deepEqual(parseCompactFretPattern("x|3|2|0|1|0").frets, [-1, 3, 2, 0, 1, 0]);
+  assert.equal(parseCompactFretPattern("x3201").valid, false);
+  assert.equal(parseCompactFretPattern("x32z10").valid, false);
+  assert.equal(parseCompactFretPattern("x3201-10").valid, false);
 });
 

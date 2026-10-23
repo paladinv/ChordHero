@@ -15,6 +15,7 @@
     <string name="all">Alle</string>
     <string name="anchor_from">Anker vanaf</string>
     <string name="anchor_to">Anker naar</string>
+    <string name="appearance">Weergave</string>
     <string name="audio">Audio</string>
     <string name="backing_groove">Eenvoudige lokale begeleiding</string>
     <string name="barre_chords_only">Alleen barré-akkoorden</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">Dagplan</string>
     <string name="daily_plan_description">Plan oefenen met akkoorden, nummers en ritme.</string>
     <string name="daily_session_goal_label">Dagelijks sessiedoel</string>
+    <string name="dark">Donker</string>
     <string name="day">Dag</string>
     <string name="default_tempo">Standaardtempo</string>
     <string name="delete">Verwijderen</string>
@@ -96,6 +98,7 @@
     <string name="library">Bibliotheek</string>
     <string name="library_description">Ontdek akkoorden, bewaar grepen en herhaal.</string>
     <string name="license">Licentie:</string>
+    <string name="light">Licht</string>
     <string name="listening">Luistert…</string>
     <string name="load_warmup">Warming-up van 1 minuut laden</string>
     <string name="loading">Laden…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Pas Chord Hero aan</string>
     <string name="manual_non_timed">Handmatig / zonder tijdslimiet</string>
     <string name="mark_clean">Foutloos markeren</string>
+    <string name="menu">Menu</string>
     <string name="micro_goal">Microdoel: houd een gedeelde vinger 3 keer ingedrukt</string>
     <string name="minutes">minuten</string>
     <string name="missed">Gemist</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">Slag-aanwijzing</string>
     <string name="strumming_description">Bouw een ontspannen, gelijkmatige groove op met neer- en opwaartse slagen, accenten en dempingen.</string>
     <string name="surprise_me">Verras me</string>
+    <string name="system">Systeem</string>
     <string name="technique">Techniek</string>
     <string name="technique_click">Techniekklik</string>
     <string name="tempo">Tempo</string>
     <string name="to">Naar</string>
+    <string name="today">Vandaag</string>
     <string name="today_practice_unfinished">De oefening van vandaag is nog niet afgerond.</string>
     <string name="too_fast">Te snel</string>
+    <string name="tools">Hulpmiddelen</string>
     <string name="trainer">Trainer</string>
     <string name="trainer_description">Oefen tien akkoordwissels in rondes met tijdslimiet.</string>
     <string name="trainer_intro">Stel een adaptieve ronde samen, beoordeel elke wissel eerlijk en maak van elke misser een nuttige oefening.</string>

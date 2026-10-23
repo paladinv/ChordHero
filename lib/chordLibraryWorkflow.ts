@@ -5,10 +5,14 @@ import { chordQuality, chordQualityFromAlias, CHORD_QUALITIES } from "./chordQua
 
 export const LOCAL_CHORDS_KEY = "chord-hero-local-shapes-v1";
 export const TRANSITION_LOG_KEY = "chord-hero-transition-log-v1";
+export const PENDING_SHAPE_REVIEWS_KEY = "chord-hero-pending-shape-reviews-v1";
 export const LIBRARY_BACKUP_VERSION = 1;
 export const MAX_BACKUP_BYTES = 256_000;
 export type LocalChordShape = { id: string; chord: Chord; root: string; quality: string; inversion: "standard" | "inverted"; provenance: "generated" | "manual"; reviewStatus?: "unreviewed" | "user-verified"; reviewedAt?: string; createdAt: string };
 export type TransitionEvent = { id: string; fromId: string; toId: string; outcome: "clean" | "missed"; tempo: number; timestamp: string };
+export type HumanReviewDecision = "approved" | "changes-requested" | "rejected";
+export type HumanReviewRecord = { reviewer: string; decision: HumanReviewDecision; note: string; timestamp: string; source: "human" };
+export type PendingShapeReview = { id: string; shape: LocalChordShape; attributedBy: string; sourceGeneratedAt: string; importedAt: string; history: HumanReviewRecord[] };
 const ROOTS = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 const PITCH_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 const ROOT_PC: Record<string, number> = Object.fromEntries(ROOTS.map((n, i) => [n, i]));
@@ -97,6 +101,74 @@ export function validateTransitionLog(value: unknown): TransitionEvent[] {
   });
 }
 
+const cleanReviewText = (value: unknown, limit: number) => typeof value === "string" ? value.trim().replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, limit) : "";
+const cleanReviewDate = (value: unknown, fallback = "") => typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(Date.parse(value)).toISOString() : fallback;
+
+export function validatePendingShapeReviews(value: unknown): PendingShapeReview[] {
+  if (!Array.isArray(value)) return [];
+  const ids = new Set<string>();
+  return value.slice(-200).flatMap(raw => {
+    if (!raw || typeof raw !== "object") return [];
+    const item = raw as Record<string, unknown>;
+    const shape = validateLocalChordShapes([item.shape])[0];
+    const id = cleanReviewText(item.id, 180);
+    const attributedBy = cleanReviewText(item.attributedBy, 80);
+    const sourceGeneratedAt = cleanReviewDate(item.sourceGeneratedAt);
+    const importedAt = cleanReviewDate(item.importedAt);
+    if (!shape || !/^review-[A-Za-z0-9#_-]{1,170}$/.test(id) || ids.has(id) || !sourceGeneratedAt || !importedAt) return [];
+    ids.add(id);
+    const history = Array.isArray(item.history) ? item.history.slice(-20).flatMap(rawRecord => {
+      if (!rawRecord || typeof rawRecord !== "object") return [];
+      const record = rawRecord as Record<string, unknown>;
+      const reviewer = cleanReviewText(record.reviewer, 80), note = cleanReviewText(record.note, 500), timestamp = cleanReviewDate(record.timestamp);
+      if (!reviewer || !timestamp || (record.decision !== "approved" && record.decision !== "changes-requested" && record.decision !== "rejected")) return [];
+      const decision: HumanReviewDecision = record.decision;
+      return [{ reviewer, decision, note, timestamp, source: "human" as const }];
+    }) : [];
+    return [{ id, shape, attributedBy: attributedBy || "Unattributed submission", sourceGeneratedAt, importedAt, history }];
+  });
+}
+
+export function validateLocalShapeReviewPacket(value: unknown) {
+  let json = "";
+  try { json = JSON.stringify(value) ?? ""; } catch { return { ok: false as const, error: "Review packet is not valid JSON data." }; }
+  if (!json || json.length > MAX_BACKUP_BYTES) return { ok: false as const, error: "Review packet is empty or exceeds the 256 KB limit." };
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { ok: false as const, error: "Invalid review packet object." };
+  const packet = value as Record<string, unknown>;
+  if (packet.kind !== "local-chord-shape-review-packet" || packet.canonicalPromotion !== false || (packet.schemaVersion !== 1 && packet.schemaVersion !== 2) || !Array.isArray(packet.entries)) return { ok: false as const, error: "Unsupported review packet or unsafe promotion flag." };
+  if (packet.entries.length > 200) return { ok: false as const, error: "Review packet exceeds the 200-shape limit." };
+  const shapes = validateLocalChordShapes(packet.entries.map(raw => raw && typeof raw === "object" ? (raw as Record<string, unknown>).shape : null));
+  if (!shapes.length || shapes.length !== packet.entries.length) return { ok: false as const, error: "Review packet contains malformed or duplicate local shapes." };
+  const attribution = packet.attribution && typeof packet.attribution === "object" && !Array.isArray(packet.attribution) ? packet.attribution as Record<string, unknown> : {};
+  const generatedAt = cleanReviewDate(packet.generatedAt);
+  if (!generatedAt) return { ok: false as const, error: "Review packet has no valid generation timestamp." };
+  return { ok: true as const, data: { shapes, generatedAt, submittedBy: cleanReviewText(attribution.submittedBy, 80) || "Unattributed submission", note: cleanReviewText(attribution.note, 500) } };
+}
+
+export function importLocalShapeReviewPacket(value: unknown, existing: unknown, receivedAt = new Date().toISOString()) {
+  const packet = validateLocalShapeReviewPacket(value);
+  if (!packet.ok) return packet;
+  const importedAt = cleanReviewDate(receivedAt);
+  if (!importedAt) return { ok: false as const, error: "Review import time is invalid." };
+  const current = validatePendingShapeReviews(existing);
+  const keys = new Set(current.map(item => `${item.shape.id}\0${item.sourceGeneratedAt}`));
+  const additions = packet.data.shapes.flatMap((shape, index) => {
+    const key = `${shape.id}\0${packet.data.generatedAt}`;
+    if (keys.has(key)) return [];
+    keys.add(key);
+    const stamp = String(Date.parse(packet.data.generatedAt));
+    return [{ id: `review-${shape.id}-${stamp}-${index}`.slice(0, 180), shape, attributedBy: packet.data.submittedBy, sourceGeneratedAt: packet.data.generatedAt, importedAt, history: [] }];
+  });
+  return { ok: true as const, data: validatePendingShapeReviews([...current, ...additions]), importedCount: additions.length, attributionNote: packet.data.note };
+}
+
+export function recordHumanShapeReview(value: unknown, reviewId: string, decision: HumanReviewDecision, reviewer: string, note = "", timestamp = new Date().toISOString()) {
+  const queue = validatePendingShapeReviews(value);
+  const cleanReviewer = cleanReviewText(reviewer, 80), cleanNote = cleanReviewText(note, 500), cleanTimestamp = cleanReviewDate(timestamp);
+  if (!queue.some(item => item.id === reviewId) || !cleanReviewer || !cleanTimestamp || !["approved", "changes-requested", "rejected"].includes(decision)) return queue;
+  return validatePendingShapeReviews(queue.map(item => item.id === reviewId ? { ...item, history: [...item.history, { reviewer: cleanReviewer, decision, note: cleanNote, timestamp: cleanTimestamp, source: "human" as const }].slice(-20) } : item));
+}
+
 export function classifyFingerMovements(from: Chord, to: Chord) {
   return Array.from({ length: 6 }, (_, string) => {
     const a = from.frets[string] ?? -1, b = to.frets[string] ?? -1, fa = from.fingers?.[string] ?? null, fb = to.fingers?.[string] ?? null;
@@ -118,6 +190,50 @@ export function identifyChordFromPitchClasses(pitches: readonly number[]) {
   const best = Math.min(...matches.map(match => match.specificity));
   const ranked = matches.filter(match => match.specificity === best);
   return ranked.length === 1 ? { root: ranked[0].root, quality: ranked[0].quality } : null;
+}
+
+export type CatalogChordMatch = {
+  entry: ChordLibraryItem;
+  match: "exact" | "close";
+  sharedTones: number;
+  missingTones: number;
+  extraTones: number;
+};
+
+/**
+ * Compares one sounding pitch set with stored charts under the same tuning/capo.
+ * The scan and result size are capped because this is intended for an opt-in editor panel.
+ */
+export function findCatalogChordMatches(
+  pitches: readonly number[],
+  entries: readonly ChordLibraryItem[],
+  tuning: ChordLabTuning,
+  capo = 0,
+  limit = 5,
+): CatalogChordMatch[] {
+  const target = new Set(pitches.filter(n => Number.isInteger(n) && n >= 0 && n < 12));
+  if (target.size < 2 || tuning.semitoneOffsets.length !== 6 || tuning.semitoneOffsets.some(n => !Number.isInteger(n) || Math.abs(n) > 24) || !Number.isInteger(capo) || capo < 0 || capo > 24) return [];
+  const boundedLimit = Math.max(1, Math.min(8, Math.floor(limit)));
+  const primaryIdentity = identifyChordFromPitchClasses([...target]);
+  return entries.slice(0, 1000).flatMap((entry) => {
+    if (!Array.isArray(entry.chord?.frets) || entry.chord.frets.length !== 6) return [];
+    const sounding = new Set(entry.chord.frets.flatMap((fret, string) => fret < 0 ? [] : [((OPEN_MIDI[string] + tuning.semitoneOffsets[string] + capo + fret) % 12 + 12) % 12]));
+    if (sounding.size < 2) return [];
+    const sharedTones = [...target].filter(note => sounding.has(note)).length;
+    const missingTones = target.size - sharedTones;
+    const extraTones = [...sounding].filter(note => !target.has(note)).length;
+    const exact = missingTones === 0 && extraTones === 0;
+    const entryRoot = ROOT_PC[normalizeRoot(entry.root)];
+    const soundingEntryRoot = entryRoot === undefined ? undefined : (entryRoot + capo) % 12;
+    const sameIdentity = primaryIdentity !== null && soundingEntryRoot === ROOT_PC[primaryIdentity.root] && chordQuality(entry.quality)?.id === primaryIdentity.quality;
+    if (!exact && !sameIdentity && (sharedTones < Math.min(3, target.size) || missingTones > 1 || extraTones > 1)) return [];
+    return [{ entry, match: exact ? "exact" as const : "close" as const, sharedTones, missingTones, extraTones }];
+  }).sort((left, right) => {
+    if (left.match !== right.match) return left.match === "exact" ? -1 : 1;
+    const leftDistance = left.missingTones + left.extraTones;
+    const rightDistance = right.missingTones + right.extraTones;
+    return leftDistance - rightDistance || right.sharedTones - left.sharedTones || left.entry.id.localeCompare(right.entry.id);
+  }).slice(0, boundedLimit);
 }
 
 export function validateLibraryBackup(value: unknown) {
@@ -160,7 +276,7 @@ export function validateSoundingHarmony(entry: ChordLibraryItem, tuning: ChordLa
   return { status: valid ? "pass" as const : "invalid" as const, message: valid ? slashBass ? "Essential formula tones match; the requested slash bass is present as the lowest sounding note." : "Essential formula tones and declared bass/inversion match the supported chord formula." : `Formula mismatch${result.missing.length ? `; missing essential tone(s) ${result.missing.join(", ")}` : ""}${result.optionalMissing.length ? `; optional color omitted ${result.optionalMissing.join(", ")}` : ""}${unexpected.length ? `; contains unexpected tone(s) ${unexpected.join(", ")}` : ""}${bassIssue}.`, notes: result.actual, missing: result.missing, optionalMissing: result.optionalMissing, bassMidi, bassPitch, stringIssues };
 }
 
-export function buildLocalShapeReviewPacket(value: unknown, tuning: ChordLabTuning, capo = 0) {
+export function buildLocalShapeReviewPacket(value: unknown, tuning: ChordLabTuning, capo = 0, attribution?: { submittedBy?: string; note?: string }) {
   const inputCount = Array.isArray(value) ? value.length : 0;
   const shapes = validateLocalChordShapes(value);
   const entries = shapes.map((shape) => {
@@ -176,11 +292,12 @@ export function buildLocalShapeReviewPacket(value: unknown, tuning: ChordLabTuni
     };
   });
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     kind: "local-chord-shape-review-packet",
     generatedAt: new Date().toISOString(),
     canonicalPromotion: false,
     notice: "Formula and pitch checks are automated estimates; review status is local user metadata. This packet is not teacher endorsement and does not add shapes to the canonical library.",
+    attribution: { submittedBy: cleanReviewText(attribution?.submittedBy, 80) || "Unattributed submission", note: cleanReviewText(attribution?.note, 500) },
     scope: { tuning: tuning.label, capo, limit: 200, inputCount, includedCount: entries.length, excludedCount: Math.max(0, inputCount - entries.length), capped: inputCount > 200 },
     entries
   };
@@ -206,7 +323,12 @@ export function suggestVoicingCorrections(entry: ChordLibraryItem, tuning: Chord
   return suggestions;
 }
 
-export function provenanceConfidence(entry: ChordLibraryItem, source: "curated" | "generated" | "local override", validation: ReturnType<typeof validateSoundingHarmony>) {
+export function provenanceConfidence(entry: ChordLibraryItem, source: "curated" | "generated" | "local override" | "unknown", validation: ReturnType<typeof validateSoundingHarmony>) {
+  if (source === "unknown") return {
+    label: "Source metadata unavailable",
+    score: null,
+    explanation: validation.status === "unverified" ? "Theory validation is unavailable for this quality; source history is not recorded." : validation.status === "pass" ? "The local pitch check passes; no human play-test or editorial provenance is recorded." : `The local pitch check found a possible mismatch for ${entry.chord.name}; no source history is recorded.`
+  };
   const score = source === "curated" ? 72 : source === "generated" ? 45 : 60;
-  return { label: source === "curated" ? "Curated library" : source === "generated" ? "Generated candidate" : "Local edit", score: validation.status === "pass" ? Math.min(95, score + 18) : validation.status === "invalid" ? Math.max(10, score - 30) : score, explanation: validation.status === "unverified" ? "Theory validation is unavailable for this quality." : validation.status === "pass" ? "Structural provenance plus a passing local pitch check; not a peer-reviewed guarantee." : `Local pitch check found a possible mismatch for ${entry.chord.name}.` };
+  return { label: source === "curated" ? "Curated library" : source === "generated" ? "Generated candidate" : "Local edit", score: validation.status === "pass" ? Math.min(95, score + 18) : validation.status === "invalid" ? Math.max(10, score - 30) : score, explanation: validation.status === "unverified" ? "Theory validation is unavailable for this quality." : validation.status === "pass" ? "Source category plus a passing local pitch check; not a peer-reviewed guarantee." : `Local pitch check found a possible mismatch for ${entry.chord.name}.` };
 }

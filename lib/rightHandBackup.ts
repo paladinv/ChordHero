@@ -2,6 +2,7 @@ import { RIGHT_HAND_EXERCISES, type RightHandTechnique } from "./rightHandExerci
 import { validRightHandPattern } from "./rightHandPracticeRuntime";
 import type { ExerciseProgress } from "./rightHandPracticeRuntime";
 import type { CustomRightHandRoutine, PracticePlatformState, PracticeResult } from "./practicePlatform";
+export { RIGHT_HAND_ENCRYPTED_BACKUP_SCHEMA, decryptRightHandBackup, encryptRightHandBackup, isEncryptedRightHandBackup } from "./rightHandBackupCrypto";
 
 export const RIGHT_HAND_BACKUP_LIMIT = 1_000_000;
 export const RIGHT_HAND_RESTORE_FLAG = "chord-hero:right-hand:restore-pending";
@@ -105,6 +106,7 @@ export function parseRightHandBackup(json: string) {
   if (new TextEncoder().encode(json).byteLength > RIGHT_HAND_BACKUP_LIMIT) throw new Error("Backup exceeds the 1 MB limit.");
   return validateRightHandBackup(JSON.parse(json));
 }
+
 export function createRightHandBackup(storage: Pick<Storage, "getItem">, state: PracticePlatformState): RightHandBackup {
   const read = (key: string, fallback: unknown) => { try { return JSON.parse(storage.getItem(key) ?? "null") ?? fallback; } catch { return fallback; } };
   return validateRightHandBackup({ schema: "chord-hero-right-hand-backup-v1", exportedAt: new Date().toISOString(), progress: read(RIGHT_HAND_BACKUP_KEYS.progress, {}), library: read(RIGHT_HAND_BACKUP_KEYS.library, {}), routines: state.customRoutines, history: state.events.filter((event) => event.area === "rightHand"), preferences: { layout: storage.getItem(RIGHT_HAND_BACKUP_KEYS.layout), settings: read(RIGHT_HAND_BACKUP_KEYS.settings, {}), modes: read(RIGHT_HAND_BACKUP_KEYS.modes, {}), setup: read(RIGHT_HAND_BACKUP_KEYS.setup, {}), session: read(RIGHT_HAND_BACKUP_KEYS.session, {}) } });

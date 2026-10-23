@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { validateChordQualityDefinitions, validateHarmonicNotes, validateHarmonicReviewBaseline } from "./validate-harmonic-notes.mjs";
+import { buildChordLibraryRegressionSnapshot, compareChordLibraryRegressionSnapshot } from "./chord-library-regression.mjs";
 
 const directory = path.join(process.cwd(), "shared/content/v1");
 const read = (name) => JSON.parse(fs.readFileSync(path.join(directory, name), "utf8"));
@@ -9,6 +10,7 @@ const rightHand = read("right-hand.json");
 const songs = read("songs.json");
 const settings = read("settings.json");
 const harmonicReviewBaseline = read("harmonic-review-baseline.json");
+const chordLibraryRegressionBaseline = read("chord-library-regression-baseline.json");
 const fail = (message) => { throw new Error(message); };
 
 for (const document of [chords, rightHand, settings]) {
@@ -37,7 +39,6 @@ for (const [familyKey, family] of chordFamilies) {
     console.warn(`Coverage note: ${familyKey} has ${family.standard} standard and ${family.inverted} inverted voicings`);
   }
 }
-if (chordIDs.size !== 346) fail(`Expected the web app's 346 chord voicings, found ${chordIDs.size}`);
 for (const level of chords.levels) for (const id of level.chordIds) if (!chordIDs.has(id)) fail(`Unknown level chord ${id}`);
 for (const pack of chords.progressionPacks) for (const id of pack.chordIds) if (!chordIDs.has(id)) fail(`Unknown pack chord ${id}`);
 if (chords.levels.length !== 4) fail("Expected four trainer levels");
@@ -75,9 +76,15 @@ const harmonicReport = validateHarmonicNotes(chords.chordLibrary, chords.quality
 if (harmonicReport.malformed.length) fail(`Malformed chord charts: ${harmonicReport.malformed.join(", ")}`);
 if (harmonicReport.bassWarnings) fail(`Incorrect slash-bass labels: ${harmonicReport.slashBassWarnings.join(", ")}`);
 if (harmonicReport.unreviewedPartialNotes.length) fail(`New or worsened unreviewed partial-tone charts: ${harmonicReport.unreviewedPartialNotes.map((item) => `${item.id} missing ${item.newIntervals.join(",")}`).join("; ")}`);
+const regressionReport = compareChordLibraryRegressionSnapshot(buildChordLibraryRegressionSnapshot(chords, harmonicReport), chordLibraryRegressionBaseline);
+if (regressionReport.regressions.length) fail(`Chord library release regression: ${regressionReport.regressions.join("; ")}`);
+if (regressionReport.chartChanges.addedChartIds.length || regressionReport.chartChanges.modifiedChartIds.length) {
+  console.log(`Chord chart changes: added [${regressionReport.chartChanges.addedChartIds.join(", ")}]; modified [${regressionReport.chartChanges.modifiedChartIds.join(", ")}].`);
+}
 
-console.log(`Shared content is valid: 346 chords, 4 levels, 4 packs, 36 exercises, 50 songs, 5 tunings. Harmonic coverage: ${harmonicReport.complete} complete; ${harmonicReport.partial} review-required legacy gaps unresolved (${harmonicReport.partialNotes.filter((item) => item.essentialMissing.length).length} with essential-tone gaps, ${harmonicReport.partialNotes.filter((item) => item.optionalMissing.length).length} with optional-color omissions).`);
+console.log(`Shared content is valid: ${chordIDs.size} chords, 4 levels, 4 packs, 36 exercises, 50 songs, 5 tunings. Harmonic coverage: ${harmonicReport.complete} complete; ${harmonicReport.partial} review-required legacy gaps unresolved (${harmonicReport.partialNotes.filter((item) => item.essentialMissing.length).length} with essential-tone gaps, ${harmonicReport.partialNotes.filter((item) => item.optionalMissing.length).length} with optional-color omissions).`);
 console.log(`Coverage roadmap: ${harmonicReport.coverage.length} root/quality combinations across 12 roots x ${chords.qualityDefinitions.length} canonical qualities; ${harmonicReport.missingCombinations.length} combinations currently have no curated chart.`);
+console.log(`Release snapshot deltas: charts ${regressionReport.deltas.chartCount >= 0 ? "+" : ""}${regressionReport.deltas.chartCount}; covered families ${regressionReport.deltas.populatedRootQualityCells >= 0 ? "+" : ""}${regressionReport.deltas.populatedRootQualityCells}; uncovered families ${regressionReport.deltas.uncoveredRootQualityCells >= 0 ? "+" : ""}${regressionReport.deltas.uncoveredRootQualityCells}; structural ${regressionReport.deltas.structuralIssues >= 0 ? "+" : ""}${regressionReport.deltas.structuralIssues}; unreviewed pitch ${regressionReport.deltas.unreviewedPitchIssues >= 0 ? "+" : ""}${regressionReport.deltas.unreviewedPitchIssues}; slash bass ${regressionReport.deltas.slashBassIssues >= 0 ? "+" : ""}${regressionReport.deltas.slashBassIssues}; review-required gaps ${regressionReport.deltas.reviewRequiredHarmonicGaps >= 0 ? "+" : ""}${regressionReport.deltas.reviewRequiredHarmonicGaps}.`);
 for (const root of ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]) {
   const cells = harmonicReport.coverage.filter((cell) => cell.root === root);
   console.log(`  ${root}: ${cells.map((cell) => `${cell.quality}=${cell.missing ? "missing" : cell.count}`).join(" ")}`);

@@ -8,7 +8,10 @@ export type BuilderTemplate = typeof TEMPLATES[number];
 
 export function resolveSection(composition: SongComposition, section: SongCompositionSection): SongCompositionSection {
   const source = composition.sections.find((item) => item.id === section.linkedTo && !item.linkedTo);
-  return source ? { ...source, id: section.id, title: section.title, repeats: section.repeats, linkedTo: source.id, pageBreak: section.pageBreak } : section;
+  if (!source) return section;
+  const mixByTrack = { ...(source.mixByTrack ?? {}) };
+  Object.entries(section.mixByTrack ?? {}).forEach(([trackId, mix]) => { mixByTrack[trackId] = { ...mixByTrack[trackId], ...mix }; });
+  return { ...source, id: section.id, title: section.title, repeats: section.repeats, linkedTo: source.id, pageBreak: section.pageBreak, mixByTrack: Object.keys(mixByTrack).length ? mixByTrack : undefined };
 }
 
 export function syncLinkedSections(composition: SongComposition): SongComposition {
@@ -80,6 +83,104 @@ export function suggestVoicings(track: SongCompositionTrack, chord: string, prev
   return results.sort((a, b) => a.score - b.score).slice(0, 4).map((item) => item.frets);
 }
 
+/** Apply the lowest-movement practical shape to each chord in order across a whole section. */
+export function optimizeSectionVoicings(composition: SongComposition, sectionId: string, trackId: string) {
+  const track = composition.tracks.find((item) => item.id === trackId);
+  if (!track || !["guitar", "ukulele", "bass"].includes(track.instrument)) return composition;
+  const occurrence = composition.sections.find((item) => item.id === sectionId);
+  if (!occurrence) return composition;
+  const sourceId = occurrence.linkedTo ?? occurrence.id;
+  const source = composition.sections.find((item) => item.id === sourceId);
+  if (!source) return composition;
+  let next = composition;
+  let previous: Array<number | null> | undefined;
+  const measures = source.measuresByTrack[trackId] ?? [];
+  measures.forEach((measure, measureIndex) => {
+    const updates = new Map<string, Array<number | null>>();
+    for (const event of [...measure.events].sort((left, right) => left.startBeat - right.startBeat)) {
+      if (event.kind !== "chord" || !event.chord) continue;
+      const shape = suggestVoicings(track, event.chord, previous)[0];
+      if (shape) { updates.set(event.id, shape); previous = shape; }
+    }
+    if (updates.size) next = editMeasure(next, sectionId, trackId, measureIndex, (current) => ({ ...current, events: current.events.map((event) => updates.has(event.id) ? { ...event, voicing: updates.get(event.id), midiPitches: undefined } : event) }));
+  });
+  return next;
+}
+
+/** Transpose every pitched part and key while keeping fretted notes playable where possible. */
+export function transposeComposition(composition: SongComposition, semitones: number): SongComposition {
+  const shift = Math.max(-24, Math.min(24, Math.round(semitones)));
+  if (!shift) return composition;
+  const sharpNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  const flatNames = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+  const rootPitches: Record<string, number> = { C: 0, "B#": 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, Fb: 4, "E#": 5, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11, Cb: 11 };
+  const keyMatch = composition.key.match(/^([A-G](?:#|b)?)(m?)$/);
+  const keyRoot = keyMatch ? rootPitches[keyMatch[1]] : undefined;
+  const preferFlats = /b/.test(keyMatch?.[1] ?? "") || ["F", "Bb", "Eb", "Ab", "Dm", "Gm", "Cm", "Fm", "Bbm", "Ebm"].includes(composition.key);
+  const key = keyRoot === undefined ? composition.key : `${(preferFlats ? flatNames : sharpNames)[(keyRoot + shift + 120) % 12]}${keyMatch?.[2] ?? ""}`;
+  const tracksById = new Map(composition.tracks.map((track) => [track.id, track]));
+  const sections = composition.sections.map((section) => ({
+    ...section,
+    measuresByTrack: Object.fromEntries(Object.entries(section.measuresByTrack).map(([trackId, measures]) => {
+      const track = tracksById.get(trackId);
+      if (!track || track.instrument === "percussion") return [trackId, measures];
+      const fretted = ["guitar", "ukulele", "bass"].includes(track.instrument);
+      return [trackId, measures.map((measure) => ({ ...measure, events: measure.events.map((event) => {
+        if (event.kind === "rest") return event;
+        const originalPitches = eventMidiPitches(track, event);
+        const pitchShifted = originalPitches.map((pitch) => Math.max(0, Math.min(127, pitch + shift)));
+        const transposed = { ...transposeEvent(event, shift), id: event.id };
+        if (event.kind === "chord" && fretted && transposed.chord) {
+          const shiftedShape = transposed.voicing;
+          if (shiftedShape?.length && shiftedShape.every((fret) => fret === null || fret >= 0 && fret <= 24)) return { ...transposed, midiPitches: event.midiPitches?.map((pitch) => Math.max(0, Math.min(127, pitch + shift))) };
+          const shape = suggestVoicings(track, transposed.chord, event.voicing)[0];
+          if (shape) return { ...transposed, voicing: shape, midiPitches: undefined };
+        }
+        if (event.kind === "note" && fretted && pitchShifted.length) {
+          const candidates = track.tuning.flatMap((open, index) => {
+            const fret = pitchShifted[0] - open - track.capo;
+            return fret >= 0 && fret <= 24 ? [{ string: track.tuning.length - index, fret }] : [];
+          }).sort((left, right) => Math.abs(left.fret - (event.fret ?? 0)) - Math.abs(right.fret - (event.fret ?? 0)) || left.fret - right.fret);
+          const position = candidates[0];
+          return { ...transposed, midiPitches: pitchShifted, string: position?.string, fret: position?.fret };
+        }
+        return event.kind === "note" || event.midiPitches?.length ? { ...transposed, midiPitches: pitchShifted } : transposed;
+      }) }))];
+    })),
+  }));
+  return { ...composition, key, sections };
+}
+
+export type HarmonicClash = { sectionId: string; sectionTitle: string; trackId: string; measureIndex: number; eventId: string; chord: string; pitch: number; suggestedPitch: number };
+
+/** Find strong-beat melody notes a semitone or tone away from an active chord tone. */
+export function findCompositionHarmonicClashes(composition: SongComposition): HarmonicClash[] {
+  const clashes: HarmonicClash[] = [];
+  for (const section of composition.sections) {
+    const measureTotal = Math.max(0, ...Object.values(section.measuresByTrack).map((measures) => measures.length));
+    for (let measureIndex = 0; measureIndex < measureTotal; measureIndex += 1) {
+      const chordEvents = composition.tracks.filter((track) => track.instrument !== "percussion").flatMap((track) =>
+        (section.measuresByTrack[track.id]?.[measureIndex]?.events ?? []).filter((event) => event.kind === "chord").map((event) => ({ trackId: track.id, event, pitches: eventMidiPitches(track, event) })));
+      if (!chordEvents.length) continue;
+      for (const track of composition.tracks.filter((item) => item.instrument !== "percussion")) {
+        for (const event of section.measuresByTrack[track.id]?.[measureIndex]?.events ?? []) {
+          if (event.kind !== "note" || Math.abs(event.startBeat - Math.round(event.startBeat)) > 0.001) continue;
+          const activeChord = chordEvents.filter((chord) => chord.trackId !== track.id && chord.event.startBeat <= event.startBeat + 0.001 && chord.event.startBeat + chord.event.durationBeats > event.startBeat + 0.001).sort((left, right) => right.event.startBeat - left.event.startBeat)[0];
+          if (!activeChord?.pitches.length) continue;
+          for (const pitch of eventMidiPitches(track, event)) {
+            if (activeChord.pitches.some((chordPitch) => chordPitch % 12 === pitch % 12)) continue;
+            const suggestions = Array.from({ length: 5 }, (_, index) => index - 2).filter((delta) => delta !== 0 && activeChord.pitches.some((chordPitch) => (chordPitch + delta) % 12 === pitch % 12)).sort((left, right) => Math.abs(left) - Math.abs(right));
+            const delta = suggestions[0];
+            if (delta === undefined) continue;
+            clashes.push({ sectionId: section.id, sectionTitle: section.title, trackId: track.id, measureIndex, eventId: event.id, chord: activeChord.event.chord ?? "chord", pitch, suggestedPitch: pitch - delta });
+          }
+        }
+      }
+    }
+  }
+  return clashes.slice(0, 200);
+}
+
 const CHORD_ROOTS: Record<string, number> = { C: 0, "B#": 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, Fb: 4, "E#": 5, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11, Cb: 11 };
 const SCALE_NOTES: Record<string, string[]> = {
   C: ["C", "D", "E", "F", "G", "A", "B"], G: ["G", "A", "B", "C", "D", "E", "F#"], D: ["D", "E", "F#", "G", "A", "B", "C#"], A: ["A", "B", "C#", "D", "E", "F#", "G#"], E: ["E", "F#", "G#", "A", "B", "C#", "D#"], B: ["B", "C#", "D#", "E", "F#", "G#", "A#"], "F#": ["F#", "G#", "A#", "B", "C#", "D#", "E#"], "C#": ["C#", "D#", "E#", "F#", "G#", "A#", "B#"],
@@ -98,8 +199,13 @@ export function suggestHarmonicChords(key: string, current = "") {
     const fifth = (scale[(index + 4) % 7] + (index + 4 >= 7 ? 12 : 0)) - degree;
     const quality = third === 3 && fifth === 6 ? "dim" : third === 3 ? "m" : "";
     const chord = `${scaleNotes[index]}${quality}`;
-    const roman = ["I", "II", "III", "IV", "V", "VI", "VII"][index];
-    return { chord, roman: quality === "m" ? roman.toLowerCase() : quality === "dim" ? `${roman.toLowerCase()}°` : roman };
+    const majorRoman = ["I", "II", "III", "IV", "V", "VI", "VII"];
+    const minorRoman = ["I", "II", "III", "IV", "V", "VI", "VII"];
+    const numeral = (minor ? minorRoman : majorRoman)[index];
+    const roman = quality === "m" ? numeral.toLowerCase() : quality === "dim" ? `${numeral.toLowerCase()}°` : numeral;
+    const role = index === 0 || index === 2 || minor && index === 5 ? "Tonic" : index === 1 || index === 3 ? "Predominant" : index === 4 ? "Dominant" : "Color";
+    const explanation = role === "Tonic" ? "A stable home or resting color." : role === "Predominant" ? "Moves away from home and sets up a cadence." : role === "Dominant" ? minor ? "Natural-minor v has a softer pull; raising its third creates a stronger major V resolution." : "Builds tension that commonly resolves to the tonic." : "A neighboring scale chord for a less settled phrase.";
+    return { chord, roman, role, explanation };
   }).filter((item) => item.chord !== current);
 }
 
@@ -132,6 +238,18 @@ export function checkComposition(composition: SongComposition): CompositionIssue
       const length = measure.beats??beats;
       const report = (message: string) => issues.push({ sectionId: section.id, trackId: track.id, measureIndex, message: `${section.title}, ${track.name}, bar ${measureIndex + 1}: ${message}` });
       const events = [...measure.events].sort((a, b) => a.startBeat - b.startBeat);
+      if (track.instrument !== "percussion" && events.length) {
+        let coveredUntil = 0;
+        let coveredBeats = 0;
+        for (const event of events) {
+          const start = Math.max(0, event.startBeat);
+          const end = Math.min(length, event.startBeat + event.durationBeats);
+          coveredBeats += Math.max(0, end - Math.max(start, coveredUntil));
+          coveredUntil = Math.max(coveredUntil, end);
+        }
+        const silentBeats = length - coveredBeats;
+        if (silentBeats >= 1) report(`written events cover ${Number(coveredBeats.toFixed(2))} of ${Number(length.toFixed(2))} beats; add rests or extend events to notate the remaining ${Number(silentBeats.toFixed(2))} silent beats.`);
+      }
       for (let i = 0; i < events.length; i++) {
         const event = events[i];
         if (event.startBeat < 0 || !event.grace && event.startBeat + event.durationBeats > length + 0.001) report("event extends outside the measure.");
@@ -156,6 +274,21 @@ export function checkComposition(composition: SongComposition): CompositionIssue
         if (event.tie && !events[i + 1] && measureIndex === (section.measuresByTrack[track.id]?.length ?? 0) - 1) report("tie has no following event in this section.");
       }
     });
+    if (["guitar", "ukulele", "bass"].includes(track.instrument)) {
+      let previous: { center: number; chord: string } | undefined;
+      for (let measureIndex = 0; measureIndex < (section.measuresByTrack[track.id] ?? []).length; measureIndex += 1) {
+        const measure = section.measuresByTrack[track.id][measureIndex];
+        for (const event of [...measure.events].sort((left, right) => left.startBeat - right.startBeat)) {
+          if (event.kind !== "chord" || !event.chord || !event.voicing?.some((fret) => fret !== null)) continue;
+          const frets = event.voicing.filter((fret): fret is number => fret !== null && fret > 0);
+          const center = frets.length ? frets.reduce((sum, fret) => sum + fret, 0) / frets.length : 0;
+          if (previous && center > 0 && previous.center > 0 && Math.abs(center - previous.center) >= 6) {
+            issues.push({ sectionId: section.id, trackId: track.id, measureIndex, message: `${section.title}, ${track.name}, bar ${measureIndex + 1}: ${previous.chord} to ${event.chord} moves about ${Math.round(Math.abs(center - previous.center))} frets; try a closer voicing or section voice-leading.` });
+          }
+          previous = { center, chord: event.chord };
+        }
+      }
+    }
   }
   for (const section of composition.sections) for (const measureIndex of Array.from({ length: Math.max(1, ...composition.tracks.map((track) => section.measuresByTrack[track.id]?.length ?? 0)) }, (_, index) => index)) {
     const notes = composition.tracks.flatMap((track) => (section.measuresByTrack[track.id]?.[measureIndex]?.events ?? []).flatMap((event) => event.kind === "rest" || track.instrument === "percussion" ? [] : eventMidiPitches(track, event).map((pitch) => ({ track, event, pitch }))));

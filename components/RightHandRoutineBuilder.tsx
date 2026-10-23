@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { RightHandExercise, RightHandTechnique } from "../lib/rightHandExercises";
 import { validRightHandPattern, validRightHandPatternToken } from "../lib/rightHandPracticeRuntime";
 import { readPracticePlatformState, updatePracticePlatformState, type CustomRightHandRoutine } from "../lib/practicePlatform";
+import { duplicateRoutineToken, insertRoutineToken, moveRoutineToken, removeRoutineToken, replaceRoutineToken, toggleRoutineTokenAccent } from "../lib/rightHandRoutineEditing";
 
 type Props = {
   exercise: RightHandExercise;
@@ -33,6 +34,7 @@ function usableRoutines(value: unknown, technique: RightHandTechnique) {
 export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine }: Props) {
   const [title, setTitle] = useState("");
   const [tokens, setTokens] = useState<string[]>(() => exercise.pattern.slice(0, 32));
+  const [insertAt, setInsertAt] = useState(() => Math.min(exercise.pattern.length, 32));
   const [routines, setRoutines] = useState<CustomRightHandRoutine[]>([]);
   const [selectedRoutineId, setSelectedRoutineId] = useState("");
   const [message, setMessage] = useState("");
@@ -46,6 +48,7 @@ export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine 
 
   useEffect(() => {
     setTokens(exercise.pattern.slice(0, 32));
+    setInsertAt(Math.min(exercise.pattern.length, 32));
     setTitle("");
     setSelectedRoutineId("");
     setMessage("");
@@ -56,9 +59,32 @@ export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine 
 
   const addToken = (token: string) => {
     if (tokens.length >= 32 || !validRightHandPatternToken(token, exercise.technique)) return;
-    setTokens((current) => [...current, token]);
+    const position = Math.max(0, Math.min(insertAt, tokens.length));
+    setTokens((current) => insertRoutineToken(current, token, position));
+    setInsertAt(position + 1);
   };
-  const removeToken = (index: number) => setTokens((current) => current.filter((_, itemIndex) => itemIndex !== index));
+  const removeToken = (index: number) => {
+    setTokens((current) => removeRoutineToken(current, index));
+    setInsertAt((position) => position > index ? position - 1 : position);
+  };
+  const duplicateToken = (index: number) => {
+    if (tokens.length >= 32) return;
+    setTokens((current) => duplicateRoutineToken(current, index));
+    setInsertAt(index + 2);
+  };
+  const moveToken = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= tokens.length) return;
+    setTokens((current) => moveRoutineToken(current, index, direction));
+    setInsertAt(target);
+  };
+  const replaceToken = (index: number, token: string) => {
+    if (!validRightHandPatternToken(token, exercise.technique)) return;
+    setTokens((current) => replaceRoutineToken(current, index, token, exercise.technique));
+  };
+  const toggleAccent = (index: number) => {
+    setTokens((current) => toggleRoutineTokenAccent(current, index, exercise.technique));
+  };
 
   const load = (id: string) => {
     setSelectedRoutineId(id);
@@ -66,6 +92,7 @@ export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine 
     if (!routine) return;
     setTitle(routine.title);
     setTokens([...routine.pattern]);
+    setInsertAt(routine.pattern.length);
     setMessage(`Loaded ${routine.title}.`);
   };
 
@@ -105,11 +132,31 @@ export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine 
       <div className="routine-editor">
         <label>Routine name<input value={title} maxLength={80} onChange={(event) => setTitle(event.target.value)} placeholder="My crossing warmup" /></label>
         {routines.length ? <label>Load saved routine<select value={selectedRoutineId} onChange={(event) => load(event.target.value)}><option value="">New routine</option>{routines.map((routine) => <option key={routine.id} value={routine.id}>{routine.title}</option>)}</select></label> : null}
-        <div className="routine-token-palette" aria-label={`${exercise.technique} token palette`}><span className="label">Add a token</span>{palette.map((token) => <button key={token} type="button" onClick={() => addToken(token)} disabled={tokens.length >= 32}>{token}</button>)}</div>
-        <div className="routine-token-preview" aria-label="Routine pattern preview"><span className="label">Preview · {tokens.length}/32 steps</span><div>{tokens.map((token, index) => <button type="button" key={`${token}-${index}`} onClick={() => removeToken(index)} title="Remove token" aria-label={`Remove ${token} at step ${index + 1}`}>{token}</button>)}</div></div>
+        <div className="routine-token-palette" aria-label={`${exercise.technique} token palette`}>
+          <label className="routine-insert-position">Insert at<select value={insertAt} onChange={(event) => setInsertAt(Number(event.target.value))} aria-label="Choose where the next token is inserted">
+            <option value={0}>Beginning</option>
+            {tokens.map((token, index) => <option key={`insert-${index}`} value={index + 1}>After step {index + 1} ({token})</option>)}
+          </select></label>
+          <span className="label">Add a token</span>{palette.map((token) => <button key={token} type="button" onClick={() => addToken(token)} disabled={tokens.length >= 32} aria-label={`Insert ${token} at the selected position`}>{token}</button>)}
+        </div>
+        <div className="routine-token-preview" aria-label="Routine pattern preview">
+          <span className="label">Preview · {tokens.length}/32 steps</span>
+          <div className="routine-token-list" role="list">
+            {tokens.map((token, index) => <div className="routine-token-step" key={`${token}-${index}`} role="listitem">
+              <label className="routine-token-value">Step {index + 1}<select value={token} onChange={(event) => replaceToken(index, event.target.value)} aria-label={`Replace token at step ${index + 1}`}>{palette.map((option) => <option key={option} value={option}>{option}</option>)}{token.endsWith("!") && !palette.includes(token) ? <option value={token}>{token}</option> : null}</select></label>
+              <div className="routine-token-controls" aria-label={`Controls for ${token} at step ${index + 1}`}>
+                <button type="button" onClick={() => toggleAccent(index)} aria-pressed={token.endsWith("!")} aria-label={`${token.endsWith("!") ? "Remove" : "Add"} accent at step ${index + 1}`} title={token.endsWith("!") ? "Remove accent" : "Accent step"}>!</button>
+                <button type="button" onClick={() => moveToken(index, -1)} disabled={index === 0} aria-label={`Move ${token} at step ${index + 1} earlier`} title="Move earlier">↑</button>
+                <button type="button" onClick={() => moveToken(index, 1)} disabled={index === tokens.length - 1} aria-label={`Move ${token} at step ${index + 1} later`} title="Move later">↓</button>
+                <button type="button" onClick={() => duplicateToken(index)} disabled={tokens.length >= 32} aria-label={`Duplicate ${token} at step ${index + 1}`} title="Duplicate step">＋</button>
+                <button type="button" onClick={() => removeToken(index)} aria-label={`Remove ${token} at step ${index + 1}`} title="Remove step">×</button>
+              </div>
+            </div>)}
+          </div>
+        </div>
         <div className="routine-actions"><button type="button" onClick={save}>{selectedRoutine ? "Update routine" : "Save routine"}</button>{selectedRoutine ? <><button type="button" onClick={() => onApplyRoutine?.(selectedRoutine)} disabled={!onApplyRoutine}>Apply to player</button><button type="button" onClick={remove}>Delete</button></> : null}</div>
       </div>
-      <p role="status">{message || "Tokens are technique-aware; click a preview token to remove it."}</p>
+      <p role="status">{message || "Choose an insertion point, then add, reorder, duplicate, or remove individual steps."}</p>
     </details>
   );
 }

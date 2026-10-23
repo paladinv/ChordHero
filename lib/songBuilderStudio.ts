@@ -74,7 +74,7 @@ export function assignPitches(track: SongCompositionTrack, event: SongCompositio
 }
 export function suggestFingerings(track: SongCompositionTrack, event: SongCompositionEvent, previousFret = 0) {
   const pitch = eventMidiPitches(track, event)[0];
-  return track.tuning.flatMap((open, index) => { const fret = pitch - open - track.capo; return fret >= 0 && fret <= 24 ? [{ string: track.tuning.length - index, fret, distance: Math.abs(fret - previousFret) }] : []; }).sort((a, b) => a.distance - b.distance || a.fret - b.fret);
+  return track.tuning.flatMap((open, index) => { const fret = pitch - open - track.capo; const handPosition = previousFret > 0 ? Math.max(0, previousFret - 1) : Math.max(0, fret - 3); const finger = fret === 0 ? 0 : Math.max(1, Math.min(4, fret - handPosition)); return fret >= 0 && fret <= 24 ? [{ string: track.tuning.length - index, fret, finger, distance: Math.abs(fret - previousFret) }] : []; }).sort((a, b) => a.distance - b.distance || a.fret - b.fret);
 }
 export function generatePattern(composition: SongComposition, sectionId: string, sourceId: string, targetId: string, kind: PatternKind) {
   const section = composition.sections.find((item) => item.id === sectionId)!;
@@ -146,6 +146,70 @@ export function generatePattern(composition: SongComposition, sectionId: string,
   });
   return next;
 }
+
+export type StepGroove = { kick: boolean[]; snare: boolean[]; hat: boolean[] };
+export type StrumPatternStep = { direction: "down" | "up" | "rest"; accent: boolean };
+export type StrumPattern = StrumPatternStep[];
+/** Apply a reusable 16-step strum pattern to the chord changes across a section. */
+export function generateStrumPattern(composition: SongComposition, sectionId: string, sourceId: string, targetId: string, pattern: StrumPattern) {
+  if (pattern.length !== 16 || pattern.some((step) => !step || !["down", "up", "rest"].includes(step.direction))) throw new Error("A strum pattern needs 16 valid steps.");
+  const section = composition.sections.find((item) => item.id === sectionId);
+  const source = composition.tracks.find((item) => item.id === sourceId);
+  const target = composition.tracks.find((item) => item.id === targetId);
+  if (!section || !source || !target) throw new Error("Select a section and both instrument tracks first.");
+  if (!["guitar", "ukulele"].includes(target.instrument)) throw new Error("Custom strumming patterns can be applied to guitar or ukulele tracks.");
+  const measures = section.measuresByTrack[sourceId] ?? [];
+  if (!measures.some((measure) => measure.events.some((event) => event.kind === "chord"))) throw new Error(`Add chord changes to ${source.name} before generating a strum pattern.`);
+  let lastChord: SongCompositionEvent | undefined;
+  let next = composition;
+  measures.forEach((measure, measureIndex) => {
+    const chords = measure.events.filter((event) => event.kind === "chord").sort((left, right) => left.startBeat - right.startBeat);
+    const beats = measureBeats(composition, sectionId, measureIndex);
+    const events: SongCompositionEvent[] = [];
+    for (let stepIndex = 0; stepIndex < pattern.length; stepIndex += 1) {
+      const step = pattern[stepIndex];
+      const startBeat = beats * stepIndex / pattern.length;
+      if (step.direction === "rest") continue;
+      const chord = chords.filter((event) => event.startBeat <= startBeat).at(-1) ?? lastChord;
+      if (!chord) continue;
+      const voicing = suggestVoicings(target, chord.chord ?? "C")[0];
+      events.push({
+        id: uid(), kind: "chord", chord: chord.chord, voicing,
+        startBeat, durationBeats: Math.min(beats / pattern.length, beats - startBeat),
+        technique: step.direction === "down" ? "strum-down" : "strum-up", strumSeconds: .025, accent: step.accent,
+        velocity: step.accent ? .94 : .72,
+      });
+    }
+    lastChord = chords.at(-1) ?? lastChord;
+    next = editMeasure(next, sectionId, targetId, measureIndex, (current) => ({ ...current, events }));
+  });
+  return next;
+}
+
+/** Replace one percussion part with a reusable 16-step pattern, scaled to each bar's length. */
+export function generateStepGroove(composition: SongComposition, sectionId: string, trackId: string, groove: StepGroove) {
+  const target = composition.tracks.find((item) => item.id === trackId);
+  if (!target || target.instrument !== "percussion") throw new Error("Choose a percussion track to apply a custom groove.");
+  const section = composition.sections.find((item) => item.id === sectionId);
+  if (!section) return composition;
+  const count = section.measuresByTrack[trackId]?.length ?? 0;
+  let next = composition;
+  for (let measureIndex = 0; measureIndex < count; measureIndex += 1) {
+    const beats = measureBeats(composition, sectionId, measureIndex);
+    const events: SongCompositionEvent[] = [];
+    for (let step = 0; step < 16; step += 1) {
+      const startBeat = beats * step / 16;
+      for (const [row, midi] of [[groove.kick, 36], [groove.snare, 38], [groove.hat, 42]] as const) {
+        if (!row[step]) continue;
+        const accent = midi !== 42 && (step === 0 || step === 8);
+        events.push({ id: uid(), kind: "note", startBeat, durationBeats: Math.min(.15, beats - startBeat), midiPitches: [midi], velocity: accent ? .95 : midi === 42 ? .52 : .72, accent });
+      }
+    }
+    next = editMeasure(next, sectionId, trackId, measureIndex, (measure) => ({ ...measure, events: events.sort((left, right) => left.startBeat - right.startBeat || (left.midiPitches?.[0] ?? 0) - (right.midiPitches?.[0] ?? 0)) }));
+  }
+  return next;
+}
+
 export function portableSong(song: LibrarySong) {
   return { format: "chord-hero-composition", version: 1, savedAt: new Date().toISOString(), song: { title: song.title, artist: song.artist, composition: song.composition, builderPhrases: song.builderPhrases ?? [], builderArrangements: song.builderArrangements ?? [] } };
 }

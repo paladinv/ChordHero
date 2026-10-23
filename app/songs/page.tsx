@@ -231,6 +231,7 @@ export default function SongsPage() {
   const [showLyrics, setShowLyrics] = useState(true);
   const [showTab, setShowTab] = useState(true);
   const [chordSpelling, setChordSpelling] = useState<"key" | "sharps" | "flats">("key");
+  const [diagramOrientation, setDiagramOrientation] = useState<"right" | "left">("right");
   const [simplifyMode, setSimplifyMode] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState("");
   const [midiStatus, setMidiStatus] = useState("MIDI pedal not connected");
@@ -265,6 +266,16 @@ export default function SongsPage() {
   const currentSongChordLookupName = transposedChords[currentChordIndex];
   const currentSongChord = CHORD_LOOKUP.get(currentSongChordLookupName) ?? null;
   const songTempoMs = Math.round(60000 / songTempoBpm);
+  const returnHref = useMemo(() => {
+    if (!returnTo) return "";
+    const url = new URL(returnTo, "https://chordhero.invalid");
+    if (activeSong.id) url.searchParams.set("songId", activeSong.id);
+    if (activeVariation?.id) url.searchParams.set("variationId", activeVariation.id);
+    if (activePracticeSection?.id) url.searchParams.set("sectionId", activePracticeSection.id);
+    url.searchParams.set("tempo", String(songTempoBpm));
+    url.searchParams.set("step", String(songStep));
+    return `${url.pathname}${url.search}${url.hash}`;
+  }, [returnTo, activeSong.id, activeVariation?.id, activePracticeSection?.id, songTempoBpm, songStep]);
 
   const resetSong = useCallback(() => {
     setSongStep(loopStart ?? 0); setSongBeat(0); setSongCountIn(4); setSongStatus("idle");
@@ -282,8 +293,19 @@ export default function SongsPage() {
     const nextIndex = Math.max(0, availableSongs.findIndex((song) => song.id === requestedSongId));
     const requestedVariationId = params.get("variationId");
     const requestedSetlistId = params.get("setlistId");
+    const requestedSectionId = params.get("sectionId") ?? params.get("loopSection");
     const requestedReturnTo = params.get("returnTo");
-    if (requestedReturnTo?.startsWith("/song-library") && !requestedReturnTo.startsWith("//")) setReturnTo(requestedReturnTo);
+    let safeReturnTo = "";
+    if (requestedReturnTo) {
+      try { const candidate = new URL(requestedReturnTo, "https://chordhero.invalid"); if (candidate.origin === "https://chordhero.invalid" && candidate.pathname === "/song-library") safeReturnTo = `${candidate.pathname}${candidate.search}${candidate.hash}`; } catch { /* Ignore malformed return routes. */ }
+    }
+    if (!safeReturnTo && requestedSongId) {
+      const returnParams = new URLSearchParams({ view: "browse", songId: requestedSongId });
+      if (requestedVariationId) returnParams.set("variationId", requestedVariationId);
+      if (requestedSectionId) returnParams.set("sectionId", requestedSectionId);
+      safeReturnTo = `/song-library?${returnParams.toString()}`;
+    }
+    if (safeReturnTo) setReturnTo(safeReturnTo);
     if (params.get("context") === "right-hand") {
       const chords = (params.get("progression") ?? "").split(",").map((value) => value.trim()).filter((value) => /^[A-G](?:#|b)?(?:m|maj|min|sus[24]|7|m7|maj7)?$/i.test(value)).slice(0, 8);
       setPracticeContext({ exercise: params.get("exercise") ?? "right-hand drill", chords, pattern: (params.get("pattern") ?? "D U").slice(0, 96), style: (params.get("style") ?? "core").slice(0, 32) });
@@ -295,6 +317,7 @@ export default function SongsPage() {
       setSongTempoBpm(Number(params.get("tempo")) || availableSongs[nextIndex].bpm);
       setVariationId(requestedVariationId ?? availableSongs[nextIndex].variations?.[0]?.id ?? "");
       setTranspose(Number(params.get("transpose") ?? 0));
+      if (params.has("metronome")) setMetronomeOn(params.get("metronome") !== "0");
       setLargePrint(params.get("largePrint") === "1");
       setHandsFree(params.get("handsFree") === "1");
       setVoiceRecognitionAllowed(params.get("voiceCommands") === "1");
@@ -303,10 +326,10 @@ export default function SongsPage() {
       setShowTab(params.get("displayTab") !== "0");
       const requestedSpelling = params.get("chordSpelling");
       if (requestedSpelling === "key" || requestedSpelling === "sharps" || requestedSpelling === "flats") setChordSpelling(requestedSpelling);
+      setDiagramOrientation(params.get("diagramOrientation") === "left" || (!params.has("diagramOrientation") && libraryState.preferences.songDisplays[requestedSongId]?.orientation === "left") ? "left" : "right");
       setSimplifyMode(params.get("simplify") === "1");
       setResolvedCapo(params.has("capo") ? Number(params.get("capo")) : null);
       setResolvedTuning(params.get("tuning"));
-      const requestedSectionId = params.get("sectionId");
       const requestedStep = params.get("step");
       if (requestedSectionId) {
         const sections = availableSongs[nextIndex].sections ?? [];
@@ -599,7 +622,7 @@ export default function SongsPage() {
               <button className="btn" onClick={() => window.print()}>Print lead sheet</button>
             </div>
             {handsFree && <label className="muted"><input type="checkbox" checked={voiceRecognitionAllowed} onChange={(event) => setVoiceRecognitionAllowed(event.target.checked)} /> Allow browser speech recognition for this session. The browser may process microphone audio using its own service.</label>}
-            {returnTo && <p><a className="text-button" href={returnTo}>Return to Song Library · {activeSong.title}</a></p>}
+            {returnTo && <p><a className="text-button" href={returnHref}>Return to Song Library · {activeSong.title}</a></p>}
             {(handsFree || midiStatus !== "MIDI pedal not connected") && <p className="muted" role="status">{voiceStatus || "Space pauses/resumes. Say start, pause, resume, or reset."} · {midiStatus}</p>}
             <div className="song-guidance">
               <div className="song-guidance-card">
@@ -628,7 +651,7 @@ export default function SongsPage() {
               </div>
             )}
             {showChordNames && <div className="diagram-wrap">
-              {currentSongChord ? <ChordDiagram chord={currentSongChord} /> : <div className="diagram-empty" />}
+              {currentSongChord ? <ChordDiagram chord={currentSongChord} orientation={diagramOrientation} /> : <div className="diagram-empty" />}
             </div>}
             {showChordNames && CHORD_TIPS[currentSongChordLookupName] && (
               <div className="song-tip">

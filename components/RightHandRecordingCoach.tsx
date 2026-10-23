@@ -6,17 +6,16 @@ import { analyzePracticeRecording, type PitchScoringMode, type RecordingAnalysis
 import { useRightHandCapture } from "../lib/rightHandCapture";
 import { reviewRightHandTake, useRightHandTakeLibrary } from "../lib/rightHandTakeLibrary";
 import RightHandRecordingResults from "./RightHandRecordingResults";
-import RightHandTapCalibration from "./RightHandTapCalibration";
+import RightHandSetupProfiles from "./RightHandSetupProfiles";
 import type { ChordCalibrationProfile } from "./RightHandChordCalibration";
 import { DEFAULT_TIMING_PROFILE, timingProfile } from "../lib/rightHandTimingReview";
 import type { ReferenceVoice } from "../lib/rightHandReferenceAudio";
+import { DEFAULT_RIGHT_HAND_TUNING, readRightHandCalibrationProfiles, writeRightHandCalibrationProfiles, type RightHandCalibrationProfile, type RoomCalibration } from "../lib/rightHandCalibrationProfiles";
 
 const ChordCalibrationWizard = dynamic(() => import("./RightHandChordCalibration"), { ssr: false, loading: () => <p>Loading calibration…</p> });
 const StorageManager = dynamic(() => import("./RightHandStorageManager"), { ssr: false });
 const AudioEvaluation = dynamic(() => import("./RightHandAudioEvaluation"), { ssr: false });
 const TimingProfile = dynamic(() => import("./RightHandTimingProfile"), { ssr: false });
-type InstrumentProfile = "acoustic" | "electric";
-type Calibration = { noiseFloor: number; profile: InstrumentProfile; calibratedAt: string; timingOffsetMs?: number };
 type PrivacyMode = "device" | "manual" | "teacher";
 
 type Props = {
@@ -35,7 +34,6 @@ type Props = {
   targetSound?: ReferenceVoice["sound"];
 };
 
-const CALIBRATION_KEY = "chord-hero:right-hand:microphone-calibration:v1";
 const SETTINGS_KEY = "chord-hero:right-hand:recording-settings:v1";
 const readJSON = <T,>(key: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback; } catch { return fallback; } };
 const download = (blob: Blob, filename: string) => { const anchor = document.createElement("a"); anchor.href = URL.createObjectURL(blob); anchor.download = filename; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(anchor.href), 1000); };
@@ -43,8 +41,7 @@ const download = (blob: Blob, filename: string) => { const anchor = document.cre
 export default function RightHandRecordingCoach({ bpm, subdivisionsPerBeat, expectedSteps, exerciseId, expectedChordProgression, onAnalysis, onLoopTrouble, onBeforeRecord, expectedPattern, expectedAccents, onRetryRange, targetTechnique, targetSound }: Props) {
   const [status, setStatus] = useState<"idle" | "requesting" | "recording" | "analysing" | "ready" | "calibrating" | "error">("idle");
   const [analysis, setAnalysis] = useState<RecordingAnalysis | null>(null);
-  const [profile, setProfile] = useState<InstrumentProfile>("acoustic");
-  const [calibration, setCalibration] = useState<Calibration | null>(null);
+  const [selectedProfile, setSelectedProfile] = useState<RightHandCalibrationProfile | null>(null);
   const [chordProfile, setChordProfile] = useState<ChordCalibrationProfile | null>(null);
   const [showChordCalibration, setShowChordCalibration] = useState(false);
   const [timingBusy, setTimingBusy] = useState(false);
@@ -60,17 +57,20 @@ export default function RightHandRecordingCoach({ bpm, subdivisionsPerBeat, expe
   const playCueAtRef = useRef(0);
 
   useEffect(() => {
-    setCalibration(readJSON<Calibration | null>(CALIBRATION_KEY, null));
     const settings = readJSON<{ scoringMode?: PitchScoringMode; privacy?: PrivacyMode }>(SETTINGS_KEY, {});
     if (["timing", "root", "quality"].includes(settings.scoringMode ?? "")) setScoringMode(settings.scoringMode!);
     if (["device", "manual", "teacher"].includes(settings.privacy ?? "")) setPrivacy(settings.privacy!);
     setAnalysis(null); setCurrentBlob(null); setChordProfile(null); setStatus("idle");
-    setMessage("Calibrate, then record a take.");
+    setMessage("");
   }, [exerciseId]);
+
+  const profile = selectedProfile?.instrument ?? "acoustic";
+  const calibration = selectedProfile?.calibration;
+  const onProfileChange = useCallback((next: RightHandCalibrationProfile | null) => { setSelectedProfile(next); setChordProfile(null); }, []);
+  const onCalibrationChange = useCallback((id: string, next: RoomCalibration) => { const profiles = readRightHandCalibrationProfiles(localStorage); writeRightHandCalibrationProfiles(localStorage, profiles.map((item) => item.id === id ? { ...item, calibration: next, updatedAt: next.calibratedAt } : item)); setSelectedProfile((previous) => previous ? { ...previous, calibration: next, updatedAt: next.calibratedAt } : previous); }, []);
 
   useEffect(() => { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ scoringMode, privacy })); }, [privacy, scoringMode]);
   const stop = () => { if (capture.recorder.current?.state === "recording") capture.recorder.current.stop(); };
-  const handleChordProfile = useCallback((next: ChordCalibrationProfile | null) => setChordProfile(next), []);
 
   const calibrateRoom = async () => {
     if (timingBusy || chordBusy) return;
@@ -85,22 +85,24 @@ export default function RightHandRecordingCoach({ bpm, subdivisionsPerBeat, expe
       await new Promise<void>((resolve) => { const sample = () => { if (!capture.valid(token)) { resolve(); return; } analyser.getFloatTimeDomainData(data); samples.push(Math.sqrt(data.reduce((sum, value) => sum + value * value, 0) / data.length)); if (samples.length >= 30) resolve(); else capture.later(token, sample, 50); }; sample(); });
       if (!capture.valid(token)) return;
       capture.cleanup(); samples.sort((a, b) => a - b);
-      const next = { noiseFloor: Math.round((samples[Math.floor(samples.length * .8)] ?? 0) * 10000) / 10000, profile, calibratedAt: new Date().toISOString(), timingOffsetMs: calibration?.timingOffsetMs };
-      localStorage.setItem(CALIBRATION_KEY, JSON.stringify(next)); setCalibration(next); setStatus("idle");
-      setMessage(next.noiseFloor > .035 ? "Room profile saved, but background noise is high. Move closer to the guitar." : "Room profile saved locally. Play at normal practice volume.");
+      const nextCalibration = { noiseFloor: Math.round((samples[Math.floor(samples.length * .8)] ?? 0) * 10000) / 10000, calibratedAt: new Date().toISOString(), timingOffsetMs: calibration?.timingOffsetMs };
+      if (selectedProfile) onCalibrationChange(selectedProfile.id, nextCalibration);
+      setStatus("idle");
+      setMessage(nextCalibration.noiseFloor > .035 ? "Room profile saved, but background noise is high. Move closer to the guitar." : "Room profile saved locally. Play at normal practice volume.");
     } catch { if (capture.valid(token)) { capture.cleanup(); setStatus("error"); setMessage("Microphone permission was not granted. Practice remains available."); } }
   };
 
   const saveTimingOffset = (timingOffsetMs?: number) => {
-    const next = { noiseFloor: calibration?.noiseFloor ?? 0, profile, calibratedAt: new Date().toISOString(), timingOffsetMs };
-    localStorage.setItem(CALIBRATION_KEY, JSON.stringify(next)); setCalibration(next);
+    if (!selectedProfile) return;
+    const nextCalibration = { noiseFloor: calibration?.noiseFloor ?? 0, calibratedAt: new Date().toISOString(), timingOffsetMs };
+    onCalibrationChange(selectedProfile.id, nextCalibration);
   };
 
   const start = async () => {
     if (timingBusy || chordBusy) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { setStatus("error"); setMessage("Microphone recording is not supported in this browser."); return; }
     const token = capture.begin(); if (token === null) return;
-    const practiceContext = { bpm, pattern: [...(expectedPattern ?? [])], chordProgression: [...expectedChordProgression] };
+    const practiceContext = { bpm, pattern: [...(expectedPattern ?? [])], chordProgression: [...expectedChordProgression], tuning: selectedProfile?.tuning?.trim() || DEFAULT_RIGHT_HAND_TUNING, profileId: selectedProfile?.id ?? "", subdivisionsPerBeat, technique: targetTechnique ?? "strumming" as const, targetSound: targetSound ?? "clean-electric" as const };
     const personalSnapshot = timingProfile(personalTiming);
     try {
       setStatus("requesting");
@@ -113,7 +115,7 @@ export default function RightHandRecordingCoach({ bpm, subdivisionsPerBeat, expe
         stream.getTracks().forEach((track) => track.stop()); setStatus("analysing");
         try {
           const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-          const room = calibration?.profile === profile ? calibration : null;
+          const room = calibration;
           const expectedFirstOnsetMs = Math.max(0, playCueAtRef.current - recordingStartedAtRef.current);
           const next = await analyzePracticeRecording(blob, { referenceBpm: bpm, subdivisionsPerBeat, expectedSteps, expectedPattern: practiceContext.pattern, expectedAccents, expectedChordProgression: practiceContext.chordProgression, calibrationNoiseFloor: room?.noiseFloor, instrumentProfile: profile, pitchScoringMode: scoringMode, targetSignatures: chordProfile?.signatures, inputLatencyMs: room?.timingOffsetMs, expectedFirstOnsetMs, timingProfile: personalSnapshot });
           next.practiceContext = practiceContext;
@@ -149,14 +151,9 @@ export default function RightHandRecordingCoach({ bpm, subdivisionsPerBeat, expe
   const busy = captureBusy || timingBusy || chordBusy;
   return <section className="recording-coach" aria-labelledby="recording-coach-title">
     <div className="recording-coach-intro"><span className="label">Listen back</span><h3 id="recording-coach-title">Timing, pitch & chord evidence</h3><p>{message}</p></div>
-    <div className="recording-calibration">
-      <label>Guitar<select value={profile} disabled={busy} onChange={(event) => setProfile(event.target.value as InstrumentProfile)}><option value="acoustic">Acoustic</option><option value="electric">Electric / amplified</option></select></label>
-      <button type="button" onClick={() => void calibrateRoom()} disabled={busy}>{status === "calibrating" ? "Calibrating…" : calibration?.profile === profile ? "Recalibrate room" : "Calibrate room"}</button>
-      <RightHandTapCalibration key={exerciseId} disabled={captureBusy || chordBusy} offset={calibration?.timingOffsetMs} onChange={saveTimingOffset} onActiveChange={setTimingBusy} onBeforeStart={() => onBeforeRecord?.()} />
-      <button type="button" onClick={() => setShowChordCalibration((value) => !value)} aria-expanded={showChordCalibration} disabled={busy || !expectedChordProgression.length}>{showChordCalibration ? "Close chord setup" : "Calibrate target chords"}</button>
-      <small>{calibration?.profile === profile ? `Noise floor ${calibration.noiseFloor.toFixed(3)} · timing compensation ${calibration.timingOffsetMs ?? 0} ms · saved locally` : "Room calibration improves onset thresholds; timing calibration estimates click-to-tap delay. No calibration audio is retained."}</small>
-    </div>
-    {showChordCalibration ? <ChordCalibrationWizard key={exerciseId} chords={expectedChordProgression} instrument={profile} onChange={handleChordProfile} onBeforeRecord={onBeforeRecord} onBusyChange={setChordBusy} /> : null}
+    <RightHandSetupProfiles busy={busy} selectedProfile={selectedProfile} onProfileChange={onProfileChange} onCalibrateRoom={() => void calibrateRoom()} onTimingOffset={saveTimingOffset} onBeforeRecord={onBeforeRecord} status={status} timingBusy={timingBusy} chordBusy={chordBusy} onTimingBusyChange={setTimingBusy} />
+    <button type="button" onClick={() => setShowChordCalibration((value) => !value)} aria-expanded={showChordCalibration} disabled={busy || !expectedChordProgression.length}>{showChordCalibration ? "Close chord setup" : "Calibrate target chords"}</button>
+    {showChordCalibration ? <ChordCalibrationWizard key={`${exerciseId}:${selectedProfile?.id ?? ""}`} chords={expectedChordProgression} instrument={profile} initialTuning={selectedProfile?.tuning || DEFAULT_RIGHT_HAND_TUNING} showTuning={false} onChange={setChordProfile} onBeforeRecord={onBeforeRecord} onBusyChange={setChordBusy} /> : null}
     <div className="recording-mode-grid">
       <label>Scoring<select value={scoringMode} onChange={(event) => setScoringMode(event.target.value as PitchScoringMode)}><option value="timing">Timing only</option><option value="root">Chord root evidence</option><option value="quality">Root + quality evidence</option></select></label>
       <label>Recording privacy<select value={privacy} onChange={(event) => setPrivacy(event.target.value as PrivacyMode)}><option value="device">Keep last two on device</option><option value="manual">Export manually; do not retain</option><option value="teacher">Teacher-share-ready metadata</option></select></label>

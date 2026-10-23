@@ -10,6 +10,11 @@ const QUALITY_INTERVALS: Readonly<Record<string, readonly number[]>> = {
   major7: [0, 4, 7, 11], minor7: [0, 3, 7, 10], sus2: [0, 2, 7], sus4: [0, 5, 7], add9: [0, 2, 4, 7]
 };
 const STANDARD_OPEN_MIDI = [40, 45, 50, 55, 59, 64];
+const CHORD_INTERVALS: Readonly<Record<string, readonly number[]>> = {
+  major: [0, 4, 7], minor: [0, 3, 7], diminished: [0, 3, 6], dominant7: [0, 4, 7, 10],
+  major7: [0, 4, 7, 11], minor7: [0, 3, 7, 10], sus2: [0, 2, 7], sus4: [0, 5, 7], add9: [0, 2, 4, 7],
+  major6: [0, 4, 7, 9], minor6: [0, 3, 7, 9], dominant9: [0, 2, 4, 7, 10], major9: [0, 2, 4, 7, 11], minor9: [0, 2, 3, 7, 10]
+};
 
 const pitchClass = (note: string) => NOTE_CLASSES[note] ?? null;
 const normalize = (value: number) => ((value % 12) + 12) % 12;
@@ -18,6 +23,27 @@ const signedDelta = (value: number) => {
   return normalized > 6 ? normalized - 12 : normalized;
 };
 const noteName = (value: number) => NOTE_NAMES[normalize(value)];
+
+/** Parse compact low-to-high string frets (for example x32010) without guessing malformed input. */
+export function parseCompactFretPattern(value: string, stringCount = 6, maxFret = 9) {
+  const tokens = value.trim().split(/[\s,|:/-]+/).filter(Boolean);
+  const frets: number[] = [];
+  const invalid: string[] = [];
+  for (const token of tokens) {
+    if (!/^[xX0-9]+$/.test(token)) { invalid.push(token); continue; }
+    for (const char of token) {
+      if (char === "x" || char === "X") frets.push(-1);
+      else {
+        const fret = Number(char);
+        if (fret > maxFret) invalid.push(char);
+        else frets.push(fret);
+      }
+    }
+  }
+  if (invalid.length) return { valid: false, frets: [], message: `Unrecognized fret token${invalid.length === 1 ? "" : "s"}: ${invalid.join(", ")}. Use x/X or fret digits 0–${maxFret}.` };
+  if (frets.length !== stringCount) return { valid: false, frets: [], message: `Enter exactly ${stringCount} string positions; found ${frets.length}. Use x for muted strings and digits for frets.` };
+  return { valid: true, frets, message: `Parsed ${frets.length}-string shape: ${frets.map((fret) => fret < 0 ? "x" : fret).join("")}.` };
+}
 
 export type ChordSpellingPreference = "key-aware" | "sharp" | "flat" | "both";
 
@@ -125,6 +151,42 @@ export function soundingShapeBassPitchClass(frets: readonly number[], tuning: re
     return [{ midi: STANDARD_OPEN_MIDI[index] + signedDelta(open - ([4, 9, 2, 7, 11, 4][index] ?? 0)) + fret + Math.max(0, Math.round(capo)), pitch: normalize(open + fret + capo) }];
   });
   return points.length ? points.reduce((lowest, current) => current.midi < lowest.midi ? current : lowest, points[0]).pitch : null;
+}
+
+/** Match a note set against distinct chord identities in the supplied local library. */
+export function identifyChordNotes(notes: readonly string[], candidates: readonly ChordLibraryItem[], bassNote?: string) {
+  const normalizeToken = (note: string) => note.trim().replace(/♯/g, "#").replace(/♭/g, "b").replace(/^([a-g])/, (letter) => letter.toUpperCase());
+  const noteTokens = notes.map(normalizeToken).filter(Boolean);
+  const invalidTokens = noteTokens.filter((note) => pitchClass(note) === null);
+  if (invalidTokens.length) return { valid: false, invalidTokens, notes: [], matches: [], ambiguous: false, message: `Unrecognized note${invalidTokens.length === 1 ? "" : "s"}: ${invalidTokens.join(", ")}. Use note names such as C, F#, or Bb.` };
+  const pitches = noteTokens.map((note) => pitchClass(note) as number);
+  const actual = new Set(pitches);
+  const bassToken = bassNote ? normalizeToken(bassNote) : "";
+  const bass = bassToken ? pitchClass(bassToken) : null;
+  if (bassToken && bass === null) return { valid: false, invalidTokens: [bassToken], notes: [...actual].map(noteName), matches: [], ambiguous: false, message: `Unrecognized bass note: ${bassToken}. Use a note name such as C, F#, or Bb.` };
+  if (actual.size < 2) return { valid: false, invalidTokens: [], notes: [...actual].map(noteName), matches: [], ambiguous: false, message: "Enter at least two recognized note names, separated by commas." };
+  if (bass !== null && !actual.has(bass)) return { valid: false, invalidTokens: [], notes: [...actual].map(noteName), matches: [], ambiguous: false, message: `Bass note ${bassToken} is not included in the entered pitch set.` };
+  const identities = new Map<string, { root: string; quality: string; names: string[]; shapeCount: number; bassMatches: boolean; bassRole: string }>();
+  for (const entry of candidates) {
+    const root = pitchClass(entry.root);
+    const intervals = CHORD_INTERVALS[entry.quality];
+    if (root === null || !intervals) continue;
+    const expected = new Set(intervals.map((interval) => normalize(root + interval)));
+    if (expected.size !== actual.size || [...expected].some((pitch) => !actual.has(pitch))) continue;
+    const key = `${root}:${[...expected].sort((a, b) => a - b).join(",")}`;
+    const prior = identities.get(key);
+    const bassInterval = bass === null ? null : normalize(bass - root);
+    const bassRole = bassInterval === null ? "unspecified" : bassInterval === 0 ? "root" : bassInterval === 3 || bassInterval === 4 ? "third" : bassInterval === 7 ? "fifth" : bassInterval === 9 ? "sixth" : bassInterval === 10 || bassInterval === 11 ? "seventh" : bassInterval === 2 ? "ninth" : bassInterval === 5 ? "eleventh" : expected.has(bass as number) ? "chord color" : "non-chord tone";
+    const bassMatches = bass === null || bassRole !== "non-chord tone";
+    if (prior) { prior.shapeCount += 1; prior.bassMatches ||= bassMatches; if (bassRole === "root") prior.bassRole = bassRole; }
+    else identities.set(key, { root: entry.root, quality: entry.quality, names: [], shapeCount: 1, bassMatches, bassRole });
+    const identity = identities.get(key)!;
+    if (!identity.names.includes(entry.chord.name)) identity.names.push(entry.chord.name);
+  }
+  const bassRank = (role: string) => role === "root" ? 0 : role === "third" ? 1 : role === "fifth" ? 2 : ["sixth", "seventh", "ninth", "eleventh", "chord color"].includes(role) ? 3 : 4;
+  const matches = [...identities.values()].sort((a, b) => (bass === null ? 0 : bassRank(a.bassRole) - bassRank(b.bassRole)) || Number(b.bassMatches) - Number(a.bassMatches) || a.root.localeCompare(b.root) || a.quality.localeCompare(b.quality)).slice(0, 8);
+  const ambiguous = matches.length > 1;
+  return { valid: true, notes: [...actual].map(noteName), matches, ambiguous, message: matches.length ? `${matches.length} distinct local chord ${matches.length === 1 ? "identity" : "identities"} match this pitch set${bassNote ? `; bass context: ${bassNote}.` : "."}` : "No exact pitch-set match exists in the local chord library." };
 }
 
 export function filterVoicingsByBass<T extends { chord: { frets: readonly number[] } }>(entries: readonly T[], bass: string, tuning: readonly string[], capo = 0) {

@@ -14,6 +14,9 @@ export type ChordCalibrationProfile = {
 type Props = {
   chords: string[];
   instrument: "acoustic" | "electric";
+  initialTuning?: string;
+  onTuningChange?: (tuning: string) => void;
+  showTuning?: boolean;
   onChange: (profile: ChordCalibrationProfile | null) => void;
   onBeforeRecord?: () => void | Promise<void>;
   onBusyChange?: (busy: boolean) => void;
@@ -26,8 +29,8 @@ function readProfiles(): Record<string, ChordCalibrationProfile> {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}"); } catch { return {}; }
 }
 
-export default function RightHandChordCalibration({ chords, instrument, onChange, onBeforeRecord, onBusyChange }: Props) {
-  const [tuning, setTuning] = useState("E A D G B E");
+export default function RightHandChordCalibration({ chords, instrument, initialTuning = "E A D G B E", onTuningChange, showTuning = true, onChange, onBeforeRecord, onBusyChange }: Props) {
+  const [tuning, setTuning] = useState(initialTuning);
   const [profile, setProfile] = useState<ChordCalibrationProfile | null>(null);
   const [recordingChord, setRecordingChord] = useState<string | null>(null);
   const [message, setMessage] = useState("Play each target chord once. Only its compact frequency signature is kept.");
@@ -35,6 +38,7 @@ export default function RightHandChordCalibration({ chords, instrument, onChange
   const profileKey = `${instrument}:${tuning.trim().toUpperCase()}`;
   const capture = useRightHandCapture(`${profileKey}:${uniqueChords.join(",")}`);
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
+  useEffect(() => { setTuning(initialTuning); }, [initialTuning]);
 
   useEffect(() => {
     const next = readProfiles()[profileKey] ?? null;
@@ -81,7 +85,7 @@ export default function RightHandChordCalibration({ chords, instrument, onChange
   return (
     <section className="chord-calibration-wizard" aria-labelledby="chord-calibration-title">
       <header><div><span className="label">Private chord calibration</span><h4 id="chord-calibration-title">Teach this guitar&apos;s target chords</h4></div><strong>{completed} / {uniqueChords.length}</strong></header>
-      <label>Tuning<input value={tuning} disabled={Boolean(recordingChord)} onChange={(event) => setTuning(event.target.value.slice(0, 24))} aria-label="Guitar tuning for chord calibration" /></label>
+      {showTuning ? <label>Tuning<input value={tuning} disabled={Boolean(recordingChord)} onChange={(event) => { const next = event.target.value.slice(0, 24); setTuning(next); onTuningChange?.(next); }} aria-label="Guitar tuning for chord calibration" /></label> : null}
       <div className="chord-calibration-steps">{uniqueChords.map((chord) => {
         const saved = profile?.signatures[normalizeChord(chord)];
         return <button key={chord} type="button" className={saved ? "complete" : ""} disabled={Boolean(recordingChord)} onClick={() => void recordChord(chord)} aria-label={`${saved ? "Redo" : "Record"} ${chord} calibration`}><strong>{chord}</strong><span>{recordingChord === chord ? "Listening…" : saved ? `Redo · ${saved.signalConfidence}%` : "Record once"}</span></button>;

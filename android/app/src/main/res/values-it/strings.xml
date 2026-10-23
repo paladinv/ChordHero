@@ -15,6 +15,7 @@
     <string name="all">Tutti</string>
     <string name="anchor_from">Ancora da</string>
     <string name="anchor_to">Ancora a</string>
+    <string name="appearance">Aspetto</string>
     <string name="audio">Audio</string>
     <string name="backing_groove">Accompagnamento locale semplice</string>
     <string name="barre_chords_only">Solo accordi barré</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">Piano giornaliero</string>
     <string name="daily_plan_description">Pianifica accordi, brani e ritmo.</string>
     <string name="daily_session_goal_label">Obiettivo giornaliero</string>
+    <string name="dark">Scuro</string>
     <string name="day">Giorno</string>
     <string name="default_tempo">Tempo predefinito</string>
     <string name="delete">Elimina</string>
@@ -96,6 +98,7 @@
     <string name="library">Libreria</string>
     <string name="library_description">Esplora accordi, salva le posizioni e ripassa.</string>
     <string name="license">Licenza:</string>
+    <string name="light">Chiaro</string>
     <string name="listening">In ascolto…</string>
     <string name="load_warmup">Carica riscaldamento di 1 minuto</string>
     <string name="loading">Caricamento…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Personalizza Chord Hero</string>
     <string name="manual_non_timed">Manuale / senza tempo</string>
     <string name="mark_clean">Segna come pulito</string>
+    <string name="menu">Menu</string>
     <string name="micro_goal">Micro-obiettivo: tieni un dito condiviso premuto 3 volte</string>
     <string name="minutes">minuti</string>
     <string name="missed">Saltato</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">Segnale di strumming</string>
     <string name="strumming_description">Costruisci un groove rilassato e regolare con pennate in giù e in su, accenti e stoppate.</string>
     <string name="surprise_me">Sorprendimi</string>
+    <string name="system">Sistema</string>
     <string name="technique">Tecnica</string>
     <string name="technique_click">Clic della tecnica</string>
     <string name="tempo">Tempo</string>
     <string name="to">A</string>
+    <string name="today">Oggi</string>
     <string name="today_practice_unfinished">La pratica di oggi non è terminata.</string>
     <string name="too_fast">Troppo veloce</string>
+    <string name="tools">Strumenti</string>
     <string name="trainer">Allenamento</string>
     <string name="trainer_description">Esercitati su dieci cambi di accordo a tempo.</string>
     <string name="trainer_intro">Crea un turno adattivo, valuta con sincerità ogni cambio e trasforma ogni errore in un esercizio utile.</string>

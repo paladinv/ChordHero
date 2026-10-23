@@ -26,14 +26,51 @@ const pureModule = async (file, replacements = []) => {
   const result = ts.transpileModule(input, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
   return import(`data:text/javascript;base64,${Buffer.from(result).toString("base64")}`);
 };
-const { validateRightHandSession } = await pureModule("rightHandSessionContinuity");
+const { RIGHT_HAND_SESSION_KEY, readRightHandSession, validateRightHandSession, writeRightHandSession } = await pureModule("rightHandSessionContinuity");
 const exercise = content.exercises[0];
 assert.equal(validateRightHandSession({ version: 99, exerciseId: exercise.id }, content.exercises), null);
 assert.equal(validateRightHandSession({ version: 1, exerciseId: "unknown" }, content.exercises), null);
 const restored = validateRightHandSession({ version: 1, exerciseId: exercise.id, bpm: 999, loop: { start: -500, end: 1e9 }, lessonStep: 1e9 }, content.exercises);
 assert.deepEqual(restored.loop, { start: 0, end: exercise.pattern.length - 1 });
 assert.equal(restored.bpm, 180); assert.equal(restored.lessonStep, exercise.pattern.length - 1);
+assert.equal(restored.activeRoutine, null, "v1 sessions written before routine continuity remain compatible");
 assert.equal(validateRightHandSession({ version: 1, exerciseId: exercise.id, bpm: NaN, loop: { start: Infinity, end: -1 } }, content.exercises).bpm, exercise.bpm);
+const routinePattern = Array.from({ length: Math.min(32, exercise.pattern.length + 3) }, (_, index) => exercise.pattern[index % exercise.pattern.length]);
+const storedRoutine = { routineId: "routine-1", baseExerciseId: exercise.id, technique: exercise.technique, title: "Saved groove", pattern: routinePattern };
+const routineSession = validateRightHandSession({ version: 1, exerciseId: exercise.id, bpm: 88, loop: { start: 1, end: 1e9 }, lessonStep: 2, activeRoutine: storedRoutine }, content.exercises);
+assert.deepEqual(routineSession.activeRoutine, storedRoutine, "valid custom routine data survives session validation");
+assert.deepEqual(routineSession.loop, { start: 1, end: routinePattern.length - 1 }, "custom routine bounds control its restored trouble loop");
+for (const invalidRoutine of [
+  { ...storedRoutine, routineId: "unsafe id" },
+  { ...storedRoutine, baseExerciseId: "another-exercise" },
+  { ...storedRoutine, technique: exercise.technique === "strumming" ? "plectrum" : "strumming" },
+  { ...storedRoutine, title: "" },
+  { ...storedRoutine, pattern: [exercise.pattern[0]] },
+  { ...storedRoutine, pattern: [...exercise.pattern, "not-a-token"] }
+]) assert.equal(validateRightHandSession({ ...routineSession, activeRoutine: invalidRoutine }, content.exercises).activeRoutine, null, "malformed routine data is rejected without discarding the authored exercise session");
+const sessionValues = new Map();
+globalThis.localStorage = { getItem: (key) => sessionValues.get(key) ?? null, setItem: (key, value) => sessionValues.set(key, value) };
+globalThis.sessionStorage = { getItem: () => null };
+writeRightHandSession(routineSession);
+assert.equal(sessionValues.has(RIGHT_HAND_SESSION_KEY), true);
+assert.deepEqual(readRightHandSession(content.exercises).activeRoutine, storedRoutine, "valid custom routine data persists through the public session helpers");
+delete globalThis.localStorage;
+delete globalThis.sessionStorage;
+const rightHandPageSource = readFileSync(new URL("../app/right-hand/page.tsx", import.meta.url), "utf8");
+const rightHandHydrationSource = readFileSync(new URL("../lib/useRightHandPageHydration.ts", import.meta.url), "utf8");
+const rightHandResumeCardSource = readFileSync(new URL("../components/RightHandResumeCard.tsx", import.meta.url), "utf8");
+const rightHandTechniqueClinicSource = readFileSync(new URL("../components/RightHandTechniqueClinic.tsx", import.meta.url), "utf8");
+assert.match(rightHandResumeCardSource, /Continue where you left off/);
+assert.match(rightHandHydrationSource, /setActiveRoutine\(restoredRoutine\)/, "route hydration reapplies the validated saved routine");
+assert.match(rightHandPageSource, /onContinue=\{\(\) => \{ setResumePrompt\(null\); void startSession\(\); \}\}/, "restored audio starts only from the visible Continue control");
+assert.match(rightHandPageSource, /dynamic\(\(\) => import\("\.\.\/\.\.\/components\/RightHandResumeCard"\)/, "the resume card stays out of the initial route when no saved session exists");
+assert.match(rightHandPageSource, /import \{ useRightHandPageHydration \} from/, "saved settings hydrate synchronously before practice interaction");
+assert.match(rightHandPageSource, /dynamic\(\(\) => import\("\.\.\/\.\.\/components\/RightHandSetupControls"\)/, "optional round controls stay out of the initial beginner route");
+assert.match(rightHandPageSource, /dynamic\(\(\) => import\("\.\.\/\.\.\/components\/RightHandTechniqueClinic"\)/, "the closed motion lesson stays out of the initial route");
+assert.match(rightHandTechniqueClinicSource, /left\/right-handed setting/);
+assert.match(rightHandTechniqueClinicSource, /onClick=\{\(\) => setShowDemoMedia\(true\)\}/, "licensed media remains gated behind an explicit click");
+assert.match(rightHandPageSource, /module\.RightHandNotationGuide/, "the adjacent closed notation guide shares the optional lesson chunk");
+assert.match(rightHandPageSource, /const applyRoutine = useCallback[\s\S]*?setResumePrompt\(null\);[\s\S]*?applyRoutineToPlayer\(routine\);/, "manually applying another custom routine dismisses stale saved-session details");
 const { PICK_ROUTES, stringCrossings, acceptedTransferEvidence } = await pureModule("rightHandPracticeRefinement");
 assert.deepEqual(PICK_ROUTES.alternate.map((token) => token[0]), PICK_ROUTES.economy.map((token) => token[0]), "comparison routes retain identical strings");
 assert.equal(stringCrossings(["6D", "4U"])[0].skip, true);
@@ -41,7 +78,7 @@ assert.equal(stringCrossings(["5D", "4D"])[0].direction, "toward thinner strings
 assert.equal(stringCrossings(["3D", "4U"])[0].direction, "toward thicker strings");
 assert.equal(stringCrossings(["3D", "·", "2U"]).length, 0, "rests do not create invented adjacent crossings");
 const target = { exerciseId: exercise.id, bpm: 84, pattern: ["D", "·", "U"], chordProgression: ["G", "D"], startedAt: "2026-10-01T12:00:00Z" };
-const take = { recordingId: "new-evidence", reviewAccepted: true, scoreReliability: "reliable", timingScore: 85, beatTimings: [{ step: 0 }, { step: 2 }], practiceContext: { bpm: target.bpm, pattern: target.pattern, chordProgression: target.chordProgression } };
+const take = { recordingId: "new-evidence", reviewAccepted: true, scoreReliability: "reliable", timingScore: 85, beatTimings: [{ step: 0 }, { step: 2 }], practiceContext: { bpm: target.bpm, pattern: target.pattern, chordProgression: target.chordProgression, tuning: "E A D G B E", profileId: "default-acoustic", subdivisionsPerBeat: 2, technique: "strumming", targetSound: "acoustic-strum" }, analysisOptions: { instrumentProfile: "acoustic", pitchScoringMode: "timing" } };
 assert.equal(acceptedTransferEvidence(take, target, "2026-10-01T12:01:00Z"), true);
 const canonicalWindow = { startMs: 0, endMs: 8000, sourceDurationMs: 8000 };
 assert.equal(acceptedTransferEvidence({ ...take, scoringWindow: canonicalWindow, expectedTimingCount: 2 }, target, "2026-10-01T12:01:00Z"), true, "canonical full-source scoring metadata must not block a complete transfer");
@@ -85,7 +122,7 @@ assert.equal(syncQuickSessionWithPlayer(afterResume, { ...player, status: "count
 assert.equal(syncQuickSessionWithPlayer(afterResume, { ...player, status: "complete", startRequested: true }), null, "start request cancels rest before async audio startup");
 assert.equal(syncQuickSessionWithPlayer({ ...pausedStage, pausedFrom: "rest" }, { ...player, status: "countin" }), null, "manual start during a paused rest also cancels");
 assert.equal(syncQuickSessionWithPlayer(pausedStage, { ...player, bpm: player.bpm + 1 }), null, "changed stage settings cancel the old sequence");
-const { createRightHandBackup, parseRightHandBackup, mergeRightHandBackup, RIGHT_HAND_BACKUP_KEYS } = await pureModule("rightHandBackup", [["import { validRightHandPattern } from \"./rightHandPracticeRuntime\";", "const validRightHandPattern = (pattern, technique) => pattern.length >= 2 && pattern.length <= 32 && pattern.every((token) => typeof token === \"string\" && (technique === \"strumming\" ? /^(?:[DUX]|·|-)!?$/.test(token) : technique === \"plectrum\" ? /^(?:[1-6][DUX]|[DUX]|·|-)!?$/.test(token) : /^(?:[Ppima]{1,3}(?:[1-6])?(?:\\+(?:[Ppima]{1,3}(?:[1-6])?|[1-6]))*)!?$/.test(token) || token === \"·\" || token === \"-\")));" ]]);
+const { createRightHandBackup, parseRightHandBackup, mergeRightHandBackup, RIGHT_HAND_BACKUP_KEYS } = await pureModule("rightHandBackup", [["import { validRightHandPattern } from \"./rightHandPracticeRuntime\";", "const validRightHandPattern = (pattern, technique) => pattern.length >= 2 && pattern.length <= 32 && pattern.every((token) => typeof token === \"string\" && (technique === \"strumming\" ? /^(?:[DUX]|·|-)!?$/.test(token) : technique === \"plectrum\" ? /^(?:[1-6][DUX]|[DUX]|·|-)!?$/.test(token) : /^(?:[Ppima]{1,3}(?:[1-6])?(?:\\+(?:[Ppima]{1,3}(?:[1-6])?|[1-6]))*)!?$/.test(token) || token === \"·\" || token === \"-\")));"], ["export { RIGHT_HAND_ENCRYPTED_BACKUP_SCHEMA, decryptRightHandBackup, encryptRightHandBackup, isEncryptedRightHandBackup } from \"./rightHandBackupCrypto\";", ""]]);
 const stored = new Map([[RIGHT_HAND_BACKUP_KEYS.progress, JSON.stringify({ [exercise.id]: { bestBpm: 80, sessions: 3, cleanSessions: 2, totalSeconds: 180, lastPracticed: base.practisedAt } })]]);
 const state = { schemaVersion: 1, updatedAt: base.practisedAt, events: [{ ...base, reviewAccepted: true }], plans: [], assignments: [], customRoutines: [{ id: "routine-1", title: "Rest groove", pattern: ["D", "·", "U"], technique: "strumming", bpm: 80, createdAt: base.practisedAt }], accessibility: {}, weeklyRightHandGoal: {} };
 const backup = createRightHandBackup({ getItem: (key) => stored.get(key) ?? null }, state);
@@ -114,4 +151,5 @@ assert.equal(fullAcceptedRightHandTake({ ...fullTake, signalDiagnostics: { mater
 const history = [{ id: "new-evidence", createdAt: "2026-10-01T12:02:00Z", reviewAccepted: true, analysis: fullTake }, { id: "older", createdAt: "2026-10-01T12:01:00Z", reviewAccepted: true, analysis: { ...fullTake, recordingId: "older", timingScore: 70 } }];
 assert.equal(previousComparableTake(fullTake, history)?.id, "older");
 assert.equal(previousComparableTake(fullTake, [{ ...history[1], analysis: { ...history[1].analysis, practiceContext: { ...target, bpm: 90 } } }]), null);
+assert.equal(previousComparableTake(fullTake, [{ ...history[1], analysis: { ...history[1].analysis, practiceContext: { bpm: target.bpm, pattern: target.pattern, chordProgression: target.chordProgression } } }]), null, "legacy incomplete context fails closed");
 console.log("Right-hand learning: evidence exclusions, distinct-day review intervals, phrasing rests and exact offline audio byte manifest passed.");

@@ -15,6 +15,7 @@
     <string name="all">Wszystkie</string>
     <string name="anchor_from">Punkt zaczepienia od</string>
     <string name="anchor_to">Punkt zaczepienia do</string>
+    <string name="appearance">Wygląd</string>
     <string name="audio">Dźwięk</string>
     <string name="backing_groove">Prosty lokalny podkład</string>
     <string name="barre_chords_only">Tylko akordy barré</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">Plan dnia</string>
     <string name="daily_plan_description">Zaplanuj ćwiczenie akordów, utworów i rytmu.</string>
     <string name="daily_session_goal_label">Dzienny cel sesji</string>
+    <string name="dark">Ciemny</string>
     <string name="day">Dzień</string>
     <string name="default_tempo">Tempo domyślne</string>
     <string name="delete">Usuń</string>
@@ -96,6 +98,7 @@
     <string name="library">Biblioteka</string>
     <string name="library_description">Poznawaj akordy, zapisuj chwyty i powtarzaj.</string>
     <string name="license">Licencja:</string>
+    <string name="light">Jasny</string>
     <string name="listening">Słuchanie…</string>
     <string name="load_warmup">Włącz minutową rozgrzewkę</string>
     <string name="loading">Ładowanie…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Dostosuj Chord Hero</string>
     <string name="manual_non_timed">Ręcznie / bez limitu czasu</string>
     <string name="mark_clean">Oznacz jako czyste</string>
+    <string name="menu">Menu</string>
     <string name="micro_goal">Mikrocel: trzy razy utrzymaj wspólny palec na gryfie</string>
     <string name="minutes">minuty</string>
     <string name="missed">Pominięte</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">Wskazówka bicia</string>
     <string name="strumming_description">Zbuduj swobodny, równy rytm, łącząc uderzenia w dół i w górę, akcenty oraz tłumienia.</string>
     <string name="surprise_me">Zaskocz mnie</string>
+    <string name="system">System</string>
     <string name="technique">Technika</string>
     <string name="technique_click">Klik techniki</string>
     <string name="tempo">Tempo</string>
     <string name="to">Do</string>
+    <string name="today">Dzisiaj</string>
     <string name="today_practice_unfinished">Dzisiejszy trening nie jest ukończony.</string>
     <string name="too_fast">Za szybko</string>
+    <string name="tools">Narzędzia</string>
     <string name="trainer">Trener</string>
     <string name="trainer_description">Ćwicz dziesięć zmian akordów w rundach na czas.</string>
     <string name="trainer_intro">Ułóż adaptacyjną rundę, uczciwie oceniaj każdą zmianę i zamieniaj błędy w kolejne przydatne ćwiczenie.</string>

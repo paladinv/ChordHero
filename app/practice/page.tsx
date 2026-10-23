@@ -32,6 +32,7 @@ export default function PracticePage() {
   const [syncAccountID, setSyncAccountID] = useState("current-device-profile");
   const [syncToken, setSyncToken] = useState("");
   const [syncing, setSyncing] = useState(false);
+  const [teacherToolsOpen, setTeacherToolsOpen] = useState(false);
   const [feedbackKind, setFeedbackKind] = useState<"audioLink" | "videoLink" | "recordingReference">("audioLink");
   const [feedbackValue, setFeedbackValue] = useState("");
   const [feedbackTimestamp, setFeedbackTimestamp] = useState("0:00");
@@ -41,8 +42,14 @@ export default function PracticePage() {
     const refresh = () => setState(readPracticePlatformState());
     refresh();
     window.addEventListener(PRACTICE_STATE_EVENT, refresh);
+    if (["#teacher-tools", "#sync-tools"].includes(window.location.hash)) setTeacherToolsOpen(true);
     return () => window.removeEventListener(PRACTICE_STATE_EVENT, refresh);
   }, []);
+
+  useEffect(() => {
+    if (!teacherToolsOpen || !["#teacher-tools", "#sync-tools"].includes(window.location.hash)) return;
+    requestAnimationFrame(() => document.getElementById(window.location.hash.slice(1))?.scrollIntoView());
+  }, [teacherToolsOpen]);
 
   const today = useMemo(() => buildDailyPracticePlan(state), [state]);
   const completed = today.tasks.filter((task) => task.completedAt).length;
@@ -173,13 +180,26 @@ export default function PracticePage() {
         ))}
       </section>
 
+      <section className="practice-session-links" aria-label="Practice sessions">
+        <Link href="/trainer"><span><strong>Timed chord trainer</strong><small>Build faster, cleaner chord changes</small></span><span aria-hidden="true">→</span></Link>
+        <Link href="/right-hand"><span><strong>Right-hand practice</strong><small>Strumming, picking, and rhythm sessions</small></span><span aria-hidden="true">→</span></Link>
+      </section>
+
+      <details className="practice-secondary" id="practice-history-tools">
+        <summary>Progress, history, and weekly goals</summary>
       <section className="practice-history-panel" aria-labelledby="practice-history-title">
         <header><div><span className="label">Practice history</span><h2 id="practice-history-title">Consistency and balance</h2></div><p>Scores are local estimates and self-ratings, useful for trends rather than grading.</p></header>
         <div className="history-metrics"><span><strong>{historyMetrics.totalMinutes}</strong> minutes</span><span><strong>{historyMetrics.consistency || "—"}{historyMetrics.consistency ? "%" : ""}</strong> timing consistency</span><span><strong>{historyMetrics.tempoCeiling || "—"}</strong> BPM ceiling</span><span><strong>{historyMetrics.cleanStreak}</strong> clean streak</span></div>
         <div className="history-balance-groups"><div><span className="label">Across the app</span><div className="technique-balance" aria-label="Practice area balance">{historyMetrics.balance.map((item) => <div key={item.area}><span>{AREA_LABELS[item.area]} <b>{item.percent}%</b></span><i><b style={{ width: `${item.percent}%` }} /></i></div>)}</div></div><div><span className="label">Right-hand technique</span><div className="technique-balance" aria-label="Right-hand technique balance">{historyMetrics.techniqueBalance.map((item) => <div key={item.technique}><span>{TECHNIQUE_DETAILS[item.technique].label} <b>{item.percent}%</b></span><i><b style={{ width: `${item.percent}%` }} /></i></div>)}</div></div></div>
         <div className="weekly-balance-goal"><div><span className="label">Weekly right-hand balance goal</span><strong>{historyMetrics.techniqueBalance.every((item) => item.percent >= state.weeklyRightHandGoal.minimumTechniquePercent) ? "Technique mix on target" : "One technique needs attention"}</strong><small>{state.weeklyRightHandGoal.targetMinutes} min total · at least {state.weeklyRightHandGoal.minimumTechniquePercent}% per technique</small></div><label>Minutes<input type="number" min={10} max={420} step={5} value={state.weeklyRightHandGoal.targetMinutes} onChange={(event) => updatePracticePlatformState((current) => ({ ...current, weeklyRightHandGoal: { ...current.weeklyRightHandGoal, targetMinutes: Math.max(10, Number(event.target.value)) } }))} /></label><label>Minimum share<select value={state.weeklyRightHandGoal.minimumTechniquePercent} onChange={(event) => updatePracticePlatformState((current) => ({ ...current, weeklyRightHandGoal: { ...current.weeklyRightHandGoal, minimumTechniquePercent: Number(event.target.value) } }))}><option value={15}>15%</option><option value={20}>20%</option><option value={25}>25%</option><option value={30}>30%</option></select></label></div>
       </section>
+      </details>
 
+      <section className="practice-secondary" id="teacher-tools">
+        <button className="practice-secondary-toggle" type="button" aria-expanded={teacherToolsOpen} aria-controls="teacher-tools-content" onClick={() => setTeacherToolsOpen((open) => !open)}>
+          Teaching, sharing, and sync <span aria-hidden="true">{teacherToolsOpen ? "−" : "+"}</span>
+        </button>
+        <div className="practice-teacher-tools-content" id="teacher-tools-content" hidden={!teacherToolsOpen}>
       <section className="practice-hub-columns">
         <article className="practice-hub-panel">
           <span className="label">Teacher / student workspace</span><h2>Assignments that travel</h2><p>Create assignments locally, then export or share a progress report. No account or hidden upload is required.</p>
@@ -199,12 +219,14 @@ export default function PracticePage() {
           <div className="report-actions"><button type="button" onClick={() => void shareReport()}>Share progress report</button><button type="button" onClick={exportWorkspace}>Export workspace JSON</button></div>
         </article>
 
-        <article className="practice-hub-panel">
+        <article className="practice-hub-panel" id="sync-tools">
           <span className="label">Optional device sync</span><h2>Use your own sync endpoint</h2><p>Connect the existing revision-safe sync format when you have an authenticated endpoint. Local practice continues offline if sync is unavailable.</p>
           <div className="sync-form"><label>Sync server URL<input type="url" inputMode="url" placeholder="https://your-server.example" value={syncURL} onChange={(event) => setSyncURL(event.target.value)} /></label><label>Configured account ID<input value={syncAccountID} maxLength={100} onChange={(event) => setSyncAccountID(event.target.value)} autoComplete="username" /></label><label>Account access token<input type="password" value={syncToken} maxLength={500} onChange={(event) => setSyncToken(event.target.value)} autoComplete="off" /></label><button type="button" disabled={!syncURL || syncing} onClick={() => void sync()}>{syncing ? "Syncing…" : "Sync now"}</button></div>
           <span className="label">Recent practice</span>
           <div className="recent-practice-list">{recent.map((event) => <div key={event.id}><strong>{event.title}</strong><span>{AREA_LABELS[event.area]} · {Math.max(1, Math.round(event.seconds / 60))} min{event.score ? ` · ${event.score}%` : ""}</span></div>)}{!recent.length ? <small>Scores and completed rounds will appear here.</small> : null}</div>
         </article>
+      </section>
+        </div>
       </section>
       <p className="practice-message" role="status">{message}</p>
     </main>

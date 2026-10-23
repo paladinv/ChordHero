@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { mergeLibraryStates } from "@/lib/songSync";
-import { createSongSyncClient } from "@/lib/songSyncClient";
+import { createSongSyncClient, type SongSyncPresence } from "@/lib/songSyncClient";
 import { migrateSongLibraryState, type SongLibraryState } from "@/lib/songLibrary";
 
-type Props = { library: SongLibraryState; onApply: (state: SongLibraryState) => void; onMessage: (message: string) => void };
+type Props = { library: SongLibraryState; location: { songId: string; songTitle: string; sectionTitle: string; measure: number }; onApply: (state: SongLibraryState) => void; onMessage: (message: string) => void };
 type SyncConflict = { accountId: string; revision: number; updatedAt: string; state: SongLibraryState; permissions?: Record<string, "viewer" | "editor">; accessRole?: "owner" | "editor" | "viewer" };
 const STORAGE_KEY = "chord-builder-sync-settings";
 function stable(value: unknown): string {
@@ -14,7 +14,7 @@ function stable(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-export default function SongBuilderSync({ library, onApply, onMessage }: Props) {
+export default function SongBuilderSync({ library, location, onApply, onMessage }: Props) {
   const [url, setUrl] = useState("");
   const [libraryId, setLibraryId] = useState("chord-hero-songs");
   const [accountId, setAccountId] = useState("");
@@ -25,11 +25,16 @@ export default function SongBuilderSync({ library, onApply, onMessage }: Props) 
   const [accessRole, setAccessRole] = useState<"owner" | "editor" | "viewer" | "">("");
   const [busy, setBusy] = useState(false);
   const [live, setLive] = useState(false);
+  const [activeMembers, setActiveMembers] = useState<SongSyncPresence[]>([]);
   const [status, setStatus] = useState("Cloud sync is off until you configure a server.");
   const revisionRef = useRef(0);
   const libraryRef = useRef(library);
   const onApplyRef = useRef(onApply);
   const lastRemoteSignature = useRef("");
+  const presenceClient = useRef<ReturnType<typeof createSongSyncClient> | null>(null);
+  const sessionId = useRef("");
+  const locationRef = useRef(location);
+  locationRef.current = location;
   libraryRef.current = library;
   onApplyRef.current = onApply;
   const currentSignature = stable(migrateSongLibraryState(library));
@@ -126,6 +131,9 @@ export default function SongBuilderSync({ library, onApply, onMessage }: Props) 
     const account = accountId.trim();
     if (!normalizedUrl || !id || !account || !accessToken) return;
     const client = createSongSyncClient(normalizedUrl, id, account, accessToken);
+    presenceClient.current = client;
+    if (!sessionId.current) sessionId.current = globalThis.crypto?.randomUUID?.() ?? `session-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const updatePresence = (active: boolean) => client.presence({ ...locationRef.current, sessionId: sessionId.current, active }).catch(() => undefined);
     const unsubscribe = client.subscribe((envelope) => {
       if (envelope.revision < revisionRef.current || envelope.revision === revisionRef.current && envelope.accessRole === accessRole) return;
       const remote = migrateSongLibraryState(envelope.state);
@@ -136,9 +144,22 @@ export default function SongBuilderSync({ library, onApply, onMessage }: Props) 
       setAccessRole(envelope.accessRole ?? "");
       onApplyRef.current(merged);
       setStatus(`Live update received · revision ${envelope.revision} · ${new Date(envelope.updatedAt).toLocaleTimeString()}.`);
+    }, (presence) => {
+      setActiveMembers((current) => {
+        const others = current.filter((item) => item.sessionId !== presence.sessionId);
+        return presence.active && presence.accountId !== accountId ? [...others, presence].slice(-32) : others;
+      });
     });
-    return unsubscribe;
+    void updatePresence(true);
+    const heartbeat = window.setInterval(() => void updatePresence(true), 15_000);
+    const prunePresence = window.setInterval(() => setActiveMembers((current) => current.filter((item) => Date.now() - Date.parse(item.updatedAt ?? "") < 45_000)), 20_000);
+    return () => { window.clearInterval(heartbeat); window.clearInterval(prunePresence); void updatePresence(false); presenceClient.current = null; setActiveMembers([]); unsubscribe(); };
   }, [live, url, libraryId, accountId, accessToken, accessRole]);
+
+  useEffect(() => {
+    if (!live || !sessionId.current) return;
+    void presenceClient.current?.presence({ ...location, sessionId: sessionId.current, active: true }).catch(() => undefined);
+  }, [live, location.songId, location.songTitle, location.sectionTitle, location.measure]);
 
   useEffect(() => {
     if (!live || accessRole === "viewer" || !revisionRef.current || currentSignature === lastRemoteSignature.current) return;
@@ -197,6 +218,7 @@ export default function SongBuilderSync({ library, onApply, onMessage }: Props) 
       {Object.entries(permissions).length ? <ul>{Object.entries(permissions).map(([member, role]) => <li key={member}><strong>{member}</strong> · {role}<button className="text-button" type="button" disabled={busy || accessRole === "viewer"} onClick={() => void updateMemberAccess(member, null)}>Remove access</button></li>)}</ul> : <p>No collaborators have access yet.</p>}
     </details>
     <div className="builder-inline-actions"><button className={`btn ${live ? "primary" : ""}`} type="button" disabled={busy} aria-pressed={live} onClick={() => live ? setLive(false) : void startLive()}>{live ? "Stop live collaboration" : "Start live collaboration"}</button><span className="song-builder-muted">Live mode shares this library with the configured sync server until you stop it or leave the page.</span></div>
+    {live ? <div className="builder-sync-presence" aria-label="Active collaborators"><strong>Working here now · {activeMembers.length}</strong>{activeMembers.length ? <ul>{activeMembers.map((person) => <li key={person.sessionId}><span>{person.accountId}</span><small>{person.songTitle || "Song Builder"} · {person.sectionTitle || "arranging"}{person.measure ? ` · bar ${person.measure}` : ""}</small></li>)}</ul> : <span className="song-builder-muted">You are the only active collaborator right now.</span>}</div> : null}
     <p className="song-builder-muted" role="status" aria-live="polite">{status}</p>
   </details>;
 }

@@ -1,15 +1,18 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
-import type { LibrarySong, SongComposition, SongCompositionEvent, SongCompositionSection, SongCompositionTrack, SongLibraryState } from "@/lib/songLibrary";
-import { eventMidiPitches } from "@/lib/songBuilder";
-import { editMeasure, pasteMeasures } from "@/lib/songBuilderEditing";
-import { generatePattern, portableSong, RHYTHM_VALUES, suggestFingerings, writeAcrossBars, type PatternKind } from "@/lib/songBuilderStudio";
-import { renderSongWav } from "@/lib/songBuilderWav";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { LibrarySong, SongComposition, SongCompositionEvent, SongCompositionSection, SongCompositionTrack, SongLibraryState, SongSetlist } from "@/lib/songLibrary";
+import { buildSongTimeline, eventMidiPitches } from "@/lib/songBuilder";
+import { notationPageGroups } from "@/lib/songBuilderExport";
+import { editMeasure, pasteMeasures, suggestVoicings } from "@/lib/songBuilderEditing";
+import { generatePattern, generateStepGroove, generateStrumPattern, portableSong, RHYTHM_VALUES, suggestFingerings, writeAcrossBars, type PatternKind, type StepGroove, type StrumPattern } from "@/lib/songBuilderStudio";
+import { renderClickTrackWav, renderSetlistWav, renderSongWav } from "@/lib/songBuilderWav";
 import { applyChordProgression, chordsForProgression, PROGRESSION_PATTERNS, type ProgressionPattern } from "@/lib/songBuilderProgressions";
-import SongBuilderCapture, { type CapturedSongNote } from "./SongBuilderCapture";
+import SongBuilderCapture, { type CapturedSongChord, type CapturedSongNote } from "./SongBuilderCapture";
 import SongBuilderSync from "./SongBuilderSync";
 import { addSongAnnotation, normalizeComposition } from "@/lib/songLibrary";
 const BUILDER_TEMPLATES_STORAGE_KEY = "chord-hero-song-builder-templates-v1";
+const BUILDER_GROOVES_STORAGE_KEY = "chord-hero-song-builder-grooves-v1";
+const BUILDER_STRUM_PATTERNS_STORAGE_KEY = "chord-hero-song-builder-strum-patterns-v1";
 export type BuilderWorkspace = "compose" | "arrange" | "practice" | "export";
 type Props = {
   sharedPhrases: NonNullable<LibrarySong["builderPhrases"]>;
@@ -37,20 +40,97 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
   const [phraseBars, setPhraseBars] = useState(1);
   const [arrangementName, setArrangementName] = useState("");
   const [wavBusy, setWavBusy] = useState(false);
+  const [auditioning, setAuditioning] = useState("");
   const [wavPart, setWavPart] = useState("");
+  const [builderSetlistName, setBuilderSetlistName] = useState("");
+  const [builderSetlistId, setBuilderSetlistId] = useState("");
+  const [builderSetlistSongId, setBuilderSetlistSongId] = useState("");
+  const [builderSetlistTempo, setBuilderSetlistTempo] = useState(90);
+  const [builderSetlistBusy, setBuilderSetlistBusy] = useState(false);
+  const [builderSetlistUrl, setBuilderSetlistUrl] = useState("");
   const [dotted, setDotted] = useState(false);
   const [rest, setRest] = useState(false);
   const [tie, setTie] = useState(false);
   const [bytes, setBytes] = useState(0);
   const [quota, setQuota] = useState("");
   const [lastBackup, setLastBackup] = useState("");
+  const [readOnlyShareLink, setReadOnlyShareLink] = useState("");
   const [progression, setProgression] = useState<ProgressionPattern>("pop");
   const [compareId, setCompareId] = useState("");
   const [annotationDraft, setAnnotationDraft] = useState("");
   const [templateName, setTemplateName] = useState("");
   const [personalTemplates, setPersonalTemplates] = useState<Array<{ id: string; name: string; savedAt: string; composition: SongComposition }>>([]);
   const [templatesLoaded, setTemplatesLoaded] = useState(false);
+  const [grooveRows, setGrooveRows] = useState<StepGroove>({ kick: Array.from({ length: 16 }, (_, step) => step === 0 || step === 8), snare: Array.from({ length: 16 }, (_, step) => step === 4 || step === 12), hat: Array.from({ length: 16 }, (_, step) => step % 2 === 0) });
+  const [grooveName, setGrooveName] = useState("My custom groove");
+  const [savedGrooves, setSavedGrooves] = useState<Array<{ id: string; name: string; rows: StepGroove }>>([]);
+  const [strumPattern, setStrumPattern] = useState<StrumPattern>(() => Array.from({ length: 16 }, (_, index) => ({ direction: index % 2 ? "rest" : (index / 2) % 2 ? "up" : "down", accent: index % 4 === 0 })));
+  const [strumPatternName, setStrumPatternName] = useState("My strum pattern");
+  const [savedStrumPatterns, setSavedStrumPatterns] = useState<Array<{ id: string; name: string; pattern: StrumPattern }>>([]);
+  const [strumPatternsLoaded, setStrumPatternsLoaded] = useState(false);
+  const auditionRef = useRef<HTMLAudioElement | null>(null);
+  const auditionUrlRef = useRef("");
+  const auditionRequestRef = useRef(0);
+  const stopAudition = () => {
+    auditionRequestRef.current += 1;
+    if (auditionRef.current) { auditionRef.current.onended = null; auditionRef.current.onerror = null; auditionRef.current.pause(); auditionRef.current.src = ""; }
+    auditionRef.current = null;
+    if (auditionUrlRef.current) URL.revokeObjectURL(auditionUrlRef.current);
+    auditionUrlRef.current = "";
+    setAuditioning("");
+  };
+  useEffect(() => () => { if (builderSetlistUrl) URL.revokeObjectURL(builderSetlistUrl); }, [builderSetlistUrl]);
+  useEffect(() => () => {
+    auditionRequestRef.current += 1;
+    if (auditionRef.current) { auditionRef.current.onended = null; auditionRef.current.onerror = null; auditionRef.current.pause(); }
+    if (auditionUrlRef.current) URL.revokeObjectURL(auditionUrlRef.current);
+  }, []);
+  useEffect(() => {
+    auditionRequestRef.current += 1;
+    if (auditionRef.current) { auditionRef.current.onended = null; auditionRef.current.onerror = null; auditionRef.current.pause(); }
+    auditionRef.current = null;
+    if (auditionUrlRef.current) URL.revokeObjectURL(auditionUrlRef.current);
+    auditionUrlRef.current = "";
+    setAuditioning("");
+    setReadOnlyShareLink("");
+  }, [song.id]);
+  async function audition(compositionToPlay: SongComposition, label: string) {
+    stopAudition();
+    const requestId = auditionRequestRef.current;
+    setAuditioning(`Rendering ${label.toLowerCase()} version…`);
+    try {
+      const blob = await renderSongWav({ ...song, composition: compositionToPlay });
+      if (requestId !== auditionRequestRef.current) return;
+      const url = URL.createObjectURL(blob);
+      const player = new Audio(url);
+      auditionRef.current = player;
+      auditionUrlRef.current = url;
+      player.onended = () => { if (auditionRef.current === player) stopAudition(); };
+      player.onerror = () => { if (auditionRef.current === player) stopAudition(); };
+      await player.play();
+      if (requestId !== auditionRequestRef.current) return;
+      setAuditioning(`Playing ${label.toLowerCase()} version`);
+    } catch (error) {
+      if (requestId !== auditionRequestRef.current) return;
+      stopAudition();
+      onMessage(error instanceof Error ? error.message : `Could not preview the ${label.toLowerCase()} version.`);
+    }
+  }
   useEffect(() => { setPattern((current) => track.instrument === "percussion" ? current.startsWith("drum-") ? current : "drum-rock" : current.startsWith("drum-") ? "strum" : current); }, [track.instrument]);
+  useEffect(() => { try { const stored = JSON.parse(localStorage.getItem(BUILDER_GROOVES_STORAGE_KEY) ?? "[]"); if (Array.isArray(stored)) setSavedGrooves(stored.filter((item) => item && typeof item.name === "string" && item.rows?.kick?.length === 16 && item.rows?.snare?.length === 16 && item.rows?.hat?.length === 16).slice(-24)); } catch { setSavedGrooves([]); } }, []);
+  useEffect(() => { try { localStorage.setItem(BUILDER_GROOVES_STORAGE_KEY, JSON.stringify(savedGrooves.slice(-24))); } catch { onMessage("Custom grooves could not be saved in this browser."); } }, [savedGrooves, onMessage]);
+  useEffect(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem(BUILDER_STRUM_PATTERNS_STORAGE_KEY) ?? "[]");
+      if (Array.isArray(stored)) setSavedStrumPatterns(stored.flatMap((item) => item && typeof item.name === "string" && Array.isArray(item.pattern) && item.pattern.length === 16 && item.pattern.every((step: { direction?: string; accent?: unknown }) => ["down", "up", "rest"].includes(step?.direction ?? "")) ? [{ id: String(item.id || crypto.randomUUID()), name: item.name.slice(0, 60), pattern: item.pattern.map((step: { direction: "down" | "up" | "rest"; accent?: unknown }) => ({ direction: step.direction, accent: step.accent === true })) }] : []).slice(-24));
+    } catch { setSavedStrumPatterns([]); }
+    setStrumPatternsLoaded(true);
+  }, []);
+  useEffect(() => {
+    if (!strumPatternsLoaded) return;
+    try { localStorage.setItem(BUILDER_STRUM_PATTERNS_STORAGE_KEY, JSON.stringify(savedStrumPatterns.slice(-24))); }
+    catch { onMessage("Strum patterns could not be saved. Browser storage may be full."); }
+  }, [savedStrumPatterns, strumPatternsLoaded, onMessage]);
   const events = section.measuresByTrack[track.id]?.[measureIndex]?.events ?? [];
   const event = events.find(item => item.id === eventId);
   const previous = events.filter(item => item.startBeat < (event?.startBeat ?? 0)).at(-1)?.fret ?? 0;
@@ -65,6 +145,8 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
     try { return chordsForProgression(composition.key, progression).join(" · "); }
     catch { return "Choose a supported major or minor key."; }
   }, [composition.key, progression]);
+  const defaultChordSourceId = composition.tracks.find((candidate) => (section.measuresByTrack[candidate.id] ?? []).some((measure) => measure.events.some((entry) => entry.kind === "chord")))?.id ?? composition.tracks[0].id;
+  const selectedChordSourceId = sourceId || defaultChordSourceId;
   useEffect(() => {
     try {
       const raw = JSON.parse(localStorage.getItem(BUILDER_TEMPLATES_STORAGE_KEY) ?? "[]") as Array<{ id?: unknown; name?: unknown; savedAt?: unknown; composition?: unknown }>;
@@ -146,6 +228,73 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
       setWavBusy(false);
     }
   }
+  async function clickWav() {
+    setWavBusy(true);
+    try { onDownload(await renderClickTrackWav(song), `${song.title.replace(/[^a-z0-9-]/gi, "-")}-click-track.wav`); onMessage("Arrangement-length click track downloaded."); }
+    catch (error) { onMessage(error instanceof Error ? error.message : "Click-track export failed."); }
+    finally { setWavBusy(false); }
+  }
+  const builderSetlists = library.setlists;
+  const selectedBuilderSetlist = builderSetlists.find((item) => item.id === builderSetlistId);
+  const compositionSongs = library.songs.filter((item) => item.composition);
+  function saveBuilderSetlist(next: SongSetlist) {
+    if (builderSetlistUrl) setBuilderSetlistUrl("");
+    onApplyLibrary({ ...library, setlists: library.setlists.map((item) => item.id === next.id ? { ...next, updatedAt: new Date().toISOString() } : item) });
+  }
+  function createBuilderSetlist() {
+    const now = new Date().toISOString();
+    const next: SongSetlist = { id: `setlist-${crypto.randomUUID()}`, name: builderSetlistName.trim() || "Song Builder setlist", targetDurationMinutes: 30, entries: [], transitionBreakSeconds: 0, createdAt: now, updatedAt: now };
+    onApplyLibrary({ ...library, setlists: [next, ...library.setlists].slice(0, 100) });
+    setBuilderSetlistId(next.id); setBuilderSetlistName(""); setBuilderSetlistTempo(composition.bpm);
+    onMessage(`Created ${next.name}. Add compositions to set its practice order.`);
+  }
+  function addSongToBuilderSetlist(songId: string) {
+    if (!selectedBuilderSetlist || !songId || !compositionSongs.some((item) => item.id === songId)) return;
+    saveBuilderSetlist({ ...selectedBuilderSetlist, entries: [...selectedBuilderSetlist.entries, { songId, tuningId: "standard", performance: { tempo: library.songs.find((item) => item.id === songId)?.composition?.bpm ?? 90 } }] });
+    setBuilderSetlistSongId("");
+  }
+  function moveBuilderSetlistEntry(index: number, direction: -1 | 1) {
+    if (!selectedBuilderSetlist) return;
+    const destination = index + direction;
+    if (destination < 0 || destination >= selectedBuilderSetlist.entries.length) return;
+    const entries = [...selectedBuilderSetlist.entries]; [entries[index], entries[destination]] = [entries[destination], entries[index]];
+    saveBuilderSetlist({ ...selectedBuilderSetlist, entries });
+  }
+  function applyBuilderSetlistTempo() {
+    if (!selectedBuilderSetlist) return;
+    saveBuilderSetlist({ ...selectedBuilderSetlist, entries: selectedBuilderSetlist.entries.map((entry) => ({ ...entry, performance: { ...entry.performance, tempo: Math.max(40, Math.min(240, builderSetlistTempo)) } })) });
+    onMessage(`Set every composition in ${selectedBuilderSetlist.name} to ${builderSetlistTempo} BPM.`);
+  }
+  async function renderBuilderSetlist() {
+    if (!selectedBuilderSetlist) return;
+    setBuilderSetlistBusy(true);
+    try {
+      const blob = await renderSetlistWav(selectedBuilderSetlist, library.songs);
+      if (builderSetlistUrl) URL.revokeObjectURL(builderSetlistUrl);
+      setBuilderSetlistUrl(URL.createObjectURL(blob));
+      onDownload(blob, `${selectedBuilderSetlist.name.replace(/[^a-z0-9-]/gi, "-").toLowerCase() || "song-builder-setlist"}.wav`);
+      onMessage("Setlist WAV rendered and downloaded. Use the player to preview it here.");
+    } catch (error) { onMessage(error instanceof Error ? error.message : "Setlist audio export failed."); }
+    finally { setBuilderSetlistBusy(false); }
+  }
+  async function createReadOnlyShareLink() {
+    const payload = JSON.stringify({ format: "chord-hero-composition", version: 1, song: { title: song.title, artist: song.artist, composition } });
+    const bytes = new TextEncoder().encode(payload);
+    if (bytes.length > 700_000) { onMessage("This composition is too large for a read-only link. Download the portable composition file to share it instead."); return; }
+    if (notationPageGroups(song, buildSongTimeline({ ...song, composition }).bars, "both").length > 80) { onMessage("This score is too long for a read-only link preview. Share the portable composition file or export a PDF instead."); return; }
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    const encoded = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const link = `${window.location.origin}/song-builder/share#song=${encoded}`;
+    setReadOnlyShareLink(link);
+    try { await navigator.clipboard.writeText(link); onMessage("Read-only score link copied. Anyone with the link can view this snapshot; it does not grant edit access."); }
+    catch { onMessage("Read-only score link created. Select and copy the link below to share this snapshot."); }
+  }
+  async function copyReadOnlyShareLink() {
+    if (!navigator.clipboard?.writeText) { onMessage("Clipboard access is unavailable. Select the read-only link and copy it manually."); return; }
+    try { await navigator.clipboard.writeText(readOnlyShareLink); onMessage("Read-only score link copied."); }
+    catch { onMessage("Copy the selected link using your browser’s copy command."); }
+  }
   return <section className="song-builder-card card builder-studio" aria-label="Song creation studio">
     {workspace === "compose" ? <>
       <h2>Rhythm and expression</h2>
@@ -191,11 +340,36 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
         </div>
         <p>Replaces chord events in the selected track’s first progression bars. Existing melody and rhythm notes are kept; missing bars are added automatically.</p>
       </details>
-      <SongBuilderCapture composition={composition} sectionId={section.id} track={track} measureIndex={measureIndex} startBeat={startBeat} onCapture={onCapture} onMessage={onMessage} onTempoDetected={(bpm) => { onChange({ ...composition, bpm }); onMessage(`Composition tempo updated to ${bpm} BPM. Review the transcription timing before importing.`); }} />
+      {track.instrument === "percussion" ? <details className="builder-custom-groove"><summary>Edit a 16-step drum groove · {savedGrooves.length} saved</summary>
+        <p>Toggle kick, snare, and closed hi-hat hits. The pattern repeats across the selected section and scales to each bar.</p>
+        <div className="builder-groove-grid" role="group" aria-label="Custom 16-step drum groove">{(["kick", "snare", "hat"] as const).map((row) => <div className="builder-groove-row" key={row}><strong>{row === "kick" ? "Kick" : row === "snare" ? "Snare" : "Hi-hat"}</strong>{grooveRows[row].map((active, step) => <button key={step} type="button" className={active ? "active" : ""} aria-label={`${row} step ${step + 1}`} aria-pressed={active} onClick={() => setGrooveRows((current) => ({ ...current, [row]: current[row].map((value, index) => index === step ? !value : value) }))}>{step + 1}</button>)}</div>)}</div>
+        <div className="song-builder-fields"><label>Groove name<input maxLength={60} value={grooveName} onChange={(event) => setGrooveName(event.target.value)} /></label><button className="btn" type="button" onClick={() => { const item = { id: crypto.randomUUID(), name: grooveName.trim() || "Custom groove", rows: structuredClone(grooveRows) }; setSavedGrooves((current) => [...current, item].slice(-24)); onMessage(`Saved groove: ${item.name}.`); }}>Save groove</button><button className="btn primary" type="button" onClick={() => { try { onChange(generateStepGroove(composition, section.id, track.id, grooveRows)); onMessage(`Applied the custom groove to ${section.title}.`); } catch (error) { onMessage(error instanceof Error ? error.message : "Could not apply the custom groove."); } }}>Apply to section</button></div>
+        {savedGrooves.map((item) => <div className="builder-inline-actions" key={item.id}><strong>{item.name}</strong><button className="btn" type="button" onClick={() => setGrooveRows(structuredClone(item.rows))}>Load groove</button><button className="text-button" type="button" onClick={() => setSavedGrooves((current) => current.filter((groove) => groove.id !== item.id))}>Remove</button></div>)}
+      </details> : null}
+      {["guitar", "ukulele"].includes(track.instrument) ? <details className="builder-strum-pattern-tools"><summary>Build and save a custom strum pattern · {savedStrumPatterns.length} saved</summary>
+        <p>Each of 16 positions is a down strum, up strum, or rest. Add accents, save the groove for another song, then apply it to the selected section’s chord changes.</p>
+        <div className="builder-strum-grid" role="group" aria-label="Custom 16-step strum pattern">
+          <div className="builder-strum-row"><strong>Direction</strong>{strumPattern.map((step, index) => <button key={index} type="button" className={step.direction !== "rest" ? "active" : ""} aria-label={`Step ${index + 1}: ${step.direction} strum. Activate to cycle direction.`} title={`Step ${index + 1}`} onClick={() => setStrumPattern((current) => current.map((item, at) => at !== index ? item : { ...item, direction: item.direction === "down" ? "up" : item.direction === "up" ? "rest" : "down" }))}>{step.direction === "down" ? "D" : step.direction === "up" ? "U" : "·"}</button>)}</div>
+          <div className="builder-strum-row builder-strum-accents"><strong>Accent</strong>{strumPattern.map((step, index) => <label key={index} aria-label={`Accent step ${index + 1}`}><input type="checkbox" checked={step.accent} disabled={step.direction === "rest"} onChange={(event) => setStrumPattern((current) => current.map((item, at) => at === index ? { ...item, accent: event.target.checked } : item))} /></label>)}</div>
+        </div>
+        <div className="song-builder-fields"><label>Pattern name<input maxLength={60} value={strumPatternName} onChange={(event) => setStrumPatternName(event.target.value)} /></label><button className="btn" type="button" disabled={savedStrumPatterns.length >= 24} onClick={() => { const item = { id: crypto.randomUUID(), name: strumPatternName.trim() || "Custom strum", pattern: structuredClone(strumPattern) }; setSavedStrumPatterns((current) => [...current, item].slice(-24)); onMessage(`Saved strum pattern: ${item.name}.`); }}>Save pattern</button><button className="btn primary" type="button" onClick={() => { try { onChange(generateStrumPattern(composition, section.id, selectedChordSourceId, track.id, strumPattern)); onMessage(`Applied ${strumPatternName.trim() || "custom strum"} to ${section.title}.`); } catch (error) { onMessage(error instanceof Error ? error.message : "Could not apply this strum pattern."); } }}>Apply to section</button></div>
+        {savedStrumPatterns.map((item) => <div className="builder-inline-actions" key={item.id}><strong>{item.name}</strong><span className="song-builder-muted">{item.pattern.filter((step) => step.direction !== "rest").length} strokes</span><button className="btn" type="button" onClick={() => { setStrumPattern(structuredClone(item.pattern)); setStrumPatternName(item.name); }}>Load</button><button className="btn" type="button" onClick={() => { try { onChange(generateStrumPattern(composition, section.id, selectedChordSourceId, track.id, item.pattern)); onMessage(`Applied ${item.name} to ${section.title}.`); } catch (error) { onMessage(error instanceof Error ? error.message : "Could not apply this strum pattern."); } }}>Apply</button><button className="text-button" type="button" onClick={() => setSavedStrumPatterns((current) => current.filter((pattern) => pattern.id !== item.id))}>Remove</button></div>)}
+      </details> : null}
+      <SongBuilderCapture composition={composition} sectionId={section.id} track={track} measureIndex={measureIndex} startBeat={startBeat} onCapture={onCapture} onChordSuggestions={(chords: CapturedSongChord[]) => {
+        if (track.instrument === "percussion") { onMessage("Select a pitched track before importing chord suggestions."); return; }
+        let next = composition;
+        let previousVoicing: Array<number | null> | undefined;
+        for (const suggestion of chords) {
+          const voicing = suggestVoicings(track, suggestion.chord, previousVoicing)[0];
+          if (voicing) previousVoicing = voicing;
+          next = writeAcrossBars(next, section.id, track.id, measureIndex, { id: crypto.randomUUID(), kind: "chord", chord: suggestion.chord, voicing, startBeat: suggestion.startBeat, durationBeats: suggestion.durationBeats, velocity: Math.max(.3, Math.min(1, suggestion.confidence)) });
+        }
+        onChange(next);
+      }} onAudioAnalysis={({ key, meter, bpm }) => { onChange({ ...composition, key, timeSignature: meter, bpm }); onMessage(`Audio estimates applied: ${key}, ${meter}, ${bpm} BPM. Review the chord map before exporting.`); }} onMessage={onMessage} onTempoDetected={(bpm) => { onChange({ ...composition, bpm }); onMessage(`Composition tempo updated to ${bpm} BPM. Review the transcription timing before importing.`); }} />
       {fingerings.length ? <>
         <h3>Playable melody positions</h3>
         <p>Closest positions to the previous fret appear first. Pitches are preserved when changing positions.</p>
-        <div className="builder-inline-actions">{fingerings.map(fingering => <button className="btn" type="button" key={fingering.string} onClick={() => update({ string: fingering.string, fret: fingering.fret, midiPitches: undefined })}>String {fingering.string} · fret {fingering.fret} · move {fingering.distance}</button>)}</div>
+        <div className="builder-inline-actions">{fingerings.map(fingering => <button className="btn" type="button" key={fingering.string} onClick={() => update({ string: fingering.string, fret: fingering.fret, midiPitches: undefined })}>String {fingering.string} · fret {fingering.fret} · {fingering.finger ? `finger ${fingering.finger}` : "open string"} · move {fingering.distance}</button>)}</div>
       </> : event?.kind === "note" ? <p>No playable position for {eventMidiPitches(track, event).join(", ")} in this tuning.</p> : null}
       <details className="builder-bar-notes">
         <summary>Notes and collaboration for bar {measureIndex + 1} · {barAnnotations.length}</summary>
@@ -207,7 +381,7 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
       <details>
         <summary>{track.instrument === "percussion" ? "Generate a drum groove" : "Generate a chord-aware pattern"}</summary>
         <div className="song-builder-fields">
-          <label>Chord source track<select value={sourceId || composition.tracks[0].id} onChange={e => setSourceId(e.target.value)}>{composition.tracks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+          <label>Chord source track<select value={selectedChordSourceId} onChange={e => setSourceId(e.target.value)}>{composition.tracks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
           </label>
           <label>Pattern<select value={pattern} onChange={e => setPattern(e.target.value as PatternKind)}>
             {track.instrument === "percussion" ? <><option value="drum-pop">Pop backbeat</option><option value="drum-rock">Rock backbeat</option><option value="drum-shuffle">Shuffle ride</option><option value="drum-half-time">Half-time groove</option><option value="drum-disco">Disco four-on-the-floor</option></> : <><option value="strum">Alternating strum</option><option value="fingerpick">Fingerpicking</option><option value="bass">Root and fifth bass</option></>}
@@ -258,16 +432,27 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
       <details className="builder-arrangement-compare">
         <summary>Compare with a saved arrangement or revision</summary>
         <label>Saved version<select value={compareId} onChange={(e) => setCompareId(e.target.value)}><option value="">Choose a saved version</option>{versions.map((item) => <option key={item.id} value={item.id}>{item.name}{item.savedAt ? ` · ${new Date(item.savedAt).toLocaleString()}` : ""}</option>)}</select></label>
-        {comparedVersion ? <><p>{metadataDifferences.length ? metadataDifferences.map(([label, current, previous]) => `${label}: ${previous} → ${current}`).join(" · ") : "Key, tempo, and meter match."} · {differences.length} changed {differences.length === 1 ? "bar" : "bars"} compared with {comparedVersion.name}.</p>{differences.length ? <ul>{differences.slice(0, 24).map((item) => <li key={`${item.sectionId}-${item.trackId}-${item.measureIndex}`}>{item.canLocate ? <button className="text-button" type="button" onClick={() => onLocate(item.sectionId, item.trackId, item.measureIndex)}>{item.label}</button> : <strong>{item.label}</strong>}<span><strong>Current:</strong> {item.current} <strong>Saved:</strong> {item.previous}</span></li>)}</ul> : <p>These arrangements have the same written events.</p>}</> : versions.length ? null : <p>Save an arrangement or revision to compare it with the current song.</p>}
+        {comparedVersion ? <><p>{metadataDifferences.length ? metadataDifferences.map(([label, current, previous]) => `${label}: ${previous} → ${current}`).join(" · ") : "Key, tempo, and meter match."} · {differences.length} changed {differences.length === 1 ? "bar" : "bars"} compared with {comparedVersion.name}.</p><div className="builder-inline-actions"><button className="btn" type="button" disabled={auditioning.startsWith("Rendering")} onClick={() => void audition(composition, "current")}>Hear current version</button><button className="btn" type="button" disabled={auditioning.startsWith("Rendering")} onClick={() => void audition(comparedVersion.composition, comparedVersion.name)}>Hear saved version</button><button className="text-button" type="button" disabled={!auditionRef.current && !auditioning} onClick={stopAudition}>Stop preview</button><span role="status" aria-live="polite">{auditioning}</span></div>{differences.length ? <ul>{differences.slice(0, 24).map((item) => <li key={`${item.sectionId}-${item.trackId}-${item.measureIndex}`}>{item.canLocate ? <button className="text-button" type="button" onClick={() => onLocate(item.sectionId, item.trackId, item.measureIndex)}>{item.label}</button> : <strong>{item.label}</strong>}<span><strong>Current:</strong> {item.current} <strong>Saved:</strong> {item.previous}</span></li>)}</ul> : <p>These arrangements have the same written events.</p>}</> : versions.length ? null : <p>Save an arrangement or revision to compare it with the current song.</p>}
       </details>
       </> : null}
     {workspace === "export" ? <>
       <h2>Audio and portable composition</h2>
+      <details className="builder-setlist-tools"><summary>Build and rehearse a setlist · {builderSetlists.length} saved</summary>
+        <p>Arrange saved Song Builder compositions into a practice order. Set a shared tempo, adjust the gaps, then render and preview one continuous WAV.</p>
+        <div className="song-builder-fields"><label>Saved setlist<select value={builderSetlistId} onChange={(event) => { const nextId = event.target.value; setBuilderSetlistId(nextId); if (builderSetlistUrl) setBuilderSetlistUrl(""); const selected = builderSetlists.find((item) => item.id === nextId); setBuilderSetlistTempo(selected?.entries[0]?.performance?.tempo ?? composition.bpm); }}><option value="">Choose a setlist</option>{builderSetlists.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.entries.length} songs</option>)}</select></label><label>New setlist name<input maxLength={80} value={builderSetlistName} onChange={(event) => setBuilderSetlistName(event.target.value)} placeholder="Rehearsal order" /></label><button className="btn" type="button" disabled={builderSetlists.length >= 100} onClick={createBuilderSetlist}>Create setlist</button></div>
+        {selectedBuilderSetlist ? <>
+          <div className="builder-inline-actions"><button className="btn" type="button" onClick={() => addSongToBuilderSetlist(song.id)}>Add current song · {song.title}</button><label>Add another composition<select value={builderSetlistSongId} onChange={(event) => { setBuilderSetlistSongId(event.target.value); addSongToBuilderSetlist(event.target.value); }}><option value="">Choose a saved composition</option>{compositionSongs.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.artist}</option>)}</select></label></div>
+          {selectedBuilderSetlist.entries.length ? <ol className="builder-setlist-entries">{selectedBuilderSetlist.entries.map((entry, index) => { const item = library.songs.find((candidate) => candidate.id === entry.songId); return <li key={`${entry.songId}-${index}`}><span><strong>{item?.title ?? "Missing song"}</strong><small>{entry.performance?.tempo ?? item?.composition?.bpm ?? item?.bpm ?? 90} BPM · {item?.artist ?? ""}</small></span><button className="text-button" type="button" aria-label={`Move ${item?.title ?? "song"} up`} disabled={index === 0} onClick={() => moveBuilderSetlistEntry(index, -1)}>↑</button><button className="text-button" type="button" aria-label={`Move ${item?.title ?? "song"} down`} disabled={index === selectedBuilderSetlist.entries.length - 1} onClick={() => moveBuilderSetlistEntry(index, 1)}>↓</button><button className="text-button" type="button" aria-label={`Remove ${item?.title ?? "song"}`} onClick={() => saveBuilderSetlist({ ...selectedBuilderSetlist, entries: selectedBuilderSetlist.entries.filter((_, at) => at !== index) })}>Remove</button></li>; })}</ol> : <p>This setlist is empty. Add the current composition or choose another saved composition.</p>}
+          <div className="song-builder-fields"><label>Shared tempo · BPM<input type="number" min={40} max={240} value={builderSetlistTempo} onChange={(event) => setBuilderSetlistTempo(Math.max(40, Math.min(240, Number(event.target.value) || 90)))}/></label><button className="btn" type="button" disabled={!selectedBuilderSetlist.entries.length} onClick={applyBuilderSetlistTempo}>Apply tempo to all songs</button><label>Gap between songs · seconds<input type="number" min={0} max={600} value={selectedBuilderSetlist.transitionBreakSeconds ?? 0} onChange={(event) => saveBuilderSetlist({ ...selectedBuilderSetlist, transitionBreakSeconds: Math.max(0, Math.min(600, Number(event.target.value) || 0)) })}/></label><button className="btn primary" type="button" disabled={builderSetlistBusy || !selectedBuilderSetlist.entries.length} onClick={() => void renderBuilderSetlist()}>{builderSetlistBusy ? "Rendering setlist…" : "Render and download setlist WAV"}</button></div>
+          {builderSetlistUrl ? <audio className="builder-setlist-player" controls src={builderSetlistUrl} aria-label={`Preview ${selectedBuilderSetlist.name} setlist`} /> : null}
+        </> : <p>Create a setlist or open the Song Library to make one first.</p>}
+      </details>
       <div className="song-builder-fields">
         <label>WAV part<select value={wavPart} onChange={e => setWavPart(e.target.value)}>
           <option value="">Current mix</option>{composition.tracks.map(item => <option value={item.id} key={item.id}>{item.name} stem</option>)}</select>
         </label>
         <button className="btn" type="button" disabled={wavBusy} onClick={() => void wav()}>{wavBusy ? "Rendering audio…" : "Download WAV"}</button>
+        <button className="btn" type="button" disabled={wavBusy} onClick={() => void clickWav()}>{wavBusy ? "Rendering audio…" : "Download click track WAV"}</button>
         <button className="btn" type="button" onClick={() => {
           onDownload(new Blob([JSON.stringify(portableSong(song), null, 2)], { type: "application/json" }), `${song.title.replace(/[^a-z0-9-]/gi, "-")}.chordsong.json`); const now = new Date().toISOString(); try {
             localStorage.setItem("chord-builder-last-backup", now);
@@ -281,12 +466,14 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
             else { onDownload(file, file.name); onMessage("This browser cannot attach composition files to its share sheet. The portable file was downloaded so you can send it."); }
           } catch (error) { if (error instanceof Error && error.name !== "AbortError") onMessage("Could not open the share sheet. Download the portable composition instead."); }
         }}>Share composition file</button>
+        <button className="btn" type="button" onClick={() => void createReadOnlyShareLink()}>Create read-only score link</button>
       </div>
-      <p>Composition files include phrases and arrangement variations. Recorded takes are downloaded separately. WAV export renders up to ten minutes.</p>
+      {readOnlyShareLink ? <div className="builder-share-link"><label>Read-only score snapshot<input readOnly value={readOnlyShareLink} onFocus={(event) => event.currentTarget.select()} /></label><p>Anyone with this link can view and print this snapshot. The song data is stored in the link itself and does not grant Song Library or edit access. Edits do not update this link; create another one to share a newer version.</p><button className="btn" type="button" onClick={() => void copyReadOnlyShareLink()}>Copy link</button></div> : null}
+      <p>Composition files include phrases and arrangement variations. Recorded takes are downloaded separately. Audio and click-track WAV exports render up to ten minutes. MusicXML from Composition tools imports into Guitar Pro and other notation editors.</p>
       <h3>Storage and backups</h3>
       <p>Local text data: {(bytes / 1048576).toFixed(2)} MB. {quota}</p>
       <p>{lastBackup ? `Last composition backup: ${new Date(lastBackup).toLocaleString()}` : "No composition backup downloaded yet."}</p>{!lastBackup || Date.now() - Date.parse(lastBackup) > 7 * 86400000 ? <p role="status">Download a composition file or Song Library backup to keep a copy outside this browser.</p> : null}<a className="btn" href="/song-library">Open library backups</a>
-      <SongBuilderSync library={library} onApply={onApplyLibrary} onMessage={onMessage} />
     </> : null}
+    <SongBuilderSync library={library} location={{ songId: song.id, songTitle: song.title, sectionTitle: section.title, measure: measureIndex + 1 }} onApply={onApplyLibrary} onMessage={onMessage} />
   </section>;
 }

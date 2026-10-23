@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   INSTRUMENT_TUNINGS,
+  DEFAULT_PERSONAL_COMFORT,
   CHORD_FAMILY_QUALITIES,
   buildSyntheticStrumPlan,
   analyzeVoicingCoverage,
@@ -11,13 +12,19 @@ import {
   compareChartVersions,
   explainVoicingChoice,
   explainOpenStringResonance,
+  fingeringReviewHints,
+  formatLocalVoicingReviewReport,
   generateInstrumentVoicings,
+  generateSyntheticPluckSamples,
+  matchedVoicingNoteGain,
+  matchesPersonalComfort,
   mapShapeContacts,
   mapIdentityVoicings,
   neckChordTones,
 } from "../../lib/chordChartDeepTools.ts";
+import { identifyChordNotes } from "../../lib/chordChartShape.ts";
 
-const item = (id, root, quality, position, frets) => ({ id, root, quality, position, chord: { name: root, frets }, practiceFocus: "Keep it relaxed." });
+const item = (id, root, quality, position, frets, name = root) => ({ id, root, quality, position, chord: { name, frets }, practiceFocus: "Keep it relaxed." });
 const pitch = { C: 0, "C#": 1, D: 2, "D#": 3, E: 4, F: 5, "F#": 6, G: 7, "G#": 8, A: 9, "A#": 10, B: 11 };
 
 test("alternate-instrument generator returns only complete chord-formula voicings", () => {
@@ -43,6 +50,15 @@ test("synthetic strum plan applies direction, articulation, alternating strokes,
   assert.equal(alternateUp[0].duration, 0.28);
   assert.equal(alternateUp[0].oscillator, "sawtooth");
   assert(alternateUp[1].offset > alternateUp[0].offset);
+});
+
+test("procedural pluck mode uses a bounded short synthetic tone, not sampled audio", () => {
+  const pluck = buildSyntheticStrumPlan([40, 45, 50, 55], { direction: "down", articulation: "ring", tone: "pluck" });
+  assert.equal(pluck.length, 4); assert(pluck.every((event) => event.duration <= 0.42 && event.oscillator === "triangle"));
+  const samples = generateSyntheticPluckSamples(44100, 60);
+  assert(samples.length <= 22_050 && samples.some((sample) => sample !== 0));
+  assert.deepEqual(samples, generateSyntheticPluckSamples(44100, 60));
+  assert.notDeepEqual(samples, generateSyntheticPluckSamples(44100, 61));
 });
 
 test("interval coverage identifies doubled and missing formula tones", () => {
@@ -123,6 +139,66 @@ test("open-string resonance explanation names the conflicting pitch", () => {
   assert.equal(conflicts.length, 1);
   assert.match(conflicts[0].reason, /sounds E.*outside/i);
   assert.deepEqual(explainOpenStringResonance([-1, -1, 0, -1, -1, -1], ["E", "A", "D", "G", "B", "E"], "D", "major", 2), []);
+});
+
+test("note lookup groups duplicate shapes and preserves genuinely ambiguous labels", () => {
+  const c = item("c", "C", "major6", "Open", [-1, 3, 2, 2, 1, 0], "C6");
+  const cAlt = item("c-alt", "C", "major6", "Barre", [-1, 3, 5, 5, 5, 5], "C6 alternate");
+  const am7 = item("am7", "A", "minor7", "Open", [-1, 0, 2, 0, 1, 0]);
+  const result = identifyChordNotes(["C", "E", "G", "A"], [c, cAlt, am7]);
+  assert.equal(result.valid, true);
+  assert.equal(result.ambiguous, true);
+  assert.equal(result.matches.find((match) => match.root === "C")?.shapeCount, 2);
+  assert.equal(result.matches.find((match) => match.root === "C")?.names.length, 2);
+  assert.match(result.message, /distinct local chord identities/);
+  const bassA = identifyChordNotes(["C", "E", "G", "A"], [c, cAlt, am7], "A");
+  assert.equal(bassA.matches[0].root, "A");
+  assert.equal(bassA.matches[0].bassRole, "root");
+  assert.equal(bassA.matches[1].bassRole, "sixth");
+  assert.equal(bassA.matches[0].shapeCount, 1);
+  const malformed = identifyChordNotes(["C", "E", "G", "H"], [c, cAlt, am7]);
+  assert.equal(malformed.valid, false);
+  assert.deepEqual(malformed.invalidTokens, ["H"]);
+  assert.equal(identifyChordNotes(["C", "E", "G"], [c], "Bb").valid, false);
+  assert.equal(identifyChordNotes(["H", "E"], [c]).valid, false);
+});
+
+test("A/B amplitude scales inversely with square root of voicing note count", () => {
+  const gainOne = matchedVoicingNoteGain(1);
+  const gainSix = matchedVoicingNoteGain(6);
+  assert.equal(gainOne, 0.055);
+  assert(Math.abs(gainOne ** 2 - 6 * gainSix ** 2) < 0.000001);
+  assert.equal(matchedVoicingNoteGain(0), 0);
+  assert(matchedVoicingNoteGain(99) <= matchedVoicingNoteGain(12));
+});
+
+test("comfort profile applies explicit bounded shape constraints", () => {
+  const open = item("open", "C", "major", "Open", [-1, 3, 2, 0, 1, 0]);
+  const barre = { ...item("barre", "F", "major", "Barre", [1, 3, 3, 2, 1, 1]), chord: { name: "F", frets: [1, 3, 3, 2, 1, 1], barre: { fret: 1, from: 0, to: 5 }, fingers: [1, 3, 4, 2, 1, 1] } };
+  assert.equal(matchesPersonalComfort(open, DEFAULT_PERSONAL_COMFORT), true);
+  assert.equal(matchesPersonalComfort(open, { maxFretSpan: 1, avoidBarre: false, avoidPinky: false }), false);
+  assert.equal(matchesPersonalComfort({ chord: { ...open.chord, frets: [15, 17, 17, 16, 15, 15] } }, { maxFretSpan: 7, maxFretPosition: 12, avoidBarre: false, avoidPinky: false }), false);
+  assert.equal(matchesPersonalComfort({ chord: { ...open.chord, frets: [5, 7, 7, 6, 5, 5] } }, { maxFretSpan: 7, maxFretPosition: 7, avoidBarre: false, avoidPinky: false }), true);
+  assert.equal(matchesPersonalComfort(barre, { maxFretSpan: 7, avoidBarre: true, avoidPinky: false }), false);
+  assert.equal(matchesPersonalComfort(barre, { maxFretSpan: 7, avoidBarre: false, avoidPinky: true }), false);
+});
+
+test("fingering review only returns conservative heuristic prompts", () => {
+  const suspicious = { chord: { name: "test", frets: [1, 2, 3, -1, -1, -1], fingers: [1, 1, 4, null, null, null] } };
+  assert(fingeringReviewHints(suspicious).some((hint) => /multiple frets/i.test(hint)));
+  const markedBarre = { chord: { ...suspicious.chord, barre: { fret: 1, from: 0, to: 1 } } };
+  assert.equal(fingeringReviewHints(markedBarre).some((hint) => /multiple frets/i.test(hint)), false);
+});
+
+test("local review report includes pitch and fingering diagnostics without delivery language", () => {
+  const c = { ...item("review-c", "C", "major", "Open", [-1, 3, 2, 0, 1, 0], "C major"), chord: { name: "C major", frets: [-1, 3, 2, 0, 1, 0], fingers: [null, 3, 2, null, 1, null] } };
+  const report = formatLocalVoicingReviewReport(c, ["E", "A", "D", "G", "B", "E"], 2);
+  assert.match(report, /Local chord-voicing review report/);
+  assert.match(report, /Entry ID: review-c/);
+  assert.match(report, /Tuning \(low to high\): E A D G B E · capo: 2/);
+  assert.match(report, /Frets \(low to high\): x 3 2 0 1 0/);
+  assert.match(report, /Pitch check doubled tones: .*R \(D×2\)/);
+  assert.match(report, /not sent anywhere/);
 });
 
 test("visual version diff reports cards, order, settings, tags, and notes", () => {

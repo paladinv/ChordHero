@@ -85,6 +85,8 @@ final class SongLibraryCollection {
     var archivedAt: Date?
     var transitionBreakSeconds: Int?
     var localRole: String?
+    var targetDurationMinutes: Int?
+    var setlistEntriesJSON: String?
 
     init(id: UUID = UUID(), profileID: UUID, name: String, description: String = "", songIDs: [String] = [], now: Date = .now) {
         self.id = id
@@ -98,6 +100,25 @@ final class SongLibraryCollection {
         self.archivedAt = nil
         self.transitionBreakSeconds = 30
         self.localRole = "owner"
+        self.targetDurationMinutes = 30
+        self.setlistEntriesJSON = "[]"
+    }
+}
+
+@Model
+final class CustomSongRecord {
+    @Attribute(.unique) var id: String
+    var profileID: UUID
+    var songJSON: String
+    var createdAt: Date
+    var updatedAt: Date
+
+    init(id: String, profileID: UUID, songJSON: String, now: Date = .now) {
+        self.id = id
+        self.profileID = profileID
+        self.songJSON = songJSON
+        self.createdAt = now
+        self.updatedAt = now
     }
 }
 
@@ -111,6 +132,8 @@ final class ImportedSongRecord {
     var notes: String
     var importedAt: Date
     var archivedAt: Date?
+    var rightsStatus: String?
+    var rightsEvidence: String?
 
     init(id: UUID = UUID(), profileID: UUID, title: String, artist: String, sourceURL: String, notes: String = "", now: Date = .now) {
         self.id = id
@@ -121,6 +144,8 @@ final class ImportedSongRecord {
         self.notes = notes
         self.importedAt = now
         self.archivedAt = nil
+        self.rightsStatus = "unknown"
+        self.rightsEvidence = ""
     }
 }
 

@@ -113,7 +113,7 @@ export function duplicateCompositionSection(composition: SongComposition, sectio
     const measureId = uid("measure");
     return { ...measure, id: measureId, events: measure.events.map((event) => ({ ...event, id: uid("event") })) };
   })]));
-  const duplicate: SongCompositionSection = { ...source, id: uid("section"), title: `${source.title} copy`, measuresByTrack };
+  const duplicate: SongCompositionSection = { ...source, id: uid("section"), title: `${source.title} copy`, cues: source.cues?.map((cue) => ({ ...cue, id: uid("cue") })), measuresByTrack };
   const index = composition.sections.findIndex((section) => section.id === sectionId);
   const sections = [...composition.sections];
   sections.splice(index + 1, 0, duplicate);
@@ -137,7 +137,7 @@ export function removeCompositionTrack(composition: SongComposition, trackId: st
 export function removeCompositionMeasure(composition: SongComposition, sectionId: string, measureIndex: number): SongComposition {
   return { ...composition, sections: composition.sections.map((section) => {
     if (section.id !== sectionId) return section;
-    return { ...section, measuresByTrack: Object.fromEntries(composition.tracks.map((track) => {
+    return { ...section, cues: section.cues?.flatMap((cue) => cue.measure === measureIndex + 1 ? [] : [{ ...cue, measure: cue.measure > measureIndex + 1 ? cue.measure - 1 : cue.measure }]), measuresByTrack: Object.fromEntries(composition.tracks.map((track) => {
       const measures = [...(section.measuresByTrack[track.id] ?? [])];
       if (measures.length > 1) measures.splice(measureIndex, 1);
       return [track.id, measures];

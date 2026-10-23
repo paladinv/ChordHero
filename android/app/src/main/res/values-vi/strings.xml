@@ -15,6 +15,7 @@
     <string name="all">Tất cả</string>
     <string name="anchor_from">Mốc neo từ</string>
     <string name="anchor_to">Mốc neo đến</string>
+    <string name="appearance">Giao diện</string>
     <string name="audio">Âm thanh</string>
     <string name="backing_groove">Nhạc đệm cục bộ đơn giản</string>
     <string name="barre_chords_only">Chỉ hợp âm barre</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">Kế hoạch hằng ngày</string>
     <string name="daily_plan_description">Lên kế hoạch luyện hợp âm, bài hát và nhịp điệu.</string>
     <string name="daily_session_goal_label">Mục tiêu buổi tập hằng ngày</string>
+    <string name="dark">Tối</string>
     <string name="day">Ngày</string>
     <string name="default_tempo">Nhịp độ mặc định</string>
     <string name="delete">Xóa</string>
@@ -96,6 +98,7 @@
     <string name="library">Thư viện</string>
     <string name="library_description">Khám phá hợp âm, lưu thế bấm và ôn tập.</string>
     <string name="license">Giấy phép:</string>
+    <string name="light">Sáng</string>
     <string name="listening">Đang nghe…</string>
     <string name="load_warmup">Tải khởi động 1 phút</string>
     <string name="loading">Đang tải…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Tùy chỉnh Chord Hero</string>
     <string name="manual_non_timed">Thủ công / không tính giờ</string>
     <string name="mark_clean">Đánh dấu chuẩn</string>
+    <string name="menu">Menu</string>
     <string name="micro_goal">Mục tiêu nhỏ: giữ một ngón chung 3 lần</string>
     <string name="minutes">phút</string>
     <string name="missed">Bỏ lỡ</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">Tín hiệu quạt dây</string>
     <string name="strumming_description">Tạo nhịp điệu thoải mái, đều đặn bằng cách quạt xuống, quạt lên, nhấn và chặn tiếng.</string>
     <string name="surprise_me">Gây bất ngờ cho tôi</string>
+    <string name="system">Hệ thống</string>
     <string name="technique">Kỹ thuật</string>
     <string name="technique_click">Tiếng nhịp kỹ thuật</string>
     <string name="tempo">Nhịp độ</string>
     <string name="to">Đến</string>
+    <string name="today">Hôm nay</string>
     <string name="today_practice_unfinished">Buổi tập hôm nay chưa hoàn tất.</string>
     <string name="too_fast">Quá nhanh</string>
+    <string name="tools">Công cụ</string>
     <string name="trainer">Luyện tập</string>
     <string name="trainer_description">Luyện mười lần chuyển hợp âm theo vòng có tính giờ.</string>
     <string name="trainer_intro">Tạo vòng tập thích ứng, đánh giá trung thực từng lần chuyển và biến mỗi lỗi thành bài tập hữu ích tiếp theo.</string>

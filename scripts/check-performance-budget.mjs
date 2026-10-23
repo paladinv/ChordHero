@@ -3,6 +3,7 @@ import { gzipSync } from "node:zlib";
 import { resolve } from "node:path";
 
 const root = process.cwd();
+const buildDir = resolve(root, process.env.CHORD_HERO_NEXT_DIST_DIR || ".next");
 const budgets = {
   "app/right-hand/page.tsx": 52000,
   // Trainer's route source is intentionally bounded separately from the lazy 3D engine.
@@ -24,7 +25,7 @@ for (const [file, maximumBytes] of Object.entries(budgets)) {
 // emitted for the route. Optional 3D chunks are reported separately from the
 // react-loadable manifest and are never removed from the initial set by name or size.
 try {
-  const manifestPath = resolve(root, ".next/app-build-manifest.json");
+  const manifestPath = resolve(buildDir, "app-build-manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   const layoutFiles = manifest.pages?.["/layout"] ?? [];
   const trainerFiles = manifest.pages?.["/trainer/page"] ?? [];
@@ -36,12 +37,12 @@ try {
     let initialGzipBytes = 0;
     for (const file of [...new Set(routeFiles)]) {
       const relativeFile = file.replace(/^\/+/, "");
-      const bytes = await readFile(resolve(root, ".next", relativeFile));
+      const bytes = await readFile(resolve(buildDir, relativeFile));
       initialGzipBytes += gzipSync(bytes).length;
     }
     let optionalGzipBytes = 0;
     try {
-      const loadable = JSON.parse(await readFile(resolve(root, ".next/react-loadable-manifest.json"), "utf8"));
+      const loadable = JSON.parse(await readFile(resolve(buildDir, "react-loadable-manifest.json"), "utf8"));
       const entry = Object.entries(loadable).find(([key]) => key.startsWith("app/trainer/page.tsx -> ../../components/GuitarTechnique3D"))?.[1];
       for (const file of (entry?.files ?? [])) {
         const relativeFile = String(file).replace(/^\/+/, "");
@@ -49,7 +50,7 @@ try {
           failed = true;
           console.error(`FAIL /trainer optional 3D asset is eagerly emitted: ${relativeFile}`);
         }
-        optionalGzipBytes += gzipSync(await readFile(resolve(root, ".next", relativeFile))).length;
+        optionalGzipBytes += gzipSync(await readFile(resolve(buildDir, relativeFile))).length;
       }
     } catch {
       // Older builds may not emit a loadable manifest; the initial route budget remains valid.
@@ -66,7 +67,7 @@ try {
 
 const maximumRouteBytes = 400000;
 try {
-  const manifestPath = resolve(root, ".next/app-build-manifest.json");
+  const manifestPath = resolve(buildDir, "app-build-manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   const routeKey = Object.keys(manifest.pages ?? {}).find((key) => key === "/right-hand/page");
   const routeFiles = routeKey ? [...new Set(manifest.pages[routeKey])] : [];
@@ -78,7 +79,7 @@ try {
     let routeBytes = 0;
     for (const file of routeFiles) {
       const relativeFile = file.replace(/^\/+/, "");
-      routeBytes += (await stat(resolve(root, ".next", relativeFile))).size;
+      routeBytes += (await stat(resolve(buildDir, relativeFile))).size;
     }
     // Next's app-build manifest associates the route with both its emitted route chunk and
     // the shared browser runtime needed to load it. Budgeting the complete set prevents a
@@ -90,6 +91,36 @@ try {
 } catch (error) {
   failed = true;
   console.error(`FAIL built /right-hand assets: ${error instanceof Error ? error.message : "build manifest unavailable"}`);
+}
+
+// Song Coach's score follower remains interaction-lazy; the Library route is budgeted
+// separately so richer review tools cannot silently grow its initial payload.
+try {
+  const manifest = JSON.parse(await readFile(resolve(buildDir, "app-build-manifest.json"), "utf8"));
+  const routeFiles = [...new Set(manifest.pages?.["/song-library/page"] ?? [])];
+  if (!routeFiles.length) throw new Error("no emitted /song-library/page files");
+  let initialGzipBytes = 0;
+  for (const file of routeFiles) initialGzipBytes += gzipSync(await readFile(resolve(buildDir, String(file).replace(/^\/+/, "")))).length;
+  const maximumInitialBytes = 260000;
+  console.log(`${initialGzipBytes <= maximumInitialBytes ? "PASS" : "FAIL"} built /song-library initial assets: ${initialGzipBytes} / ${maximumInitialBytes} gzip bytes`);
+  if (initialGzipBytes > maximumInitialBytes) failed = true;
+
+  const loadable = JSON.parse(await readFile(resolve(buildDir, "react-loadable-manifest.json"), "utf8"));
+  const follower = Object.entries(loadable).find(([key]) => key.includes("SongScoreFollower"))?.[1];
+  if (!follower?.files?.length) throw new Error("score follower was not emitted as a lazy chunk");
+  const eagerFiles = follower.files.filter((file) => routeFiles.includes(file));
+  if (eagerFiles.length) {
+    failed = true;
+    console.error(`FAIL score follower must remain lazy: ${eagerFiles.join(", ")}`);
+  }
+  let lazyGzipBytes = 0;
+  for (const file of follower.files) lazyGzipBytes += gzipSync(await readFile(resolve(buildDir, String(file).replace(/^\/+/, "")))).length;
+  const maximumLazyBytes = 20000;
+  console.log(`${lazyGzipBytes <= maximumLazyBytes ? "PASS" : "FAIL"} lazy Song Library score follower: ${lazyGzipBytes} / ${maximumLazyBytes} gzip bytes`);
+  if (lazyGzipBytes > maximumLazyBytes) failed = true;
+} catch (error) {
+  failed = true;
+  console.error(`FAIL Song Library performance assets: ${error instanceof Error ? error.message : "build manifest unavailable"}`);
 }
 
 if (failed) process.exitCode = 1;

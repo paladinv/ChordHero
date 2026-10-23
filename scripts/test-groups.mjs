@@ -19,8 +19,10 @@ export const groupScripts = {
   "web:right-hand-learning": "test:web:right-hand-learning",
   "web:right-hand-audio": "test:web:right-hand-audio",
   "web:trainer-adaptive": "test:web:trainer-adaptive",
+  "web:trainer-enhancements": "test:web:trainer-enhancements",
   "web:localization": "test:web:localization",
   "web:types": "test:web:types",
+  "web:appearance": "test:web:appearance",
   "web:build-performance": "test:web:build-performance",
   "web:runner": "test:web:runner",
   "android:unit": "test:android:unit",
@@ -67,26 +69,38 @@ export function selectGroupsForPaths(inputPaths) {
       if (file.endsWith("/chords.json")) match("web:library-search");
     }
     if (file === "scripts/validate-shared-content.mjs" || file === "scripts/validate-harmonic-notes.mjs" || file === "scripts/export-shared-content.mjs") match("web:content");
+    if (file === "scripts/chord-library-regression.mjs" || file === "scripts/refresh-chord-library-regression-baseline.mjs") match("web:content");
     if (file === "lib/harmony.ts" || file === "scripts/validate-harmony.mjs") match("web:harmony");
+    if (file === "lib/appearance.ts") match("web:appearance");
     if (file === "lib/guitarTechnique3d.ts" || file === "scripts/validate-guitar-technique3d.mjs") match("web:guitar3d:math");
     if (file === "scripts/validate-guitar-technique3d-assets.mjs" || file.startsWith("components/guitar3d/") || file === "components/GuitarTechnique3D.tsx" || file.startsWith("public/models/guitar-technique/")) match("web:guitar3d:assets");
     if (file === "lib/librarySearchSafety.ts" || file === "scripts/validate-library-search-safety.mjs" || file === "tests/web/library-search.test.mjs") match("web:library-search");
-    if (["lib/chordLab.ts", "lib/chordLibraryWorkspace.ts", "scripts/validate-chord-library-workspace.mjs"].includes(file)) match("web:chord-library");
+    if (["lib/chordLab.ts", "lib/chordLibraryEnhancements.ts", "lib/chordLibraryInsights.ts", "lib/chordLibraryWorkflow.ts", "lib/chordLibraryWorkspace.ts", "scripts/validate-chord-library-workspace.mjs"].includes(file)) match("web:chord-library");
     if (file === "lib/chordChartArrangement.ts" || file === "tests/web/chord-chart-arrangement.test.mjs") match("web:chart-arrangement");
     if (file === "lib/chordChartPitch.ts" || file === "tests/web/chord-chart-pitch.test.mjs") match("web:chord-chart-pitch");
-    if (file === "lib/songLibrary.ts" || file.startsWith("app/song-library/") || file.startsWith("components/SongLibrary") || file === "scripts/validate-song-library-compatibility.mjs" || file === "tests/web/song-library.test.mjs") match("web:song-library");
+    if (["lib/songLibrary.ts", "lib/songLibrarySearch.ts", "lib/songLibraryOffline.ts", "scripts/validate-song-library-compatibility.mjs", "scripts/validate-song-library-search.mjs", "tests/web/song-library.test.mjs"].includes(file) || file.startsWith("app/song-library/") || file.startsWith("components/SongLibrary")) match("web:song-library");
     if (/^lib\/songBuilder.*\.ts$/.test(file) || /^components\/SongBuilder.*\.tsx$/.test(file) || file.startsWith("app/song-builder/") || file === "scripts/validate-song-builder.mjs" || file === "lib/songLibrary.ts") match("web:song-builder");
-    if (/^lib\/rightHand(Learning|PracticeRefinement|SessionContinuity|Courses|Teacher|Trends|ParticipantValidation)\.[^/]+$/.test(file) || file === "lib/practicePlatformNormalization.ts" || file === "lib/useRightHandLearningPreferences.ts" || /^components\/RightHand(LearningJourney|LocalTools|SetupControls|PracticeHeader|TransferCheck|RoutineBuilder|SessionRecap|Courses|Trends)\.tsx$/.test(file) || file === "scripts/validate-right-hand-learning.mjs" || file === "scripts/validate-right-hand-followups.mjs") match("web:right-hand-learning");
-    if (/^lib\/rightHandAudio(Evidence|Evaluation|Isolation)\.[^/]+$/.test(file) || file === "lib/rightHandTimingReview.ts" || file === "lib/songRecordingAnalysis.ts" || file === "lib/rightHandTakeLibrary.ts" || /^components\/RightHand(Recording.*|AudioEvaluation|StorageManager)\.tsx$/.test(file) || file === "scripts/validate-right-hand-audio-evidence.mjs" || file === "scripts/validate-right-hand-review-controls.mjs") match("web:right-hand-audio");
+    if (/^lib\/rightHand(Learning|PracticeRefinement|SessionContinuity|Courses|Teacher|Trends|ParticipantValidation|RoutineEditing|CalibrationProfiles)\.[^/]+$/.test(file) || file === "lib/practicePlatformNormalization.ts" || file === "lib/useRightHandLearningPreferences.ts" || file === "lib/useRightHandPageHydration.ts" || /^components\/RightHand(LearningJourney|LocalTools|SetupControls|PracticeHeader|TransferCheck|RoutineBuilder|ResumeCard|SessionRecap|TechniqueClinic|Courses|Trends)\.tsx$/.test(file) || file === "scripts/validate-right-hand-learning.mjs" || file === "scripts/validate-right-hand-followups.mjs") match("web:right-hand-learning");
+    if (/^lib\/rightHandAudio(Evidence|Evaluation|Isolation)\.[^/]+$/.test(file) || file === "lib/rightHandBackup.ts" || file === "lib/rightHandBackupCrypto.ts" || file === "lib/rightHandTimingReview.ts" || file === "lib/songRecordingAnalysis.ts" || file === "lib/rightHandTakeLibrary.ts" || /^components\/RightHand(BackupTools|Recording.*|AudioEvaluation|StorageManager)\.tsx$/.test(file) || file === "scripts/validate-right-hand-audio-evidence.mjs" || file === "scripts/validate-right-hand-review-controls.mjs") match("web:right-hand-audio");
     if (file === "app/right-hand/page.tsx" || file === "lib/practicePlatform.ts" || file === "lib/rightHandPracticeRuntime.ts" || file === "shared/content/v1/right-hand.json") match("web:right-hand-learning", "web:right-hand-audio");
     if (file === "scripts/localization.mjs" || file === "lib/localization.tsx" || /^lib\/(featureCopy|pageCopy|rightHandCopy|surfaceCopy|trainerCopy|trainerUiCopy|uiCopy|uiCopyExtra)\.ts$/.test(file) || file.startsWith("components/Localized")) match("web:localization");
     if (file === "lib/trainerAdaptive.ts") match("web:trainer-adaptive", "web:types");
+    if (file === "lib/trainerFeatures.ts") match("web:trainer-adaptive", "web:types");
+    if (file === "lib/trainerEnhancements.ts") match("web:trainer-enhancements", "web:types");
     if (file.startsWith("app/") || file.startsWith("components/") || file.startsWith("lib/")) match("web:types");
-    if (file.startsWith("tests/test-groups.test.mjs")) match("web:runner");
+    if (file === "scripts/test-groups.mjs" || file.startsWith("tests/test-groups.test.mjs")) match("web:runner");
     if (file.startsWith("tests/web/")) {
-      if (file.includes("trainer-adaptive")) match("web:trainer-adaptive");
+      if (file.includes("trainer-adaptive") || file.includes("trainer-features")) match("web:trainer-adaptive");
+      else if (file.includes("trainer-enhancements")) match("web:trainer-enhancements");
+      else if (file.includes("appearance")) match("web:appearance");
+      else if (file.includes("chord-library-workflow")) match("web:chord-library");
+      else if (file.includes("chord-library-insights")) match("web:chord-library");
+      else if (file.includes("chord-library-regression")) match("web:content");
       else if (file.includes("library-search")) match("web:library-search");
       else if (file.includes("song-library")) match("web:song-library");
+      else if (file.includes("right-hand-routine-editing")) match("web:right-hand-learning");
+      else if (file.includes("right-hand-calibration-profiles")) match("web:right-hand-learning");
+      else if (file.includes("right-hand-session-comparison") || file.includes("right-hand-backup-crypto")) match("web:right-hand-audio");
       else unknown = true;
     }
     if (file === "app/right-hand/page.tsx" || file === "components/RightHandRecordingCoach.tsx" || file === "lib/practicePlatform.ts" || file === "public/sw.js" || file === "scripts/check-performance-budget.mjs") match("web:build-performance");
@@ -106,6 +120,7 @@ export function selectGroupsForPaths(inputPaths) {
     else if (/^ios\/ChordHero\/Sources\/(Domain|Data|Services)\//.test(file)) match("ios:unit");
     else if (/^ios\/ChordHero\/Sources\/(App|Features|DesignSystem)\//.test(file)) match("ios:unit", "ios:ui");
     else if (file.startsWith("ios/ChordHero/Resources/") || file === "ios/ChordHero/project.yml" || file.startsWith("ios/ChordHero/ChordHero.xcodeproj/")) match("ios:unit", "ios:ui");
+    if (file === "scripts/run-ios-tests.mjs") match("ios:unit", "ios:ui");
 
     if (file.startsWith("scripts/") && !matched && !file.startsWith("scripts/test-groups")) unknown = true;
     if (!matched) unknown = true;

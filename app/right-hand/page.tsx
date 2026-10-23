@@ -27,17 +27,20 @@ import { useRightHandTapTempo } from "../../lib/useRightHandTapTempo";
 import { useRightHandRoutineApplication } from "../../lib/useRightHandRoutineApplication";
 import { DEFAULT_RIGHT_HAND_MODE_SETTINGS, describeRightHandStep as describeStep, formatPracticeTime as formatTime, readPracticeAudioPreferences, rememberedRightHandTempo as rememberedTempo, rightHandDynamicsLevel as dynamicsLevel, rightHandExerciseById as exerciseById, rightHandSubdivisionsPerBeat as subdivisionsPerBeat, saveRightHandPracticeResult as savePracticeResult, shouldPlayStyleBacking, validCustomProgression, type ExerciseProgress } from "../../lib/rightHandPracticeRuntime";
 import RightHandFollowAlong from "../../components/RightHandFollowAlong";
-import RightHandSetupControls from "../../components/RightHandSetupControls";
 import RightHandPracticeHeader from "../../components/RightHandPracticeHeader";
 import RightHandLearningLaunch from "../../components/RightHandLearningLaunch";
 import { useRightHandQuickSession } from "../../lib/useRightHandQuickSession";
 import { useRightHandLearningPreferences } from "../../lib/useRightHandLearningPreferences";
-import { readRightHandSession, useRightHandSessionContinuity } from "../../lib/rightHandSessionContinuity";
+import { useRightHandSessionContinuity, type ActiveRightHandRoutine, type RightHandSession } from "../../lib/rightHandSessionContinuity";
+import { useRightHandPageHydration } from "../../lib/useRightHandPageHydration";
 const RightHandRoutineBuilder = dynamic(() => import("../../components/RightHandRoutineBuilder"), { ssr: false });
+const RightHandResumeCard = dynamic(() => import("../../components/RightHandResumeCard"), { ssr: false });
+const RightHandSetupControls = dynamic(() => import("../../components/RightHandSetupControls"), { ssr: false, loading: () => <p className="recording-coach-loading">Loading round settings…</p> });
 const RightHandLearningJourney = dynamic(() => import("../../components/RightHandLearningJourney"), { ssr: false });
 const RightHandCourses = dynamic(() => import("../../components/RightHandCourses"), { ssr: false, loading: () => <div className="recording-coach-loading">Loading courses…</div> });
 const RightHandRecordingCoach = dynamic(() => import("../../components/RightHandRecordingCoach"), { ssr: false, loading: () => <div className="recording-coach-loading">Loading coach…</div> });
-const LicensedDemo = dynamic(() => import("../../components/LicensedDemo"), { ssr: false, loading: () => <p>Loading demo…</p> });
+const RightHandTechniqueClinic = dynamic(() => import("../../components/RightHandTechniqueClinic"), { ssr: false, loading: () => <p>Loading motion lesson…</p> });
+const RightHandNotationGuide = dynamic(() => import("../../components/RightHandTechniqueClinic").then((module) => module.RightHandNotationGuide), { ssr: false });
 const RightHandAdvancedTools = dynamic(() => import("../../components/RightHandAdvancedTools"), { ssr: false, loading: () => <div className="recording-coach-loading">Loading controls…</div> });
 const RightHandLiveCoach = dynamic(() => import("../../components/RightHandLiveCoach"), { ssr: false, loading: () => <div className="recording-coach-loading">Loading 3D coach…</div> });
 const RightHandSessionRecap = dynamic(() => import("../../components/RightHandSessionRecap"));
@@ -82,13 +85,16 @@ export default function RightHandPage() {
   const [troubleLoop, setTroubleLoop] = useState<{ start: number; end: number } | null>(null);
   const [showRecordingCoach, setShowRecordingCoach] = useState(false);
   const [ladderRequiredRounds, setLadderRequiredRounds] = useState(2);
-  const [showDemoMedia, setShowDemoMedia] = useState(false);
+  const [techniqueClinicRequested, setTechniqueClinicRequested] = useState(false);
+  const [notationGuideRequested, setNotationGuideRequested] = useState(false);
   const [showAdvancedTools, setShowAdvancedTools] = useState(false);
   const [showLearning, setShowLearning] = useState(false);
   const [challengeMode, setChallengeMode] = useState<RightHandChallengeMode>("standard");
   const [modes, setModes] = useState<PracticeModeSettings>(DEFAULT_RIGHT_HAND_MODE_SETTINGS);
   const [latestRecordedResult, setLatestRecordedResult] = useState<{ exerciseId: string; analysis: RecordingAnalysis } | null>(null);
-  const [activeRoutine, setActiveRoutine] = useState<{ routineId: string; baseExerciseId: string; title: string; pattern: string[] } | null>(null);
+  const [activeRoutine, setActiveRoutine] = useState<ActiveRightHandRoutine | null>(null);
+  const [resumePrompt, setResumePrompt] = useState<RightHandSession | null>(null);
+  const [roundSettingsRequested, setRoundSettingsRequested] = useState(false);
   const [retryRange, setRetryRange] = useState<{ start: number; end: number } | null>(null);
   const { layout, setLayout, requestStart, bindStart } = useRightHandLearningPreferences(bpm, setBpm, setLatestRecordedResult, setProgress);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -130,7 +136,7 @@ export default function RightHandPage() {
     if (!baseExercise || !activeRoutine || activeRoutine.baseExerciseId !== baseExercise.id) return baseExercise;
     return { ...baseExercise, title: `${activeRoutine.title} · custom`, focus: `Custom routine based on ${baseExercise.title}`, pattern: activeRoutine.pattern };
   }, [activeRoutine, baseExercise]);
-  useRightHandSessionContinuity(baseExercise, bpm, troubleLoop, hydrated);
+  useRightHandSessionContinuity(baseExercise, bpm, troubleLoop, activeRoutine, hydrated);
   const describedPattern = useMemo(
     () => selectedExercise?.pattern.map((step) => describeStep(step, selectedExercise.technique)) ?? [],
     [selectedExercise]
@@ -212,7 +218,11 @@ export default function RightHandPage() {
     setLoopsCompleted(0);
     setStatusMessage("Ready to practise");
   }, [clearScheduledWork]);
-  const applyRoutine = useRightHandRoutineApplication({ baseExercise, resetSession, setActiveRoutine, setBpm, setStatusMessage });
+  const applyRoutineToPlayer = useRightHandRoutineApplication({ baseExercise, resetSession, setActiveRoutine, setBpm, setStatusMessage });
+  const applyRoutine = useCallback((routine: Parameters<typeof applyRoutineToPlayer>[0]) => {
+    setResumePrompt(null);
+    applyRoutineToPlayer(routine);
+  }, [applyRoutineToPlayer]);
   const beginScheduledPlayback = useCallback((
     context: AudioContext,
     exercise: RightHandExercise,
@@ -332,6 +342,7 @@ export default function RightHandPage() {
   startSessionRef.current = startSession;
   const selectExercise = useCallback((exercise: RightHandExercise) => {
     resetSession();
+    setResumePrompt(null);
     setActiveRoutine(null);
     setTroubleLoop(null);
     setTechnique(exercise.technique);
@@ -346,6 +357,7 @@ export default function RightHandPage() {
   }, [retryRange, startSession, troubleLoop]);
   const changeFilters = useCallback((nextTechnique: RightHandTechnique, nextDifficulty: RightHandDifficulty) => {
     resetSession();
+    setResumePrompt(null);
     setActiveRoutine(null);
     setTechnique(nextTechnique);
     setDifficulty(nextDifficulty);
@@ -512,52 +524,13 @@ export default function RightHandPage() {
   useEffect(() => {
     statusRef.current = status;
   }, [status]);
-  useEffect(() => {
-    if (hydrated) return;
-    const savedProgress = window.localStorage.getItem("chord-hero:right-hand:progress");
-    const savedSettings = window.localStorage.getItem("chord-hero:right-hand:settings");
-    const params = new URLSearchParams(window.location.search);
-    if (savedProgress) {
-      try { setProgress(JSON.parse(savedProgress)); } catch { }
-    }
-    if (savedSettings) {
-      try {
-        const settings = JSON.parse(savedSettings);
-        if ([0, 30, 60, 120, 180].includes(settings.roundSeconds)) setRoundSeconds(settings.roundSeconds);
-        if (["click", "guitar", "both", "silent"].includes(settings.soundMode)) setSoundMode(settings.soundMode);
-        if (PROGRESSIONS.some((item) => item.id === settings.progressionId)) setProgressionId(settings.progressionId);
-        else if (settings.backing === "G") setProgressionId("gcd");
-        else if (settings.backing === "C") setProgressionId("pop-c");
-        if (typeof settings.customProgression === "string") setCustomProgression(settings.customProgression);
-        if (typeof settings.stylePreset === "string") setStylePreset(settings.stylePreset);
-        if (typeof settings.autoRamp === "boolean") setAutoRamp(settings.autoRamp);
-        if ([2, 4, 6].includes(settings.rampAmount)) setRampAmount(settings.rampAmount);
-        if (["straight", "swing"].includes(settings.clickFeel)) setClickFeel(settings.clickFeel);
-        if (["downbeat", "two-four", "pattern"].includes(settings.accentMode)) setAccentMode(settings.accentMode);
-        if ([0, 4, 8].includes(settings.silentEvery)) setSilentEvery(settings.silentEvery);
-        if ([2, 3, 4].includes(settings.ladderRequiredRounds)) setLadderRequiredRounds(settings.ladderRequiredRounds);
-        if (["standard", "sustain", "ladder", "silent", "random"].includes(settings.challengeMode)) setChallengeMode(settings.challengeMode);
-      } catch { }
-    }
-    const linkedExercise = exerciseById(params.get("exercise"));
-    const fallbackTechnique = (window.localStorage.getItem("chord-hero:right-hand:technique") as RightHandTechnique) || "strumming";
-    const fallbackDifficulty = (window.localStorage.getItem("chord-hero:right-hand:difficulty") as RightHandDifficulty) || "beginner";
-    const remembered = exerciseById(
-      window.localStorage.getItem(`chord-hero:right-hand:last:${fallbackTechnique}:${fallbackDifficulty}`)
-    );
-    const session = readRightHandSession(RIGHT_HAND_EXERCISES);
-    const initial = linkedExercise ?? exerciseById(session?.exerciseId ?? null) ?? remembered;
-    if (initial) {
-      setTechnique(initial.technique);
-      setDifficulty(initial.difficulty);
-      setSelectedId(initial.id);
-      const savedTempo = Number(window.localStorage.getItem(`chord-hero:right-hand:tempo:${initial.id}`));
-      const resume = session?.exerciseId === initial.id;
-      setBpm(resume ? session.bpm : Number.isFinite(savedTempo) && savedTempo >= 40 && savedTempo <= 180 ? savedTempo : initial.bpm);
-      if (resume) { setTroubleLoop(session.loop); setStatusMessage("Previous drill restored. Press Play when ready; audio has not started."); }
-    }
-    try { sessionStorage.removeItem("chord-hero:right-hand:restore-pending"); } catch { } setHydrated(true);
-  }, [hydrated]);
+  useRightHandPageHydration({
+    hydrated, setHydrated, setProgress, setRoundSeconds, setSoundMode, setProgressionId,
+    setCustomProgression, setStylePreset, setAutoRamp, setRampAmount, setClickFeel,
+    setAccentMode, setSilentEvery, setLadderRequiredRounds, setChallengeMode, setTechnique,
+    setDifficulty, setSelectedId, setBpm, setTroubleLoop, setActiveRoutine, setResumePrompt,
+    setStatusMessage
+  });
   useEffect(() => {
     if (!hydrated || !selectedExercise) return;
     const persist = () => { try { if (sessionStorage.getItem("chord-hero:right-hand:restore-pending")) return;
@@ -644,6 +617,7 @@ export default function RightHandPage() {
   return (
     <main className={`page right-hand-page layout-${layout}`}>
       <RightHandPracticeHeader progress={exerciseProgress} />
+      {resumePrompt ? <RightHandResumeCard session={resumePrompt} exerciseTitle={exerciseById(resumePrompt.exerciseId)?.title} onContinue={() => { setResumePrompt(null); void startSession(); }} onDismiss={() => setResumePrompt(null)} /> : null}
       <RightHandLearningLaunch layout={layout} onLayout={setLayout} open={showLearning} onToggle={() => setShowLearning((show) => !show)} />
       {showLearning ? <RightHandLearningJourney exercise={selectedExercise} bpm={bpm} progressionId={progressionId} chordProgression={chordProgression} onApplyTransfer={(tempo, progression) => { resetSession(); setTroubleLoop(null); setBpm(tempo); setProgressionId(progression); }} audioAllowed={!showRecordingCoach && !liveMicRef.current} onApplyTempo={(tempo) => { pauseSession(); requestStart(tempo); }} onSelectExercise={selectExercise} onPause={pauseSession} onRecord={() => { setShowRecordingCoach(true); setShowLearning(false); }} /> : null}
       <section className="right-hand-techniques" aria-label="Choose a right-hand technique">
@@ -713,7 +687,7 @@ export default function RightHandPage() {
           </header>
           <RightHandLiveCoach technique={selectedExercise.technique} step={activeStep} strings={currentStep.strings} pattern={selectedExercise.pattern} stepDurationMs={60000 / bpm / subdivisionsPerBeat(selectedExercise.subdivision)} run={status === "running"} id={selectedExercise.id} loop={loopsCompleted} chordName={chordProgression[loopsCompleted % Math.max(1, chordProgression.length)]} />
           <RightHandFollowAlong status={status} technique={technique} demoSpeed={modes.demoSpeed} noLook={modes.noLook} countIn={countIn} activeStep={activeStep} loopsCompleted={loopsCompleted} selectedExercise={selectedExercise} currentStep={currentStep} describedPattern={describedPattern} troubleLoop={troubleLoop} />
-          <details className="beginner-session-settings" open={layout === "advanced" || undefined}><summary>Round sound & chord settings</summary><RightHandSetupControls roundSeconds={roundSeconds} soundMode={soundMode} progressionId={progressionId} customProgression={customProgression} onRound={(seconds) => { setRoundSeconds(seconds); setChallengeMode("standard"); }} onSound={setSoundMode} onProgression={setProgressionId} onCustom={setCustomProgression} /></details>
+          <details className="beginner-session-settings" open={layout === "advanced" || undefined} onToggle={(event) => { if (event.currentTarget.open) setRoundSettingsRequested(true); }}><summary>Round sound & chord settings</summary>{layout === "advanced" || roundSettingsRequested ? <RightHandSetupControls roundSeconds={roundSeconds} soundMode={soundMode} progressionId={progressionId} customProgression={customProgression} onRound={(seconds) => { setRoundSeconds(seconds); setChallengeMode("standard"); }} onSound={setSoundMode} onProgression={setProgressionId} onCustom={setCustomProgression} /> : null}</details>
           <div className="transport">
             <button
               className="transport-play"
@@ -776,26 +750,14 @@ export default function RightHandPage() {
             <span className="coach-mark">i</span>
             <div><span className="label">Coach&apos;s cue</span><p>{selectedExercise.coaching}</p></div>
           </div>
-          <details className="technique-clinic">
+          <details className="technique-clinic" onToggle={(event) => { if (event.currentTarget.open) setTechniqueClinicRequested(true); }}>
             <summary>Close-up motion lesson</summary>
-            <div className="motion-storyboard" aria-label={`${selectedExercise.technique} motion demonstration`}>
-              <span><b>1</b>Set a relaxed grip</span><span><b>2</b>Move through the target string</span><span><b>3</b>Return without locking the wrist</span>
-            </div>
-            <p>The follow-along and approved media slot respond to the global left/right-handed setting. No media is fetched until you ask for it.</p>
-            {showDemoMedia ? <LicensedDemo technique={selectedExercise.technique} /> : <button className="load-demo-media" type="button" onClick={() => setShowDemoMedia(true)}>Load close-up video slot</button>}
+            {techniqueClinicRequested ? <RightHandTechniqueClinic technique={selectedExercise.technique} /> : null}
           </details>
           <RightHandRoutineBuilder exercise={baseExercise} bpm={bpm} activeRoutineId={activeRoutine?.routineId} onApplyRoutine={applyRoutine} />
-          <details className="notation-guide">
+          <details className="notation-guide" onToggle={(event) => { if (event.currentTarget.open) setNotationGuideRequested(true); }}>
             <summary>How to read this pattern</summary>
-            <div>
-              <span><b>↓ / ↑</b> Down / up stroke</span>
-              <span><b>×</b> Muted stroke</span>
-              <span><b>—</b> Rest; keep moving</span>
-              <span><b>P i m a</b> Thumb, index, middle, ring</span>
-              <span><b>1–6</b> High E to low E string</span>
-              <span><b>Orange edge</b> Accent</span>
-            </div>
-            <p>Shortcuts: Space play/pause · ↑/↓ tempo · [ / ] previous/next.</p>
+            {notationGuideRequested ? <RightHandNotationGuide /> : null}
           </details>
           <footer className="exercise-nav">
             <button type="button" disabled={selectedIndex <= 0} onClick={() => selectExercise(exercises[selectedIndex - 1])}>← Previous</button>

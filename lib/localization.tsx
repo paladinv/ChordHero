@@ -38,7 +38,8 @@ type Messages = {
   about: string; accessibility: string; makeYours: string; close: string; reducedMotion: string; highContrast: string;
   colorBlindSafe: string; dyslexiaSpacing: string; leftHandedDemos: string; diagramSize: string; audio: string;
   muteAudio: string; haptics: string; installApp: string; offlineReady: string; offlinePending: string;
-  license: string; settings: string; selectLanguage: string;
+  license: string; settings: string; selectLanguage: string; today?: string; chords?: string; tools?: string; menu?: string;
+  appearance?: string; system?: string; light?: string; dark?: string;
 };
 export type MessageKey = keyof Messages | "practice" | PageCopyKey | HomeCardCopyKey | UiCopyKey | UiCopyExtraKey | FeatureCopyKey | TrainerCopyKey | SurfaceCopyKey | TrainerUiCopyKey | RightHandCopyKey;
 export const EXTRA_CATALOG: Record<LanguageCode, { practice: string }> = {
@@ -47,7 +48,7 @@ export const EXTRA_CATALOG: Record<LanguageCode, { practice: string }> = {
 
 // Stable message keys keep the UI independent of persisted practice and content data.
 export const CATALOG: Record<LanguageCode, Messages> = {
-  en: {deviceLanguage:"Use device language",displayLanguage:"Display language",home:"Home",dailyPlan:"Daily Plan",trainer:"Trainer",rightHand:"Right Hand",songs:"Songs",songBuilder:"Song Builder",songLibrary:"Song Library",library:"Library",chordChart:"Chord Chart",about:"About",accessibility:"Accessibility",makeYours:"Make Chord Hero yours",close:"Close accessibility controls",reducedMotion:"Reduced motion",highContrast:"High contrast",colorBlindSafe:"Color-blind-safe heatmaps",dyslexiaSpacing:"Dyslexia-friendly spacing",leftHandedDemos:"Left-handed demos",diagramSize:"Diagram size",audio:"Audio",muteAudio:"Mute all practice audio",haptics:"Haptics where supported",installApp:"Install app",offlineReady:"Offline exercise cache ready.",offlinePending:"Offline cache activates when supported.",license:"License:",settings:"Settings",selectLanguage:"Choose display language"},
+  en: {deviceLanguage:"Use device language",displayLanguage:"Display language",home:"Home",dailyPlan:"Daily Plan",trainer:"Trainer",rightHand:"Right Hand",songs:"Songs",songBuilder:"Song Builder",songLibrary:"Song Library",library:"Library",chordChart:"Chord Chart",about:"About",accessibility:"Accessibility",makeYours:"Make Chord Hero yours",close:"Close accessibility controls",reducedMotion:"Reduced motion",highContrast:"High contrast",colorBlindSafe:"Color-blind-safe heatmaps",dyslexiaSpacing:"Dyslexia-friendly spacing",leftHandedDemos:"Left-handed demos",diagramSize:"Diagram size",audio:"Audio",muteAudio:"Mute all practice audio",haptics:"Haptics where supported",installApp:"Install app",offlineReady:"Offline exercise cache ready.",offlinePending:"Offline cache activates when supported.",license:"License:",settings:"Settings",selectLanguage:"Choose display language",today:"Today",chords:"Chords",tools:"Tools",menu:"Menu"},
   es: {deviceLanguage:"Usar idioma del dispositivo",displayLanguage:"Idioma de visualización",home:"Inicio",dailyPlan:"Plan diario",trainer:"Entrenador",rightHand:"Mano derecha",songs:"Canciones",songBuilder:"Creador de canciones",songLibrary:"Biblioteca de canciones",library:"Biblioteca",chordChart:"Tabla de acordes",about:"Acerca de",accessibility:"Accesibilidad",makeYours:"Personaliza Chord Hero",close:"Cerrar controles de accesibilidad",reducedMotion:"Movimiento reducido",highContrast:"Alto contraste",colorBlindSafe:"Mapas seguros para daltonismo",dyslexiaSpacing:"Espaciado para dislexia",leftHandedDemos:"Demostraciones para zurdos",diagramSize:"Tamaño del diagrama",audio:"Audio",muteAudio:"Silenciar todo el audio de práctica",haptics:"Vibración cuando esté disponible",installApp:"Instalar aplicación",offlineReady:"La caché de ejercicios sin conexión está lista.",offlinePending:"La caché sin conexión se activa cuando sea compatible.",license:"Licencia:",settings:"Ajustes",selectLanguage:"Elige el idioma de visualización"},
   fr: {deviceLanguage:"Langue de l’appareil",displayLanguage:"Langue d’affichage",home:"Accueil",dailyPlan:"Programme quotidien",trainer:"Entraîneur",rightHand:"Main droite",songs:"Chansons",songBuilder:"Créateur de chansons",songLibrary:"Bibliothèque de chansons",library:"Bibliothèque",chordChart:"Tableau d’accords",about:"À propos",accessibility:"Accessibilité",makeYours:"Personnalisez Chord Hero",close:"Fermer les réglages d’accessibilité",reducedMotion:"Animations réduites",highContrast:"Contraste élevé",colorBlindSafe:"Cartes adaptées au daltonisme",dyslexiaSpacing:"Espacement adapté à la dyslexie",leftHandedDemos:"Démonstrations pour gauchers",diagramSize:"Taille du diagramme",audio:"Audio",muteAudio:"Couper tous les sons d’entraînement",haptics:"Retour haptique si disponible",installApp:"Installer l’application",offlineReady:"Le cache d’exercices hors ligne est prêt.",offlinePending:"Le cache hors ligne s’active si disponible.",license:"Licence :",settings:"Réglages",selectLanguage:"Choisir la langue d’affichage"},
   de: {deviceLanguage:"Gerätesprache verwenden",displayLanguage:"Anzeigesprache",home:"Startseite",dailyPlan:"Tagesplan",trainer:"Trainer",rightHand:"Rechte Hand",songs:"Songs",songBuilder:"Song-Editor",songLibrary:"Songbibliothek",library:"Bibliothek",chordChart:"Akkorddiagramm",about:"Über",accessibility:"Barrierefreiheit",makeYours:"Chord Hero anpassen",close:"Eingabehilfen schließen",reducedMotion:"Weniger Bewegung",highContrast:"Hoher Kontrast",colorBlindSafe:"Farbenblindengerechte Heatmaps",dyslexiaSpacing:"Dyslexiefreundlicher Abstand",leftHandedDemos:"Linkshänder-Demos",diagramSize:"Diagrammgröße",audio:"Audio",muteAudio:"Alle Übungstöne stummschalten",haptics:"Vibration, falls unterstützt",installApp:"App installieren",offlineReady:"Offline-Übungscache bereit.",offlinePending:"Offline-Cache wird aktiviert, sofern unterstützt.",license:"Lizenz:",settings:"Einstellungen",selectLanguage:"Anzeigesprache wählen"},
@@ -72,6 +73,64 @@ export const CATALOG: Record<LanguageCode, Messages> = {
   "zh-TW": {deviceLanguage:"使用裝置語言",displayLanguage:"顯示語言",home:"首頁",dailyPlan:"每日計畫",trainer:"訓練器",rightHand:"右手練習",songs:"歌曲",songBuilder:"歌曲編輯器",songLibrary:"歌曲庫",library:"和弦庫",chordChart:"和弦圖表",about:"關於",accessibility:"無障礙功能",makeYours:"自訂 Chord Hero",close:"關閉無障礙控制項",reducedMotion:"減少動態效果",highContrast:"高對比",colorBlindSafe:"色盲友善熱力圖",dyslexiaSpacing:"閱讀友善間距",leftHandedDemos:"左手演示",diagramSize:"圖表大小",audio:"音訊",muteAudio:"靜音所有練習音訊",haptics:"支援時啟用觸覺回饋",installApp:"安裝應用程式",offlineReady:"離線練習快取已就緒。",offlinePending:"支援時將啟用離線快取。",license:"授權條款：",settings:"設定",selectLanguage:"選擇顯示語言"}
 };
 
+const APPEARANCE_LABELS: Record<LanguageCode, { appearance: string; system: string; light: string; dark: string }> = {
+  en: { appearance: "Appearance", system: "System", light: "Light", dark: "Dark" },
+  es: { appearance: "Apariencia", system: "Sistema", light: "Claro", dark: "Oscuro" },
+  fr: { appearance: "Apparence", system: "Système", light: "Clair", dark: "Sombre" },
+  de: { appearance: "Darstellung", system: "System", light: "Hell", dark: "Dunkel" },
+  it: { appearance: "Aspetto", system: "Sistema", light: "Chiaro", dark: "Scuro" },
+  pt: { appearance: "Aparência", system: "Sistema", light: "Claro", dark: "Escuro" },
+  nl: { appearance: "Weergave", system: "Systeem", light: "Licht", dark: "Donker" },
+  pl: { appearance: "Wygląd", system: "System", light: "Jasny", dark: "Ciemny" },
+  ru: { appearance: "Оформление", system: "Системная", light: "Светлая", dark: "Тёмная" },
+  uk: { appearance: "Оформлення", system: "Системна", light: "Світла", dark: "Темна" },
+  tr: { appearance: "Görünüm", system: "Sistem", light: "Açık", dark: "Koyu" },
+  ar: { appearance: "المظهر", system: "النظام", light: "فاتح", dark: "داكن" },
+  he: { appearance: "מראה", system: "מערכת", light: "בהיר", dark: "כהה" },
+  hi: { appearance: "रूप", system: "प्रणाली", light: "हल्का", dark: "गहरा" },
+  bn: { appearance: "চেহারা", system: "সিস্টেম", light: "হালকা", dark: "গাঢ়" },
+  ur: { appearance: "ظاہری شکل", system: "سسٹم", light: "ہلکا", dark: "گہرا" },
+  id: { appearance: "Tampilan", system: "Sistem", light: "Terang", dark: "Gelap" },
+  vi: { appearance: "Giao diện", system: "Hệ thống", light: "Sáng", dark: "Tối" },
+  th: { appearance: "ลักษณะที่ปรากฏ", system: "ระบบ", light: "สว่าง", dark: "มืด" },
+  ja: { appearance: "外観", system: "システム", light: "ライト", dark: "ダーク" },
+  ko: { appearance: "모양", system: "시스템", light: "라이트", dark: "다크" },
+  "zh-CN": { appearance: "外观", system: "跟随系统", light: "浅色", dark: "深色" },
+  "zh-TW": { appearance: "外觀", system: "跟隨系統", light: "淺色", dark: "深色" }
+};
+for (const [language, labels] of Object.entries(APPEARANCE_LABELS) as [LanguageCode, typeof APPEARANCE_LABELS[LanguageCode]][]) {
+  Object.assign(CATALOG[language], labels);
+}
+
+const WORKSPACE_LABELS: Record<LanguageCode, { today: string; chords: string; tools: string; menu: string }> = {
+  en: { today: "Today", chords: "Chords", tools: "Tools", menu: "Menu" },
+  es: { today: "Hoy", chords: "Acordes", tools: "Herramientas", menu: "Menú" },
+  fr: { today: "Aujourd’hui", chords: "Accords", tools: "Outils", menu: "Menu" },
+  de: { today: "Heute", chords: "Akkorde", tools: "Werkzeuge", menu: "Menü" },
+  it: { today: "Oggi", chords: "Accordi", tools: "Strumenti", menu: "Menu" },
+  pt: { today: "Hoje", chords: "Acordes", tools: "Ferramentas", menu: "Menu" },
+  nl: { today: "Vandaag", chords: "Akkoorden", tools: "Hulpmiddelen", menu: "Menu" },
+  pl: { today: "Dzisiaj", chords: "Akordy", tools: "Narzędzia", menu: "Menu" },
+  ru: { today: "Сегодня", chords: "Аккорды", tools: "Инструменты", menu: "Меню" },
+  uk: { today: "Сьогодні", chords: "Акорди", tools: "Інструменти", menu: "Меню" },
+  tr: { today: "Bugün", chords: "Akorlar", tools: "Araçlar", menu: "Menü" },
+  ar: { today: "اليوم", chords: "الأوتار", tools: "الأدوات", menu: "القائمة" },
+  he: { today: "היום", chords: "אקורדים", tools: "כלים", menu: "תפריט" },
+  hi: { today: "आज", chords: "कॉर्ड", tools: "उपकरण", menu: "मेनू" },
+  bn: { today: "আজ", chords: "কর্ড", tools: "সরঞ্জাম", menu: "মেনু" },
+  ur: { today: "آج", chords: "کارڈ", tools: "اوزار", menu: "مینو" },
+  id: { today: "Hari ini", chords: "Akor", tools: "Alat", menu: "Menu" },
+  vi: { today: "Hôm nay", chords: "Hợp âm", tools: "Công cụ", menu: "Menu" },
+  th: { today: "วันนี้", chords: "คอร์ด", tools: "เครื่องมือ", menu: "เมนู" },
+  ja: { today: "今日", chords: "コード", tools: "ツール", menu: "メニュー" },
+  ko: { today: "오늘", chords: "코드", tools: "도구", menu: "메뉴" },
+  "zh-CN": { today: "今天", chords: "和弦", tools: "工具", menu: "菜单" },
+  "zh-TW": { today: "今天", chords: "和弦", tools: "工具", menu: "選單" }
+};
+for (const [language, messages] of Object.entries(WORKSPACE_LABELS) as [LanguageCode, typeof WORKSPACE_LABELS[LanguageCode]][]) {
+  Object.assign(CATALOG[language], messages);
+}
+
 function getMessage(language: LanguageCode, key: MessageKey): string {
   if (key in RIGHT_HAND_COPY[language]) return RIGHT_HAND_COPY[language][key as RightHandCopyKey];
   if (key in TRAINER_UI_COPY[language]) return TRAINER_UI_COPY[language][key as TrainerUiCopyKey];
@@ -82,7 +141,7 @@ function getMessage(language: LanguageCode, key: MessageKey): string {
   if (key in UI_COPY[language]) return UI_COPY[language][key as UiCopyKey];
   if (key in PAGE_COPY[language]) return PAGE_COPY[language][key as PageCopyKey];
   if (key in HOME_CARD_COPY[language]) return HOME_CARD_COPY[language][key as HomeCardCopyKey];
-  return key === "practice" ? EXTRA_CATALOG[language].practice : CATALOG[language][key as keyof Messages];
+  return key === "practice" ? EXTRA_CATALOG[language].practice : CATALOG[language][key as keyof Messages] ?? CATALOG.en[key as keyof Messages] ?? key;
 }
 
 const MESSAGE_SOURCES: Array<Record<LanguageCode, Record<string, string>>> = [

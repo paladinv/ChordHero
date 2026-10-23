@@ -1,0 +1,60 @@
+{
+  "format": "chord-hero-rehearsal-pack",
+  "version": 1,
+  "createdAt": "2026-10-22T12:00:00.000Z",
+  "setlist": {
+    "id": "golden-setlist",
+    "name": "Golden rehearsal",
+    "targetDurationMinutes": 35,
+    "transitionBreakSeconds": 45,
+    "createdAt": "2026-10-22T12:00:00.000Z",
+    "updatedAt": "2026-10-22T12:00:00.000Z",
+    "entries": [
+      {
+        "songId": "amazing-grace",
+        "variationId": "amazing-grace-finger",
+        "capo": 2,
+        "tuningId": "standard",
+        "changeNotes": "Capo on before count-in",
+        "breakAfterSeconds": 60,
+        "performance": { "tempo": 72, "notes": "Start softly", "simplifiedFallback": true }
+      },
+      {
+        "songId": "amazing-grace",
+        "variationId": "amazing-grace-pick",
+        "capo": 5,
+        "tuningId": "standard",
+        "changeNotes": "Return to fifth fret capo",
+        "breakAfterSeconds": 15
+      },
+      {
+        "songId": "link-only-song",
+        "changeNotes": "Requires internet connection"
+      }
+    ]
+  },
+  "songs": [
+    {
+      "id": "amazing-grace",
+      "title": "Amazing Grace",
+      "artist": "Traditional",
+      "source": "Public domain hymn",
+      "license": "Public domain",
+      "difficulty": "easy",
+      "bpm": 80,
+      "key": "G",
+      "timeSignature": "3/4",
+      "tags": ["hymn", "folk", "beginner"],
+      "sections": [{ "id": "verse", "title": "Verse", "blocks": [{ "type": "lyrics", "text": "Amazing grace, how sweet the sound" }, { "type": "chords", "chords": ["G", "C", "G", "D", "G", "Em", "G", "D", "G"] }] }],
+      "variations": [
+        { "id": "amazing-grace-strum", "name": "Gentle strum", "technique": "strumming", "key": "G", "timeSignature": "3/4", "bpm": 80, "tuningId": "standard", "capo": 0, "pattern": "D - D - D -", "feel": "Let each chord ring." },
+        { "id": "amazing-grace-finger", "name": "Alternating thumbpicking", "technique": "fingerpicking", "key": "G", "timeSignature": "3/4", "bpm": 68, "tuningId": "standard", "capo": 0, "pattern": "Thumb bass, 3-2-1 arpeggio", "feel": "Keep the thumb steady." },
+        { "id": "amazing-grace-pick", "name": "Waltz plectrum", "technique": "plectrum", "key": "C", "timeSignature": "3/4", "bpm": 76, "tuningId": "standard", "capo": 5, "pattern": "D - U D - U", "feel": "Use light alternate picking." }
+      ]
+    }
+  ],
+  "sourceOnly": [
+    { "songId": "link-only-song", "title": "Reference Song", "artist": "Example Artist", "url": "https://example.com/song", "license": "Source link only", "rights": { "status": "unknown", "evidence": "Not reviewed" } }
+  ],
+  "includesMedia": false
+}

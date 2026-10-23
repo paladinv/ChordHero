@@ -17,6 +17,13 @@ test("domain source files select focused web checks", () => {
   assert.deepEqual(selectGroupsForPaths(["lib/harmony.ts"]), ["web:harmony", "web:types"]);
   assert.deepEqual(selectGroupsForPaths(["lib/librarySearchSafety.ts"]), ["web:library-search", "web:types"]);
   assert.deepEqual(selectGroupsForPaths(["lib/chordLab.ts"]), ["web:chord-library", "web:types"]);
+  assert.deepEqual(selectGroupsForPaths(["lib/chordLibraryInsights.ts"]), ["web:chord-library", "web:types"]);
+  assert.deepEqual(selectGroupsForPaths(["lib/chordLibraryEnhancements.ts"]), ["web:chord-library", "web:types"]);
+  assert.deepEqual(selectGroupsForPaths(["lib/chordLibraryWorkflow.ts"]), ["web:chord-library", "web:types"]);
+  assert.deepEqual(selectGroupsForPaths(["lib/appearance.ts"]), ["web:types", "web:appearance"]);
+  assert.deepEqual(selectGroupsForPaths(["lib/songLibrarySearch.ts"]), ["web:song-library", "web:types"]);
+  assert.deepEqual(selectGroupsForPaths(["lib/songLibraryOffline.ts"]), ["web:song-library", "web:types"]);
+  assert.deepEqual(selectGroupsForPaths(["scripts/validate-song-library-search.mjs"]), ["web:song-library"]);
 });
 
 test("Android unit, feature, and acceptance test paths select their matching groups", () => {
@@ -32,6 +39,7 @@ test("Android unit, feature, and acceptance test paths select their matching gro
 test("iOS unit and UI test paths remain separate", () => {
   assert.deepEqual(selectGroupsForPaths(["ios/ChordHero/Tests/ContentAndRulesTests.swift"]), ["ios:unit"]);
   assert.deepEqual(selectGroupsForPaths(["ios/ChordHero/UITests/ChordHeroUITests.swift"]), ["ios:ui"]);
+  assert.deepEqual(selectGroupsForPaths(["scripts/run-ios-tests.mjs"]), ["ios:unit", "ios:ui"]);
 });
 
 test("deleted paths are classified by path and documentation-only edits select no tests", () => {
@@ -45,13 +53,29 @@ test("unrecognized paths safely select the complete suite", () => {
 });
 
 test("tracked and untracked paths can be passed through the same selector", () => {
+  assert.deepEqual(selectGroupsForPaths(["tests/web/appearance-preferences.test.mjs"]), ["web:appearance"]);
   assert.deepEqual(selectGroupsForPaths(["tests/web/library-search.test.mjs"]), ["web:library-search"]);
   assert.deepEqual(selectGroupsForPaths(["tests/web/song-library.test.mjs"]), ["web:song-library"]);
   assert.deepEqual(selectGroupsForPaths(["tests/web/trainer-adaptive.test.mjs"]), ["web:trainer-adaptive"]);
+  assert.deepEqual(selectGroupsForPaths(["tests/web/trainer-enhancements.test.mjs"]), ["web:trainer-enhancements"]);
+  assert.deepEqual(selectGroupsForPaths(["tests/web/chord-library-insights.test.mjs"]), ["web:chord-library"]);
+  assert.deepEqual(selectGroupsForPaths(["tests/web/chord-library-workflow.test.mjs"]), ["web:chord-library"]);
+  assert.deepEqual(selectGroupsForPaths(["tests/web/chord-library-regression.test.mjs"]), ["web:content"]);
+});
+
+test("chord-library regression and runner infrastructure select focused checks", () => {
+  assert.deepEqual(selectGroupsForPaths(["scripts/chord-library-regression.mjs"]), ["web:content"]);
+  assert.deepEqual(selectGroupsForPaths(["scripts/refresh-chord-library-regression-baseline.mjs"]), ["web:content"]);
+  assert.deepEqual(selectGroupsForPaths(["scripts/test-groups.mjs"]), ["web:runner"]);
+  assert.deepEqual(selectGroupsForPaths(["tests/test-groups.test.mjs"]), ["web:runner"]);
 });
 
 test("Trainer adaptive pacing changes select rule and type checks", () => {
   assert.deepEqual(selectGroupsForPaths(["lib/trainerAdaptive.ts"]), ["web:trainer-adaptive", "web:types"]);
+});
+
+test("Trainer enhancement logic selects its focused test and type checks", () => {
+  assert.deepEqual(selectGroupsForPaths(["lib/trainerEnhancements.ts"]), ["web:trainer-enhancements", "web:types"]);
 });
 
 
@@ -61,7 +85,7 @@ test("Song Builder edits select composition regression and type checks", () => {
 });
 
 test("right-hand learning and audio changes select focused validators", () => {
-  for (const file of ["lib/rightHandLearning.ts", "lib/rightHandPracticeRefinement.ts", "lib/rightHandSessionContinuity.ts", "lib/useRightHandLearningPreferences.ts", "components/RightHandLearningJourney.tsx", "components/RightHandLocalTools.tsx", "components/RightHandTransferCheck.tsx", "components/RightHandRoutineBuilder.tsx", "components/RightHandSessionRecap.tsx"]) {
+  for (const file of ["lib/rightHandLearning.ts", "lib/rightHandPracticeRefinement.ts", "lib/rightHandSessionContinuity.ts", "lib/useRightHandLearningPreferences.ts", "lib/useRightHandPageHydration.ts", "components/RightHandLearningJourney.tsx", "components/RightHandLocalTools.tsx", "components/RightHandTransferCheck.tsx", "components/RightHandRoutineBuilder.tsx", "components/RightHandResumeCard.tsx", "components/RightHandSessionRecap.tsx", "components/RightHandTechniqueClinic.tsx"]) {
     assert.deepEqual(selectGroupsForPaths([file]), ["web:right-hand-learning", "web:types"]);
   }
   for (const file of ["lib/rightHandAudioEvidence.ts", "lib/rightHandAudioEvaluation.ts", "lib/rightHandTimingReview.ts", "lib/songRecordingAnalysis.ts", "lib/rightHandTakeLibrary.ts", "components/RightHandRecordingResults.tsx", "components/RightHandAudioEvaluation.tsx"]) {
@@ -70,4 +94,10 @@ test("right-hand learning and audio changes select focused validators", () => {
   assert.deepEqual(selectGroupsForPaths(["scripts/validate-right-hand-learning.mjs"]), ["web:right-hand-learning"]);
   assert.deepEqual(selectGroupsForPaths(["scripts/validate-right-hand-audio-evidence.mjs"]), ["web:right-hand-audio"]);
   assert.deepEqual(selectGroupsForPaths(["scripts/validate-right-hand-review-controls.mjs"]), ["web:right-hand-audio"]);
+  assert.deepEqual(selectGroupsForPaths(["lib/rightHandCalibrationProfiles.ts"]), ["web:right-hand-learning", "web:types"]);
+  assert.deepEqual(selectGroupsForPaths(["lib/rightHandBackupCrypto.ts"]), ["web:right-hand-audio", "web:types"]);
+  assert.deepEqual(selectGroupsForPaths(["lib/rightHandBackup.ts"]), ["web:right-hand-audio", "web:types"]);
+  assert.deepEqual(selectGroupsForPaths(["components/RightHandBackupTools.tsx"]), ["web:right-hand-audio", "web:types"]);
+  assert.deepEqual(selectGroupsForPaths(["tests/web/right-hand-calibration-profiles.test.mjs"]), ["web:right-hand-learning"]);
+  assert.deepEqual(selectGroupsForPaths(["tests/web/right-hand-session-comparison.test.mjs"]), ["web:right-hand-audio"]);
 });

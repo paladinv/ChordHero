@@ -1,0 +1,21 @@
+import assert from "node:assert/strict";
+import { calibrationFreshness, mergeSelectedCalibrationProfile, migrateLegacyMicrophoneCalibration, readRightHandCalibrationProfiles } from "../../lib/rightHandCalibrationProfiles.ts";
+
+const now = "2026-10-22T12:00:00.000Z";
+const legacy = { profile: "electric", noiseFloor: 0.0123, timingOffsetMs: 42, calibratedAt: "2026-10-01T12:00:00.000Z" };
+const migrated = migrateLegacyMicrophoneCalibration(legacy, now);
+assert.equal(migrated?.id, "default-electric");
+assert.equal(migrated?.instrument, "electric");
+assert.equal(migrated?.tuning, "E A D G B E");
+assert.equal(migrated?.calibration?.timingOffsetMs, 42);
+const storage = new Map([["chord-hero:right-hand:microphone-calibration:v1", JSON.stringify(legacy)]]);
+assert.equal(readRightHandCalibrationProfiles({ getItem: (key) => storage.get(key) ?? null })[0]?.id, "default-electric");
+assert.equal(calibrationFreshness(undefined, Date.parse(now)), "missing");
+assert.equal(calibrationFreshness({ noiseFloor: 0, calibratedAt: "2026-10-01T12:00:00.000Z" }, Date.parse(now)), "fresh");
+assert.equal(calibrationFreshness({ noiseFloor: 0, calibratedAt: "2026-08-01T12:00:00.000Z" }, Date.parse(now)), "stale");
+const baseProfile = { id: "setup", name: "Setup", instrument: "acoustic", tuning: "E A D G B E", createdAt: now, updatedAt: now };
+const merged = mergeSelectedCalibrationProfile([baseProfile], { ...baseProfile, calibration: { noiseFloor: 0.02, calibratedAt: now } });
+assert.equal(merged[0].calibration.noiseFloor, 0.02, "parent calibration updates survive local profile persistence");
+const retained = mergeSelectedCalibrationProfile([{ ...baseProfile, calibration: { noiseFloor: 0.02, calibratedAt: now } }], { ...baseProfile, calibration: undefined });
+assert.equal(retained[0].calibration.noiseFloor, 0.02, "a stale profile selection cannot clear a newer parent calibration");
+console.log("Right-hand calibration profile migration/freshness passed.");

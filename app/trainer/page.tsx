@@ -11,6 +11,10 @@ import { assistanceStage, compareRoundContexts, evidenceLabel, shapeSignature } 
 import { buildNeckLadder, compareTransitionRatings, crossDayConsistency, GrowthCriteria, GrowthRound, namedSectionChunk, shapeFitsPosition, sharedFrettedPositions, transitionBreakdown } from "../../lib/trainerGrowth";
 import { previousComparableBenchmark, retentionComparison as compareRetention } from "../../lib/trainerEvidence";
 import { adaptTrainerPace } from "../../lib/trainerAdaptive";
+import { cleanRatingInterval, readFingeringChoices, writeFingeringChoice, buildWeeklyPlansFromRounds, type FingeringChoice } from "../../lib/trainerFeatures";
+import { buildRecommendationSignals, buildScreenReaderAnnouncement, parseChartIssues, recommendationReason, type ChartIssueReport, useTrainerAccessibility } from "../../lib/trainerLocalData";
+import TrainerEnhancementPanel from "../../components/TrainerEnhancementPanel";
+import { countDistinctSupportedShapes, trainerChoice } from "../../lib/trainerEnhancements";
 const DeferredDetails = dynamic(() => import("../../components/DeferredDetails"), { ssr: false });
 const LazyTrainerEvidence = dynamic(() => import("../../components/TrainerEvidenceComparisons"), { ssr: false });
 const LazyMissTags = dynamic(() => import("../../components/TrainerSelfReportTools").then((m) => m.MissTagPicker), { ssr: false });
@@ -130,7 +134,7 @@ type TrainerSetup = {
   landingCheckpoint: boolean;
 };
 type RoundClarityContext = { version: 1; shapeSignature: string; assistance: "off" | "stage1" | "stage2" | "legacy"; assistanceTrail: string; challenge: ChallengeMode; diagram: "full" | "light"; diagramVisibility: "visible" | "minimal"; preview: boolean; landing: boolean; warmUp: boolean; adaptive: boolean; adaptivePace: string; rhythm: boolean; bpm: number | null; tuning: string; capo: number; instrumentProfile?: string; position?: string; setupKnown?: boolean };
-type CompletedRound = GrowthRound & { id: string; date: string; drill: string; song: string; pace: Pace; note: string; sequence: string[]; ratings: { clean: number; missed: number; needsWork: number }; sessionId?: string; effort?: EffortRating | null; freshCount?: number | null; repeatCount?: number | null; freshClean?: number | null; repeatClean?: number | null; ratedCoverage?: number; tensionChecks?: Record<number, TransitionTension>; missTags?: Record<number, MissTag[]>; retentionSourceId?: string; retentionIntervalDays?: 1 | 7; clarity?: RoundClarityContext };
+type CompletedRound = GrowthRound & { id: string; date: string; drill: string; song: string; pace: Pace; note: string; sequence: string[]; ratings: { clean: number; missed: number; needsWork: number }; sessionId?: string; effort?: EffortRating | null; freshCount?: number | null; repeatCount?: number | null; freshClean?: number | null; repeatClean?: number | null; ratedCoverage?: number; tensionChecks?: Record<number, TransitionTension>; missTags?: Record<number, MissTag[]>; retentionSourceId?: string; retentionIntervalDays?: 1 | 7; clarity?: RoundClarityContext; setupSnapshot?: TrainerSetup };
 type RetentionEntry = { id: string; due: string; label: string; setup: TrainerSetup; sourceId?: string; intervalDays?: 1 | 7; sequence?: string[]; shapeIds?: string[]; pace?: number };
 type InterruptedRound = { sequence: string[]; shapeIds?: string[]; currentIndex: number; feedback: Record<number, FeedbackRating>; secondsLeft: number; remainingMs: number; elapsedSeconds: number; config: RoundConfig; setup: TrainerSetup; roundId: string; savedAt: number; pausedFrom: "countIn" | "running"; countInBeat: number; exposureTransitions?: string[]; exposureRecovered?: number[]; exposureKinds?: Record<number, "fresh" | "repeat">; freshCount?: number; repeatCount?: number; freshClean?: number; repeatClean?: number; effort?: EffortRating | null; placementConfirmed?: boolean };
 type UndoSnapshot = {
@@ -212,6 +216,7 @@ type TrainerPersistence = {
   trainerSessionId: string;
   preferredShapes: Record<string, string>;
   benchmarkRoute?: string[];
+  chartIssues: ChartIssueReport[];
 };
 
 type RoundConfig = {
@@ -270,13 +275,10 @@ const DEFAULT_PERSISTENCE: TrainerPersistence = {
   roundEvidence: [],
   timeline: [],
   trainerSessionId: "",
-  preferredShapes: {}, benchmarkRoute: undefined
+  preferredShapes: {}, benchmarkRoute: undefined, chartIssues: []
 };
 
-const LazyGuitarTechnique3D=dynamic(()=>import("../../components/GuitarTechnique3D"),{
-  ssr: false,
-  loading: () => <div className="trainer-3d-loading" role="status">Loading the local 3D hand engine…</div>
-});
+const LazyTrainer3DLauncher=dynamic(()=>import("../../components/Trainer3DLauncher"),{ssr:false})
 const LazySectionDrillControls=dynamic(()=>import("../../components/TrainerOptionalTools").then(m=>m.SectionDrillControls),{ssr:false})
 const LazyPositionQuizCard=dynamic(()=>import("../../components/TrainerOptionalTools").then(m=>m.PositionQuizCard),{ssr:false})
 const LazyHistoryPanel=dynamic(()=>import("../../components/TrainerOptionalTools").then(m=>m.HistoryPanel),{ssr:false})
@@ -294,6 +296,16 @@ const LazyRoundGrowthRecap=dynamic(()=>import("../../components/TrainerGrowthToo
 const LazyRecommendationEvidence=dynamic(()=>import("../../components/TrainerSummaryCards").then(m=>m.RecommendationEvidence),{ssr:false})
 const LazyStartHereCard=dynamic(()=>import("../../components/TrainerSummaryCards").then(m=>m.StartHereCard),{ssr:false})
 const LazyPracticeEvidenceStrip=dynamic(()=>import("../../components/TrainerSummaryCards").then(m=>m.PracticeEvidenceStrip),{ssr:false})
+const LazyChordInputCheck=dynamic(()=>import("../../components/TrainerChordInputCheck"),{ssr:false})
+const LazyFingeringPreferencePanel=dynamic(()=>import("../../components/TrainerPracticePlanPanels").then(m=>m.FingeringPreferencePanel),{ssr:false})
+const LazyWeeklyPlanPanel=dynamic(()=>import("../../components/TrainerPracticePlanPanels").then(m=>m.WeeklyPlanPanel),{ssr:false})
+const LazyPerformanceConfidenceCard=dynamic(()=>import("../../components/TrainerPracticePlanPanels").then(m=>m.PerformanceConfidenceCard),{ssr:false})
+const LazyFingeringRouteSummary=dynamic(()=>import("../../components/TrainerPracticePlanPanels").then(m=>m.FingeringRouteSummary),{ssr:false})
+const LazyTrainerRoundPreview=dynamic(()=>import("../../components/TrainerRoundPreview"),{ssr:false})
+const IssueReporter=dynamic(()=>import("../../components/TrainerChartIssueReporter"))
+const StorageControls=dynamic(()=>import("../../components/TrainerStorageControls"))
+const AccessControls=dynamic(()=>import("../../components/TrainerAccessibilityControls"))
+const LazyTrainerLatencyEstimate=dynamic(()=>import("../../components/TrainerLatencyEstimate"),{ssr:false})
 
 const INSTRUMENT_PROFILES: Record<InstrumentProfile, { label: string; detail: string; strings: number }> = {
   acoustic: { label: "Acoustic guitar", detail: "Balanced open-chord movement and medium string spacing.", strings: 6 },
@@ -650,6 +662,7 @@ function parsePersistence(raw: string | null): TrainerPersistence {
           landingCheckpoint: setupSource.landingCheckpoint === true
         }
       : null;
+    const fallbackSetup: TrainerSetup = setup ?? { level: 0, drill: "random", pairFrom: "", pairTo: "", keepFrom: "", keepTo: "", progression: "oneFiveSixFour", family: "majorMinor", songId: "", pace: 3, length: 10, rhythm: false, bpm: 60, strum: "none", genre: "acousticPop", randomKey: false, warmUp: false, tuning: "standard", customTuning: "My tuning", capo: 0, orientation: "right", neckLock: "off", customNeckMin: 0, customNeckMax: 12, landingCheckpoint: false };
     const completedRounds: CompletedRound[] = Array.isArray(source.completedRounds) ? source.completedRounds.slice(0, 100).flatMap((entry) => {
       if (!entry || typeof entry !== "object") return [];
       const item = entry as Partial<CompletedRound>;
@@ -707,9 +720,9 @@ function parsePersistence(raw: string | null): TrainerPersistence {
         criteria: Array.isArray(item.criteria) ? item.criteria.slice(0, 3).filter((value): value is GrowthCriteria => ["buzzFree", "stringsClear", "onBeat"].includes(String(value))) : undefined,
         criteriaChecks: item.criteriaChecks && typeof item.criteriaChecks === "object" ? Object.fromEntries(Object.entries(item.criteriaChecks).slice(0, 40).flatMap(([index, value]) => { const n = Number(index); if (!Number.isInteger(n) || n < 0 || n > 39 || !value || typeof value !== "object") return []; const checks = Object.fromEntries(Object.entries(value).filter(([key, flag]) => ["buzzFree", "stringsClear", "onBeat"].includes(key) && typeof flag === "boolean")); return Object.keys(checks).length ? [[n, checks]] : []; })) : undefined,
         transitionResults: Array.isArray(item.transitionResults) ? item.transitionResults.slice(0, 40).flatMap((result) => result && typeof result.key === "string" && ["clean", "needsWork", "missed"].includes(String(result.rating)) ? [{ key: result.key.slice(0, 120), rating: result.rating }] : []) : undefined
+        ,setupSnapshot: sanitizeTrainerSetup(item.setupSnapshot, fallbackSetup) ?? undefined
       }];
     }) : [];
-    const fallbackSetup: TrainerSetup = setup ?? { level: 0, drill: "random", pairFrom: "", pairTo: "", keepFrom: "", keepTo: "", progression: "oneFiveSixFour", family: "majorMinor", songId: "", pace: 3, length: 10, rhythm: false, bpm: 60, strum: "none", genre: "acousticPop", randomKey: false, warmUp: false, tuning: "standard", customTuning: "My tuning", capo: 0, orientation: "right", neckLock: "off", customNeckMin: 0, customNeckMax: 12, landingCheckpoint: false };
     const draftSource = source.interruptedRound && typeof source.interruptedRound === "object" ? source.interruptedRound as Partial<InterruptedRound> : null;
     const draftNames = draftSource && Array.isArray(draftSource.sequence) ? draftSource.sequence.slice(0, 40) : [];
     const draftShapeIds = draftSource && Array.isArray(draftSource.shapeIds) ? draftSource.shapeIds.slice(0, 40).filter((id): id is string => typeof id === "string") : [];
@@ -761,11 +774,12 @@ function parsePersistence(raw: string | null): TrainerPersistence {
         if (typeof item.id !== "string" || !["practice", "pause", "resume", "recover", "finish"].includes(String(item.kind))) return [];
         return [{ id: item.id.slice(0, 80), kind: item.kind as TimelineEventKind, at: clampNumber(item.at, 0, Date.now() + 86_400_000, Date.now()), durationSeconds: item.durationSeconds === undefined ? undefined : clampNumber(item.durationSeconds, 0, 86_400, 0), detail: typeof item.detail === "string" ? item.detail.slice(0, 120) : undefined, sessionId: typeof item.sessionId === "string" ? item.sessionId.slice(0, 80) : undefined }];
       }) : [];
+    const chartIssues = parseChartIssues((source as { chartIssues?: unknown }).chartIssues);
     const preferredShapes: Record<string, string> = {};
     const preferredSource = (source as { preferredShapes?: unknown }).preferredShapes;
     if (preferredSource && typeof preferredSource === "object") Object.entries(preferredSource).slice(0, 50).forEach(([key, value]) => { if (typeof value === "string" && key.length <= 80 && CHORD_ITEM_LOOKUP.has(value)) preferredShapes[key.slice(0, 80)] = value.slice(0, 100); });
     const benchmarkRoute = Array.isArray((source as { benchmarkRoute?: unknown }).benchmarkRoute) ? ((source as { benchmarkRoute: unknown[] }).benchmarkRoute).slice(0, 60).filter((id): id is string => typeof id === "string").map((id) => id.slice(0, 100)) : undefined;
-    return { version: 10, transitions, chords, stats, history, notes, rotation, reflections, realWorldGoal, mistakePatterns, readiness, sessions, performanceReflections, datedPracticeGoal, snapshots, speedLadder, milestones, performanceChecklist, rehearsalNotes, recoveryHistory, achievementSettings, mastery, recipes, instrumentProfile, cloudBackupConsent, lastSetup: setup, interruptedRound, completedRounds, retentionQueue, onboardingComplete: source.onboardingComplete === true, favorites, shapeExclusions, roundEvidence, timeline, trainerSessionId: typeof (source as { trainerSessionId?: unknown }).trainerSessionId === "string" ? (source as { trainerSessionId: string }).trainerSessionId.slice(0, 80) : "", preferredShapes, benchmarkRoute: benchmarkRoute?.length === 60 ? benchmarkRoute : undefined };
+    return { version: 10, transitions, chords, stats, history, notes, rotation, reflections, realWorldGoal, mistakePatterns, readiness, sessions, performanceReflections, datedPracticeGoal, snapshots, speedLadder, milestones, performanceChecklist, rehearsalNotes, recoveryHistory, achievementSettings, mastery, recipes, instrumentProfile, cloudBackupConsent, lastSetup: setup, interruptedRound, completedRounds, retentionQueue, onboardingComplete: source.onboardingComplete === true, favorites, shapeExclusions, roundEvidence, timeline, chartIssues, trainerSessionId: typeof (source as { trainerSessionId?: unknown }).trainerSessionId === "string" ? (source as { trainerSessionId: string }).trainerSessionId.slice(0, 80) : "", preferredShapes, benchmarkRoute: benchmarkRoute?.length === 60 ? benchmarkRoute : undefined };
   } catch {
     return DEFAULT_PERSISTENCE;
   }
@@ -1055,6 +1069,7 @@ export default function TrainerPage() {
   const [adaptivePacing, setAdaptivePacing] = useState(false);
   const [adaptivePreference, setAdaptivePreference] = useState<"comfort" | "challenge">("comfort");
   useEffect(() => { try { const preference = window.localStorage.getItem("chord-hero.trainer.adaptive-preference.v1"); if (preference === "comfort" || preference === "challenge") setAdaptivePreference(preference); } catch {} }, []);
+  useEffect(() => { try { window.localStorage.setItem("chord-hero.trainer.adaptive-preference.v1", adaptivePreference); } catch {} }, [adaptivePreference]);
   const [warmUp, setWarmUp] = useState(false);
   const [largeDiagrams, setLargeDiagrams] = useState(false);
   const [handedness, setHandedness] = useState<Handedness>("right");
@@ -1168,6 +1183,10 @@ export default function TrainerPage() {
   const [memoryAnswer, setMemoryAnswer] = useState("");
   const [memoryResult, setMemoryResult] = useState("");
   const [fingeringScores, setFingeringScores] = useState({ standard: 0, alternate: 0 });
+  const [fingeringChoices, setFingeringChoices] = useState<Record<string, FingeringChoice>>({});
+  const [silentPassMode, setSilentPassMode] = useState(false);
+  const [silentPassIndex, setSilentPassIndex] = useState(0);
+  useEffect(() => { try { setFingeringChoices(readFingeringChoices(window.localStorage)); } catch {} }, []);
   const [rescueScenario, setRescueScenario] = useState<RescueScenario>("lostPlace");
   const [personalVocabulary, setPersonalVocabulary] = useState<string[]>([]);
   const [vocabularyOnly, setVocabularyOnly] = useState(false);
@@ -1210,6 +1229,7 @@ export default function TrainerPage() {
   const [exploreChordName, setExploreChordName] = useState("");
   const [exploreVoicingId, setExploreVoicingId] = useState("");
   const [storageReview, setStorageReview] = useState<"closed" | "review" | "armed">("closed");
+  const [selectiveClear, setSelectiveClear] = useState<"fingering" | "history" | null>(null);
   const [storageEstimate, setStorageEstimate] = useState<{ localBytes: number; quota: number | null }>({ localBytes: 0, quota: null });
   const [freshCount, setFreshCount] = useState(0);
   const [repeatCount, setRepeatCount] = useState(0);
@@ -1393,6 +1413,8 @@ export default function TrainerPage() {
     const slowerPace: Pace = typeof currentSetup.pace !== "number" ? 6 : Math.min(8, Math.max(6, currentSetup.pace + 1));
     return { setup: { ...currentSetup, length: 5, pace: slowerPace }, label: `Five changes at ${typeof slowerPace === "number" ? `${slowerPace}s` : "manual"} · current drill` };
   }, [availableLevelChords, currentSetup, levelWeakPair]);
+  const rec = levelWeakPair ? persistence.transitions[`${levelWeakPair[0]} → ${levelWeakPair[1]}`] : null;
+  const sample = rec ? rec.clean + rec.missed + rec.needsWork : 0;
   const replayTransition = useMemo(() => {
     const [fromName, toName] = replayKey.split(" → ");
     const from = CHORD_LOOKUP.get(fromName);
@@ -1496,6 +1518,9 @@ export default function TrainerPage() {
   const activeMistakeReplay = mistakeReplayItems[mistakeReplayIndex] ?? mistakeReplayItems[0] ?? null;
   const activeLibraryItem = threeDGuideChord ? libraryItemForChord(threeDGuideChord) : null;
   const alternateFingering = activeLibraryItem?.alternateFingerings?.[0] ?? "Try the same shape with the closest comfortable finger assignment, without changing its notes.";
+  const preferredFingeringKey = activeLibraryItem?.id ?? "";
+  const preferredFingering = fingeringChoices[preferredFingeringKey] ?? "diagrammed";
+  const setPreferredFingering = (choice: FingeringChoice) => setFingeringChoices((current) => writeFingeringChoice(window.localStorage, current, preferredFingeringKey, choice));
   const barrePressureCue = currentChord?.barre
     ? `Use the minimum pressure that keeps ${currentChord.name} clear. Place the index close behind fret ${currentChord.barre.fret}, test once, then soften until the note nearly buzzes and add only a little pressure back.`
     : "No barre in the current shape. Keep the thumb light and use only enough fingertip pressure for a clear note.";
@@ -1511,8 +1536,12 @@ export default function TrainerPage() {
     const checklist = (Object.values(persistence.performanceChecklist).filter(Boolean).length / 5) * 100;
     const hasEvidence = rated > 0 || Boolean(rhythmSession) || tensionEvidence || checklist > 0;
     const score = hasEvidence ? Math.round(transition * 0.35 + rhythm * 0.25 + tension * 0.15 + checklist * 0.25) : 0;
-    return { score, hasEvidence, transition: Math.round(transition), rhythm: Math.round(rhythm), tension: Math.round(tension), checklist: Math.round(checklist) };
+    const interval = cleanRatingInterval(liveFeedbackSummary.clean, rated);
+    return { score, hasEvidence, transition: Math.round(transition), rhythm: Math.round(rhythm), tension: Math.round(tension), checklist: Math.round(checklist), clean: liveFeedbackSummary.clean, rated, interval };
   }, [discomfort, liveFeedbackSummary, persistence.mistakePatterns.tension, persistence.performanceChecklist, persistence.sessions, rhythmAware, strummingPrompt]);
+  const weeklyPlans = useMemo(() => {
+    return buildWeeklyPlansFromRounds(persistence.completedRounds.slice(0, 10), transitionMap.weak.length, discomfort === "moderate" || discomfort === "strong" || persistence.mistakePatterns.barreFatigue > 0);
+  }, [discomfort, persistence.completedRounds, persistence.mistakePatterns.barreFatigue, transitionMap.weak.length]);
   const voicingMapEntries = useMemo(() => {
     const target = currentChord ?? threeDGuideChord ?? activeLevel.chords[0];
     if (!target) return [];
@@ -1543,7 +1572,7 @@ export default function TrainerPage() {
   const latestSnapshot = persistence.snapshots[0] ?? null;
   const previousSnapshot = persistence.snapshots.find((snapshot) => snapshot.id !== latestSnapshot?.id) ?? null;
   const explorationTarget = useMemo(() => {
-    const target = CHORD_LIBRARY.find((item) => item.id === exploreVoicingId) ?? CHORD_LIBRARY.find((item) => item.chord.name === exploreChordName) ?? CHORD_LIBRARY[0];
+    const target = CHORD_LIBRARY.find((item) => item.id === exploreVoicingId) ?? CHORD_LIBRARY.find((item) => item.chord.name === exploreChordName);
     return target ?? null;
   }, [exploreChordName, exploreVoicingId]);
   const explorationVariants = useMemo(() => explorationTarget ? CHORD_LIBRARY.filter((item) => item.root === explorationTarget.root && item.quality === explorationTarget.quality).slice(0, 6) : [], [explorationTarget]);
@@ -1570,6 +1599,8 @@ export default function TrainerPage() {
   useEffect(() => {
     metronomeRef.current = { on: metronomeOn, subdivision, volume };
   }, [metronomeOn, subdivision, volume]);
+
+  const { hapticMetronome, setHapticMetronome, hapticSupported, announcementMode, setAnnouncementMode, pulseHaptic } = useTrainerAccessibility(silentPractice, status);
 
   useEffect(() => {
     setVoicePromptSupported(typeof window !== "undefined" && "speechSynthesis" in window);
@@ -1750,6 +1781,7 @@ export default function TrainerPage() {
       timeline: next.timeline.slice(0, 100),
       trainerSessionId: next.trainerSessionId.slice(0, 80),
       preferredShapes: Object.fromEntries(Object.entries(next.preferredShapes).slice(0, 50).map(([key, value]) => [key.slice(0, 80), value.slice(0, 100)]))
+      ,chartIssues: next.chartIssues.slice(0, 50)
     };
     persistenceRef.current = bounded;
     setPersistence(bounded);
@@ -2074,7 +2106,8 @@ export default function TrainerPage() {
         ,instrumentProfile: current.instrumentProfile,
         position: current.lastSetup?.neckLock ?? "off",
         setupKnown: true
-      }
+      },
+      setupSnapshot: currentSetup
     };
     retentionSourceRef.current = null;
     const evidence: RoundEvidence = {
@@ -2112,7 +2145,7 @@ export default function TrainerPage() {
     });
     setPredictedCleanRate(null);
     if (Date.now() - sessionStartedAtRef.current >= 20 * 60 * 1000) setRestPrompt("You have practiced for about 20 minutes. Take two minutes to loosen your hands and shoulders.");
-  }, [assistanceEnabled, cleanCriteria, criteriaChecks, currentClarityContext, missTags, predictedCleanRate, roundConfig.drillLabel, roundConfig.length, roundConfig.pace, savePersistence, selectedSongSet, sequence, status, strummingPrompt, tensionChecks]);
+  }, [assistanceEnabled, cleanCriteria, criteriaChecks, currentClarityContext, currentSetup, missTags, predictedCleanRate, roundConfig.drillLabel, roundConfig.length, roundConfig.pace, savePersistence, selectedSongSet, sequence, status, strummingPrompt, tensionChecks]);
 
   useEffect(() => {
     clearTimer();
@@ -2121,6 +2154,7 @@ export default function TrainerPage() {
       resumeRemainingRef.current = null;
       deadlineRef.current = Date.now() + duration;
       void playClick(countInBeat === 3);
+      pulseHaptic();
       const tick = () => {
         const remaining = deadlineRef.current - Date.now();
         if (remaining <= 0) {
@@ -2182,6 +2216,7 @@ export default function TrainerPage() {
     let lastSubdivisionBeat = 0;
     setSecondsLeft(lastDisplayedSecond);
     void playClick(!rhythmSettings.aware || rhythmSettings.changeBeat === 1);
+    pulseHaptic();
     void playGroove(true);
 
     const tick = () => {
@@ -2201,6 +2236,7 @@ export default function TrainerPage() {
           lastSubdivisionBeat = beat;
           const beatInBar = beat % 4 + 1;
           void playClick(rhythmSettings.aware && beatInBar === rhythmSettings.changeBeat);
+          pulseHaptic();
           void playGroove(beatInBar === 1);
         }
       }
@@ -2214,7 +2250,7 @@ export default function TrainerPage() {
     };
     timerRef.current = setTimeout(tick, Math.min(TICK_MS, duration));
     return clearTimer;
-  }, [benchmarkActive, classifyExposure, clearTimer, countInBeat, currentIndex, finishRound, landingCheckpoint, placementConfirmed, playClick, playGroove, recoveryNonce, roundConfig.pace, roundConfig.pacePlan, sequence.length, status]);
+  }, [benchmarkActive, classifyExposure, clearTimer, countInBeat, currentIndex, finishRound, landingCheckpoint, placementConfirmed, playClick, playGroove, pulseHaptic, recoveryNonce, roundConfig.pace, roundConfig.pacePlan, sequence.length, status]);
 
   useEffect(() => () => {
     clearTimer();
@@ -2245,7 +2281,7 @@ export default function TrainerPage() {
       setShareMessage(`No round started: ${setup.neckLock === "off" ? "the current level" : `the ${setup.neckLock} neck position lock`} has fewer than two available chord shapes after exclusions.`);
       return;
     }
-    if (!silentPractice && (metronomeOn || backingGroove)) {
+    if (!reviewOnly && !silentPractice && (metronomeOn || backingGroove)) {
       try { await ensureAudioContext(); } catch {}
     }
     const barreChords = lockedChords.filter((chord) => Boolean(chord.barre));
@@ -2378,6 +2414,8 @@ export default function TrainerPage() {
     else beginCountIn();
   }, [activeLevel, backingGroove, beginCountIn, currentSetup, effectiveGoalFrom, effectiveGoalTo, ensureAudioContext, ensurePersistenceLoaded, metronomeOn, persistSetup, personalVocabulary, previewEnabled, rehearsalSection, sectionChunkSize, sectionDrillOn, selectedSongSet, silentPractice, songSets, transferPair, transitionGoalOn, vocabularyOnly]);
 
+  const startChoice = (choice: "warmup" | "transition" | "full") => void startRound(trainerChoice(choice, currentSetup, effectivePairFrom, effectivePairTo));
+
   const startSectionDrill = useCallback(() => {
     if (!selectedSongSet || settingsLocked) return;
     setSectionDrillOn(true);
@@ -2458,6 +2496,15 @@ export default function TrainerPage() {
     savePersistence({ ...loaded, shapeExclusions: loaded.shapeExclusions.filter((entry) => entry.key !== key) });
   }, [ensurePersistenceLoaded, savePersistence, settingsLocked]);
 
+  const addChartIssue = useCallback((report: ChartIssueReport) => {
+    const loaded = ensurePersistenceLoaded();
+    savePersistence({ ...loaded, chartIssues: [report, ...loaded.chartIssues.filter((item) => item.id !== report.id)].slice(0, 50) });
+  }, [ensurePersistenceLoaded, savePersistence]);
+  const deleteChartIssue = useCallback((id: string) => {
+    const loaded = ensurePersistenceLoaded();
+    savePersistence({ ...loaded, chartIssues: loaded.chartIssues.filter((item) => item.id !== id) });
+  }, [ensurePersistenceLoaded, savePersistence]);
+
   const reviewTrainerStorage = useCallback(async () => {
     let localBytes = 0;
     try { localBytes = new Blob([JSON.stringify(ensurePersistenceLoaded())]).size; } catch { localBytes = 0; }
@@ -2466,6 +2513,20 @@ export default function TrainerPage() {
     setStorageEstimate({ localBytes, quota });
     setStorageReview("review");
   }, [ensurePersistenceLoaded]);
+
+  const clearScopedTrainerData = useCallback((scope: "fingering" | "history") => {
+    if (status !== "idle" && status !== "complete") return;
+    if (selectiveClear !== scope) { setSelectiveClear(scope); return; }
+    const loaded = ensurePersistenceLoaded();
+    if (scope === "fingering") {
+      try { window.localStorage.removeItem("chord-hero.trainer.fingering-preferences.v1"); } catch {}
+      setFingeringChoices({}); setShareMessage("Per-chord fingering cues cleared locally. Trainer ratings and settings were kept.");
+    } else {
+      savePersistence({ ...loaded, completedRounds: [], roundEvidence: [], retentionQueue: [] });
+      setShareMessage("Completed practice-round history, evidence, and retention checks cleared locally. Ratings/settings were kept.");
+    }
+    setSelectiveClear(null); setStorageReview("review");
+  }, [ensurePersistenceLoaded, savePersistence, selectiveClear, status]);
 
   const deleteTrainerProgress = useCallback(() => {
     if (status !== "idle" && status !== "complete") return;
@@ -2544,6 +2605,7 @@ export default function TrainerPage() {
     setPace(round.pace);
     setCurrentIndex(-1); setFeedback({}); setMissTags({}); feedbackRef.current = {}; ratedIndicesRef.current = new Set();
     setTensionChecks({});
+    if (round.setupSnapshot) restoreSetup(round.setupSnapshot);
     const clarity = round.clarity;
     if (clarity) {
       setCapoFret(clarity.capo);
@@ -2558,7 +2620,7 @@ export default function TrainerPage() {
     runtimePaceRef.current = typeof round.pace === "number" ? round.pace : 3;
     setStatus("preview");
     setShareMessage(exact.length === round.sequence.length && exact.every(Boolean) ? "Exact shape replay loaded; review before starting." : "Legacy replay loaded by names; exact shapes unavailable. Review before starting.");
-  }, [clearTimer, status]);
+  }, [clearTimer, restoreSetup, status]);
 
   const loadRetention = useCallback((entry: RetentionEntry) => {
     if (entry.sequence || entry.shapeIds) {
@@ -3571,6 +3633,7 @@ export default function TrainerPage() {
           <span>{tuningLabel}{capoFret ? ` · capo ${capoFret}` : " · no capo"}</span>
           <span>Defaults stay at 3 seconds and 10 chords. Accuracy still comes first.</span>
         </div>
+        {announcementMode !== "off" && <div className="visually-hidden" role="status" aria-live="polite">{buildScreenReaderAnnouncement(announcementMode, status, statusLabel, countInBeat, currentChord?.name ?? null, nextChord?.name ?? null)}</div>}
       </section>
 
       {!persistence.onboardingComplete && <section className="panel trainer-onboarding" aria-label="First session guide">
@@ -3579,9 +3642,11 @@ export default function TrainerPage() {
         <button className="btn ghost" type="button" onClick={() => { const loaded = ensurePersistenceLoaded(); savePersistence({ ...loaded, onboardingComplete: true }); }}>Dismiss guide</button>
       </section>}
 
+      <TrainerEnhancementPanel preflight={{ availableShapes: availableLevelChords.length, songMode: drillMode === "song", songShapes: countDistinctSupportedShapes(selectedSongSet?.chords.map((chord) => chord.name) ?? [], availableLevelChords.map((chord) => chord.name)), capo: capoFret, profile: INSTRUMENT_PROFILES[persistence.instrumentProfile] }} tuningId={tuningId} customTuning={customTuningLabel} status={status} pauseRound={pauseRound} shape={explorationTarget} onStartChoice={startChoice} />
+
       <LazyStartHereCard pair={levelWeakPair ?? undefined} fallback={[effectivePairFrom, effectivePairTo]} onStart={startRecommended} onApply={() => { const weak = levelWeakPair; if (weak?.length === 2) { setPairFrom(weak[0]); setPairTo(weak[1]); } setDrillMode("pair"); setRoundLength(5); setPace(6); setShareMessage("Start-here drill applied. Press Start when ready."); }} onAlternate={applyLast10Minutes} onRestore={persistence.lastSetup ? () => restoreSetup() : undefined} />
 
-      <LazyRecommendationEvidence from={levelWeakPair?.[0]} to={levelWeakPair?.[1]} sample={levelWeakPair ? (persistence.transitions[`${levelWeakPair[0]} → ${levelWeakPair[1]}`]?.clean ?? 0) + (persistence.transitions[`${levelWeakPair[0]} → ${levelWeakPair[1]}`]?.missed ?? 0) + (persistence.transitions[`${levelWeakPair[0]} → ${levelWeakPair[1]}`]?.needsWork ?? 0) : 0} score={levelWeakPair ? Math.round((persistence.transitions[`${levelWeakPair[0]} → ${levelWeakPair[1]}`]?.score ?? 0) * 100) : undefined} />
+      <LazyRecommendationEvidence from={levelWeakPair?.[0]} to={levelWeakPair?.[1]} sample={sample} score={rec ? Math.round(rec.score * 100) : undefined} signals={buildRecommendationSignals(persistence.completedRounds, persistence.sessions)} nextActionReason={recommendationReason(Boolean(levelWeakPair))} />
 
       {dueRetention.length > 0 && <aside className="trainer-retention-card" role="status"><strong>Retention check due</strong><span>{dueRetention[0].label}</span>{dueRetention[0].sourceId && (() => { const source = persistence.completedRounds.find((round) => round.id === dueRetention[0].sourceId); return source ? <small>Source round: {source.ratings.clean}/{Math.max(1, source.ratings.clean + source.ratings.missed + source.ratings.needsWork)} clean · {source.pace}s per change. Repeat the exact route to compare.</small> : <small>Source round is unavailable; the saved route remains local.</small>; })()}<button className="btn" type="button" onClick={() => loadRetention(dueRetention[0])} disabled={settingsLocked}>Load drill</button></aside>}
 
@@ -3591,13 +3656,13 @@ export default function TrainerPage() {
         {persistence.favorites.length > 0 && <div className="trainer-favorite-list">{persistence.favorites.map((favorite) => <article key={favorite.id}><strong>{favorite.name}</strong><button className="btn" type="button" onClick={() => restoreSetup(favorite.setup)} disabled={settingsLocked}>Load</button><button className="btn ghost" type="button" onClick={() => removeFavoriteSetup(favorite.id)} disabled={settingsLocked}>Remove</button></article>)}</div>}
       </section></details>
 
-      <section className="panel trainer-workspace">
+      <section id="trainer-workspace" className="panel trainer-workspace">
         <div className="panel-header">
           <div>
             <p className="eyebrow">Level {levelIndex + 1}: {activeLevel.name}</p>
             <h2>{activeLevel.description}</h2>
           </div>
-          <div className="status" aria-live="polite">
+          <div className="status">
             <span className="badge">{Math.max(0, currentIndex + 1)}/{roundConfig.length}</span>
             <span className={`badge ${status === "running" ? "live" : ""}`}>{statusLabel}</span>
             <span className="badge muted">
@@ -3802,28 +3867,15 @@ export default function TrainerPage() {
 
         {restPrompt && <aside className="trainer-rest-prompt" role="status"><div><strong><LocalizedCopy id="smartRestPrompt" /></strong><p>{restPrompt}</p><label>After resting, did your hand tension reduce?<input maxLength={120} value={reflection} onChange={(event) => setReflection(event.target.value)} placeholder="Yes—my wrist feels looser" /></label></div><div><button className="btn" type="button" onClick={saveReflection} disabled={!reflection.trim()}><LocalizedCopy id="saveReflection" /></button><button className="btn ghost" type="button" onClick={() => setRestPrompt("")}>{t("dismiss")}</button></div></aside>}
 
-        {assistanceLevel === 0 && targetGuideVisible && <section className="trainer-3d-launcher" aria-labelledby="trainer-3d-title">
-          <div className="trainer-3d-launcher-copy">
-            <span className="trainer-3d-icon" aria-hidden="true">✋</span>
-            <div><span className="label">3D left-hand guide</span><h3 id="trainer-3d-title">See how to fret {threeDGuideChord?.name ?? "the chord"}</h3><p>The existing interactive hand engine is available before, during, and after a round. It is downloaded only when you open it.</p></div>
-          </div>
-          <div className="trainer-3d-launcher-actions">
-            <label>Guide chord<select value={threeDGuideChord?.name ?? ""} onChange={(event) => setThreeDPreviewChordName(event.target.value)} disabled={Boolean(currentChord)}>{activeLevel.chords.map((chord) => <option key={chord.name} value={chord.name}>{chord.name}</option>)}</select></label>
-            <button className="btn primary" type="button" aria-controls="trainer-3d-hand-panel" aria-expanded={displayPreference === "full" && threeDHandVisible} onClick={() => { if (displayPreference === "light") { setDisplayPreference("full"); setThreeDHandVisible(false); setShareMessage("Full guides enabled. Press Open 3D hand when you are ready."); } else { if (threeDHandVisible) cancelTransitionPreview(); setThreeDHandVisible((visible) => !visible); } }} disabled={!threeDGuideChord}>{displayPreference === "light" ? "Enable full guides" : threeDHandVisible ? "Close 3D hand" : "Open 3D hand"}</button>
-          </div>
-          {displayPreference === "full" && threeDHandVisible && threeDGuideChord && <div className="trainer-3d-hand-panel" id="trainer-3d-hand-panel"><div><span className="label">Interactive fretting view · {threeDGuideChord.name}</span><p>{status === "idle" ? `Idle preview pair: ${transitionFromForPreview?.name ?? "—"} → ${transitionTargetForPreview?.name ?? threeDGuideChord.name}. This does not claim a played transition.` : "Click a diagram contact to highlight the same string/fret here. The controlled step demo uses actual transition phases; Play freely remains available when no phase is set."}</p>{contactOptions.length > 0 && <label>Keyboard contact selector<select aria-label="Keyboard contact selector" value={selectedContact ? `${selectedContact.string}:${selectedContact.fret}` : ""} onChange={(event) => { const next = contactOptions.find((item) => `${item.string}:${item.fret}` === event.target.value); if (next) { setSelectedContact(next); cancelTransitionPreview(); } }}><option value="">Choose a fretted contact</option>{contactOptions.map((item) => <option key={`${item.string}:${item.fret}`} value={`${item.string}:${item.fret}`}>Finger {item.finger} · string {item.string + 1} · fret {item.fret}</option>)}</select></label>}{transitionPhase !== null && <small role="status">Step demo: {transitionPhase < 0.34 ? "release" : transitionPhase < 0.85 ? "move" : "land"} · phase {Math.round(transitionPhase * 100)}%</small>}<div className="trainer-inline-actions"><button className="btn" type="button" onClick={() => holdTransitionPhase(0)} disabled={!transitionFromForPreview || !transitionTargetForPreview}>Release</button><button className="btn" type="button" onClick={() => holdTransitionPhase(0.5)} disabled={!transitionFromForPreview || !transitionTargetForPreview}>Move</button><button className="btn" type="button" onClick={() => holdTransitionPhase(1)} disabled={!transitionFromForPreview || !transitionTargetForPreview}>Land</button><button className="btn" type="button" onClick={previewTransitionSteps} disabled={!transitionFromForPreview || !transitionTargetForPreview || transitionPhase !== null}>Preview steps</button><button className="btn ghost" type="button" onClick={cancelTransitionPreview} disabled={transitionPhase === null}>Play freely</button></div></div><LazyGuitarTechnique3D chord={threeDGuideChord} transitionFrom={transitionFromForPreview} handedness={displayHandedness} mode="left-hand" labels={true} selectionOnly selectedContact={selectedContact} transitionPhase={transitionPhase} onTargetChange={(target) => { setSelectedContact(target); cancelTransitionPreview(); }} className="guitar-technique-3d trainer-3d-hand" /></div>}
-        </section>}
+        {assistanceLevel === 0 && targetGuideVisible && <LazyTrainer3DLauncher chord={threeDGuideChord} chords={activeLevel.chords} setChordName={setThreeDPreviewChordName} lockChord={Boolean(currentChord)} from={transitionFromForPreview} to={transitionTargetForPreview} status={status} contacts={contactOptions} orientation={displayHandedness} display={displayPreference} setDisplay={setDisplayPreference} visible={threeDHandVisible} setVisible={setThreeDHandVisible} selected={selectedContact} setSelected={setSelectedContact} phase={transitionPhase} cancel={cancelTransitionPreview} hold={holdTransitionPhase} preview={previewTransitionSteps} setMessage={setShareMessage} />}
 
       <DeferredDetails className="trainer-advanced-tools" summary={<>Delayed recall <span>Untimed memory check</span></>}><LazyTrainerDelayedRecall message={recallMessage} drill={recallDrill} choice={recallChoice} setChoice={setRecallChoice} start={startDelayedRecall} advance={advanceDelayedRecall} submit={submitDelayedRecall} reset={() => setRecallDrill(null)} /></DeferredDetails>
 
+        {rhythmAware && (status === "preview" || status === "countIn") && <LazyTrainerLatencyEstimate />}
         {status === "preview" ? (
-          <div className="trainer-preview" aria-label="Round preview">
-            <div><span className="label">Sequence preview</span><h3>Review the route before the count-in.</h3>{sectionDrillOn && selectedSongSet && <LazySectionPreviewCheckpoint section={rehearsalSection} length={sequence.length} pace={sectionPaces[rehearsalSection]} />}</div>
-            <ol>{sequence.map((chord, index) => <li key={`${chord.name}-${index}`}><span>{index + 1}</span>{chord.name}{previewAudioCue && <button type="button" aria-label={`Play rhythm cue for ${chord.name}`} onClick={() => void playClick(index === 0)}>♪</button>}</li>)}</ol>
-            <button className="btn primary" onClick={beginCountIn}>Begin {rehearsalMode ? "4-beat stage intro" : "3-beat count-in"}</button>
-          </div>
+          <LazyTrainerRoundPreview sequence={sequence} silent={silentPassMode} index={silentPassIndex} orientation={displayHandedness} previewAudioCue={previewAudioCue} playCue={(first) => { void playClick(first); }} rehearsalMode={rehearsalMode} checkpoint={sectionDrillOn && selectedSongSet ? <LazySectionPreviewCheckpoint section={rehearsalSection} length={sequence.length} pace={sectionPaces[rehearsalSection]} /> : undefined} onSilentStart={() => { setSilentPassMode(true); setSilentPassIndex(0); }} onNext={() => setSilentPassIndex((index) => Math.min(sequence.length - 1, index + 1))} onTimedStart={() => { if (silentPassMode) { setSilentPassMode(false); silentPracticeRef.current = false; setSilentPractice(false); } beginCountIn(); }} />
         ) : status === "countIn" ? (
-          <div className="trainer-count-in" role="timer" aria-live="assertive">
+          <div className="trainer-count-in" role="timer">
             <span>{rehearsalMode ? "Stage intro" : "Get ready"}</span><strong>{countInBeat}</strong><p>First chord: {challengeMode === "recall" ? "Hidden" : sequence[0]?.name}</p>
           </div>
         ) : (
@@ -3842,7 +3894,7 @@ export default function TrainerPage() {
               {currentChord && challengeMode === "recall" && <button className="text-button" type="button" onClick={() => setRecallRevealed((shown) => !shown)}>{recallRevealed ? "Hide diagram" : "Reveal diagram"}</button>}
               {currentChord && assistanceLevel === 0 && targetGuideVisible && <button className="btn ghost trainer-current-3d-button" type="button" onClick={() => { if (displayPreference === "light") { setDisplayPreference("full"); setShareMessage("Full guides enabled. Press Open 3D hand when you are ready."); } else { if (threeDHandVisible) cancelTransitionPreview(); setThreeDHandVisible((visible) => !visible); } }}>{displayPreference === "light" ? "Enable full guides for 3D" : threeDHandVisible ? "Hide 3D hand" : "Show fingering in 3D"}</button>}
             </div>
-            <aside className="trainer-up-next" aria-live="polite"><span className="label">Up next</span><strong>{assistanceLevel >= 1 || (challengeMode === "recall" && !recallRevealed) ? "Hidden" : nextChord?.name ?? "Round recap"}</strong>{nextChord && showUpcomingDiagram && diagramVisibility === "visible" && challengeMode !== "nameOnly" && challengeMode !== "recall" ? <ChordDiagram chord={nextChord} orientation={displayHandedness} /> : <span>{assistanceLevel >= 1 || diagramVisibility === "minimal" ? "Upcoming shape hidden" : "Prepare the next shape"}</span>}</aside>
+            <aside className="trainer-up-next"><span className="label">Up next</span><strong>{assistanceLevel >= 1 || (challengeMode === "recall" && !recallRevealed) ? "Hidden" : nextChord?.name ?? "Round recap"}</strong>{nextChord && showUpcomingDiagram && diagramVisibility === "visible" && challengeMode !== "nameOnly" && challengeMode !== "recall" ? <ChordDiagram chord={nextChord} orientation={displayHandedness} /> : <span>{assistanceLevel >= 1 || diagramVisibility === "minimal" ? "Upcoming shape hidden" : "Prepare the next shape"}</span>}</aside>
             {strummingPrompt !== "none" && <div className="trainer-strumming-cue"><span className="label">Strum</span><strong>{STRUMMING_PROMPTS[strummingPrompt]}</strong>{rhythmAware && <small>Change on beat {changeBeat} · {rhythmBpm} BPM</small>}</div>}
             <div className="trainer-stage-meta"><strong>{tuningLabel}</strong><span>{capoFret ? `Capo ${capoFret}` : "No capo"}</span>{drillMode === "neckLadder" && <span>Neck ladder {displayLadderSteps.map((step) => step.band).join(" → ")} · step {Math.min(displayLadderSteps.length, Math.floor(Math.max(0, currentIndex) / 4) + 1)}: {displayLadderSteps[Math.min(displayLadderSteps.length - 1, Math.floor(Math.max(0, currentIndex) / 4))]?.band ?? "—"}</span>}{rehearsalMode && <span>Rehearsal mode</span>}</div>
           </div>
@@ -3859,7 +3911,8 @@ export default function TrainerPage() {
           <button className="btn ghost" type="button" aria-expanded={breakdownVisible} onClick={() => setBreakdownVisible((visible) => !visible)}>{breakdownVisible ? "Hide movement checklist" : "Show movement checklist"}</button>
           {breakdownVisible && <ol>{transitionBreakdown(previousChord, currentChord).map((step) => <li key={step}>{step}</li>)}</ol>}
         </div>}
-        {displayPreference === "full" && diagramVisibility === "visible" && targetGuideVisible && currentChord && guideVisible && status === "running" && assistanceLevel < 2 && <LazyFingerPlacementGuide chord={currentChord} orientation={displayHandedness} />}
+        {displayPreference === "full" && diagramVisibility === "visible" && targetGuideVisible && currentChord && guideVisible && status === "running" && assistanceLevel < 2 && <><p className="trainer-growth-box">Preferred cue: {preferredFingering === "diagrammed" ? "diagrammed fingering" : "alternate textual cue"}{preferredFingering === "alternate-text" && <span> · {alternateFingering}</span>}</p><LazyFingerPlacementGuide chord={currentChord} orientation={displayHandedness} /></>}
+        {currentChord && status === "running" && <LazyChordInputCheck chord={currentChord.name} />}
         {landingCheckpoint && currentChord && status === "running" && !placementConfirmed && <div className="trainer-placement-check" role="status"><strong>Place {currentChord.name} before the timer starts.</strong><p>Silent fret → check placement → strum or begin the pace.</p><button className="btn primary" type="button" onClick={() => { setPlacementConfirmed(true); setRecoveryNonce((nonce) => nonce + 1); }}>Placement confirmed · start pace</button></div>}
 
         {currentChord && status !== "preview" && status !== "countIn" && (
@@ -3905,6 +3958,7 @@ export default function TrainerPage() {
           </label>
           <label>Volume <input type="range" min="0" max="0.6" step="0.05" value={volume} onChange={(event) => setVolume(Number(event.target.value))} disabled={!metronomeOn} aria-label="Metronome volume" /></label>
           {silentPractice && <strong className="trainer-silent-note">Silent mode is active: clicks, preview cues, and backing groove are suppressed.</strong>}
+          <AccessControls haptic={hapticMetronome} supported={hapticSupported} announcement={announcementMode} onHaptic={setHapticMetronome} onAnnouncement={setAnnouncementMode} />
         </div>
       </section>
 
@@ -3956,9 +4010,7 @@ export default function TrainerPage() {
           <article>
             <span className="label">Progression memory commit</span><p>Say or enter the next chord before revealing the route.</p><label>Your committed answer<input maxLength={24} value={memoryAnswer} onChange={(event) => { setMemoryAnswer(event.target.value); setMemoryResult(""); }} placeholder="Next chord" /></label><button className="btn" type="button" onClick={commitMemoryAnswer} disabled={!memoryAnswer.trim()}>Commit and reveal</button>{memoryResult && <p role="status">{memoryResult}</p>}
           </article>
-          <article>
-            <span className="label">Alternate-fingering A/B</span><p><strong>A · standard:</strong> {threeDGuideChord ? `Use the diagrammed fingering for ${threeDGuideChord.name}.` : "Choose a guide chord."}</p><p><strong>B · alternate:</strong> {alternateFingering}</p><div className="trainer-ab-scores"><button type="button" onClick={() => setFingeringScores((scores) => ({ ...scores, standard: scores.standard + 1 }))}>A clean · {fingeringScores.standard}</button><button type="button" onClick={() => setFingeringScores((scores) => ({ ...scores, alternate: scores.alternate + 1 }))}>B clean · {fingeringScores.alternate}</button></div><small>Counts last only for this open Trainer session.</small>
-          </article>
+          <LazyFingeringPreferencePanel chord={threeDGuideChord?.name ?? null} choice={preferredFingering} alternate={alternateFingering} scores={fingeringScores} onChoice={setPreferredFingering} onScore={(side) => setFingeringScores((scores) => ({ ...scores, [side]: scores[side] + 1 }))} />
           <article>
             <span className="label">Performance rescue</span><label>Scenario<select value={rescueScenario} onChange={(event) => setRescueScenario(event.target.value as RescueScenario)} disabled={settingsLocked}><option value="lostPlace">Lost your place</option><option value="badChange">Bad chord change</option><option value="brokenRhythm">Broken rhythm</option><option value="restart">Restart under pressure</option></select></label><button className="btn" type="button" onClick={loadRescueDrill} disabled={settingsLocked}>Load five-change rescue drill</button>
           </article>
@@ -3977,14 +4029,8 @@ export default function TrainerPage() {
           <button className="btn primary" type="button" onClick={applyLast10Minutes} disabled={settingsLocked}>Load last 10 minutes</button>
         </div>
         <div className="trainer-rehearsal-grid">
-          <article className="trainer-confidence-card">
-            <span className="label">Performance confidence</span>
-            <strong className="trainer-confidence-score">{performanceConfidence.hasEvidence ? `${performanceConfidence.score}/100` : "Not enough ratings"}</strong>
-            <progress max={100} value={performanceConfidence.score} />
-            <div className="trainer-confidence-breakdown"><span>Transitions <b>{formatPercent(performanceConfidence.transition / 100)}</b></span><span>Rhythm <b>{formatPercent(performanceConfidence.rhythm / 100)}</b></span><span>Relaxation <b>{formatPercent(performanceConfidence.tension / 100)}</b></span><span>Readiness <b>{formatPercent(performanceConfidence.checklist / 100)}</b></span></div>
-            <small>Weights: transitions 35%, rhythm 25%, relaxation 15%, readiness 25%. “Rhythm” and “relaxation” are self-reported proxies; this browser does not measure audio, timing, or physical tension. Rated attempts: {Object.keys(feedback).length} in this round.</small>
-            {!performanceConfidence.hasEvidence && <button className="btn" type="button" onClick={() => { setRoundLength(5); setPace(6); setDrillMode("pair"); setShareMessage("Load a short starter to create your first self-rated evidence."); }} disabled={settingsLocked}>Load starter drill</button>}
-          </article>
+          <LazyPerformanceConfidenceCard {...performanceConfidence} attempts={Object.keys(feedback).length} formatPercent={formatPercent} disabled={settingsLocked} onLoadStarter={() => { setRoundLength(5); setPace(6); setDrillMode("pair"); setShareMessage("Load a short starter to create your first self-rated evidence."); }} />
+          <LazyWeeklyPlanPanel plans={weeklyPlans} preference={adaptivePreference} onSelect={setAdaptivePreference} />
           <article>
             <span className="label">Dated practice goal</span>
             <form className="trainer-dated-goal" onSubmit={(event) => { event.preventDefault(); const values = new FormData(event.currentTarget); saveDatedPracticeGoal(String(values.get("goalDate") || ""), String(values.get("goalLabel") || "")); }}>
@@ -4049,13 +4095,14 @@ export default function TrainerPage() {
         <LazyPracticeEvidenceStrip today={todayPractice} goal={dailyGoalMinutes} chord={{ name: currentChord?.name ?? "Select a chord", attempts: chordAttempts, clean: chordRecord?.clean ?? 0, needsWork: chordRecord?.needsWork ?? 0, missed: chordRecord?.missed ?? 0 }} mastery={masteryEvidence} sessions={sessionRounds.map((round) => ({ accuracy: Math.round((round.ratings.clean / Math.max(1, round.ratings.clean + round.ratings.missed + round.ratings.needsWork)) * 100), pace: round.pace, detail: roundComparisonDetail(round) }))} days={Array.from({ length: 7 }, (_, offset) => { const date = new Date(); date.setDate(date.getDate() - (6 - offset)); const key = localDateKey(date); return { key, label: formatDate(date, { weekday: "narrow" }), rounds: persistence.history.find((item) => item.date === key)?.rounds ?? 0 }; })} formatPercent={formatPercent} />
         <div className="trainer-data-actions"><button className="btn" type="button" onClick={exportTrainerData}>Export Trainer data</button><button className="btn ghost" type="button" onClick={resetTrainerData}>Reset Trainer data</button><small>Backups include capped local ratings, history, records, and notes.</small></div>
         <div className="trainer-session-timeline"><span className="label">Current-session timeline</span>{persistence.timeline.filter((event) => event.sessionId === sessionIdRef.current || (!event.sessionId && sessionStartedAtRef.current && event.at >= sessionStartedAtRef.current)).slice(0, 12).map((event) => <span key={event.id}><strong>{event.kind}</strong> · {new Date(event.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}{event.durationSeconds ? ` · ${event.durationSeconds}s` : ""}</span>)}</div>
-        <div className="trainer-storage-manager"><span className="label">Storage manager</span><p>Trainer progress is local browser storage. Recordings are in-memory only; offline packs are downloads and cannot be listed or deleted here.</p><button className="btn" type="button" onClick={() => void reviewTrainerStorage()}>Review Trainer storage</button>{storageReview !== "closed" && <div className="trainer-storage-review" role="dialog" aria-label="Review Trainer storage"><p>Trainer data: {(storageEstimate.localBytes / 1024).toFixed(1)} KB{storageEstimate.quota ? ` of ${(storageEstimate.quota / 1024 / 1024).toFixed(0)} MB browser quota` : ""}. In-memory recordings: {takes.length} ({(takes.reduce((sum, take) => sum + take.bytes, 0) / 1024).toFixed(1)} KB).</p><small>Only the Trainer key and this tab&apos;s takes are in scope. Host files and Song Library keys are untouched.</small>{(recording || captureStarting) && <small role="status">Storage deletion is disabled while a recording or browser permission request is active.</small>}<div className="trainer-inline-actions"><button className="btn ghost" type="button" onClick={() => setStorageReview("closed")}>Cancel</button><button className="btn" type="button" onClick={deleteTrainerProgress} disabled={(status !== "idle" && status !== "complete") || recording || captureStarting || Boolean(mediaRecorderRef.current)}>{storageReview === "armed" ? "Click again to delete Trainer progress" : "Review, then delete Trainer progress"}</button></div></div>}</div>
+        <StorageControls review={storageReview} estimate={storageEstimate} takes={takes} fingeringChoices={fingeringChoices} historyCount={persistence.completedRounds.length} recording={recording} captureStarting={captureStarting} status={status} selectiveClear={selectiveClear} onReview={() => void reviewTrainerStorage()} onClear={clearScopedTrainerData} onCancel={() => setStorageReview("closed")} onDelete={deleteTrainerProgress} />
       </section>
 
-      <section className="panel trainer-exploration" aria-label="Untimed chord exploration">
+      <section id="trainer-exploration" className="panel trainer-exploration" aria-label="Untimed chord exploration">
         <div className="panel-header"><div><p className="eyebrow">Exploration · untimed</p><h2>Compare physical voicings</h2><p>Choose a harmony and voicing without entering a timed round. Variants are distinguished by catalog ID.</p></div></div>
         <div className="trainer-explorer-controls"><label>Harmony<select value={exploreChordName} onChange={(event) => { setExploreChordName(event.target.value); setExploreVoicingId(""); }}><option value="">Choose a catalog harmony</option>{Array.from(new Map(CHORD_LIBRARY.map((item) => [`${item.root} ${item.quality}`, item])).values()).slice(0, 80).map((item) => <option key={`${item.root}-${item.quality}`} value={item.chord.name}>{item.root} {item.qualityLabel}</option>)}</select></label><label>Voicing<select value={exploreVoicingId} onChange={(event) => setExploreVoicingId(event.target.value)} disabled={!explorationVariants.length}><option value="">Choose a voicing</option>{explorationVariants.map((item) => <option key={item.id} value={item.id}>{item.id} · {item.position}</option>)}</select></label>{explorationTarget && <button className="btn" type="button" onClick={() => excludeShape(explorationTarget.chord)}>Exclude this physical shape</button>}</div>
         {explorationTarget ? <div className="trainer-explorer-result"><article><span className="label">{explorationTarget.id}</span><h3>{explorationTarget.chord.name} · {explorationTarget.position}</h3><ChordDiagram chord={explorationTarget.chord} orientation={displayHandedness} /><p>{explorationTarget.summary}</p></article><article><span className="label">Compare variants</span><div className="trainer-explorer-variants">{explorationVariants.map((item) => <button type="button" key={item.id} onClick={() => setExploreVoicingId(item.id)}><strong>{item.id}</strong><small>{item.position}</small></button>)}</div><p>{explorationTarget.recommendedVariant}</p><div className="trainer-inline-actions"><button className="btn" type="button" onClick={() => preferShape(explorationTarget)}>Use this physical shape in future rounds</button><button className="btn" type="button" onClick={() => { setThreeDPreviewChordName(explorationTarget.chord.name); setThreeDHandVisible(true); }}>Open optional 3D view</button></div></article></div> : <p>Pick a harmony to see static diagrams.</p>}
+        <IssueReporter shape={explorationTarget ? { id: explorationTarget.id, chord: explorationTarget.chord, harmony: `${explorationTarget.root} ${explorationTarget.quality}`, position: explorationTarget.position } : null} reports={persistence.chartIssues} tuning={tuningLabel} capo={capoFret} instrumentProfile={INSTRUMENT_PROFILES[persistence.instrumentProfile].label} handedness={handedness} onAdd={addChartIssue} onDelete={deleteChartIssue} />
         {persistence.shapeExclusions.length > 0 && <details><summary>Excluded physical shapes ({persistence.shapeExclusions.length})</summary>{persistence.shapeExclusions.map((item) => <div className="trainer-exclusion-row" key={item.key}><span>{item.label} · {item.harmony}</span><button className="btn ghost" type="button" onClick={() => restoreShape(item.key)}>Restore</button></div>)}</details>}
       </section>
 
@@ -4065,7 +4112,7 @@ export default function TrainerPage() {
           <article>
             <span className="label">Manual tuning self-check</span>
             <label>Tuning<select value={tuningId} onChange={(event) => { setTuningId(event.target.value as TuningId); setStringChecks(Array(6).fill(false)); }}><option value="standard">Standard</option><option value="dropD">Drop D</option><option value="dadgad">DADGAD</option><option value="openG">Open G</option><option value="custom">Custom label</option></select></label>
-            {tuningId === "custom" && <label>Custom tuning label<input maxLength={60} value={customTuningLabel} onChange={(event) => setCustomTuningLabel(event.target.value)} placeholder="Open C variant" /></label>}
+            {tuningId === "custom" && <label>Custom tuning notes<input maxLength={60} value={customTuningLabel} onChange={(event) => setCustomTuningLabel(event.target.value)} placeholder="D A D G A D" /></label>}
             <p><strong>{tuningLabel}</strong></p>
             <p className="trainer-not-detection">This is a listening checklist, not pitch detection. Compare each string with your own tuner or reference and mark it manually.</p>
             <div className="trainer-string-checks">{tuningNotes.map((note, index) => <label key={`${note}-${index}`}><input type="checkbox" checked={stringChecks[index]} onChange={(event) => setStringChecks((checks) => checks.map((checked, checkIndex) => checkIndex === index ? event.target.checked : checked))} /> String {index + 1}: {note}</label>)}</div>
@@ -4167,12 +4214,13 @@ export default function TrainerPage() {
             <span className="modal-badge">Round recap</span><h2 id="trainer-recap-title">Practice complete</h2>
             <div className="trainer-recap-counts"><span><strong>{feedbackSummary.clean}</strong> <LocalizedCopy id="clean" /></span><span><strong>{feedbackSummary.needsWork}</strong> {t("needsWork")}</span><span><strong>{feedbackSummary.missed}</strong> {t("missed")}</span></div>
             <p><strong>{roundConfig.drillLabel}</strong> · {roundConfig.pace === "manual" ? "Manual pace" : `${roundConfig.pace}s base pace`} · {roundConfig.length} chords</p>
+            <LazyFingeringRouteSummary sequence={sequence} choices={fingeringChoices} resolveId={(chord) => libraryItemForChord(chord)?.id ?? ""} />
             <LazyRetentionResult value={retentionResult} />
             <div className="trainer-effort-rating"><span className="label">Optional effort self-report</span><div role="group" aria-label="Effort rating"><button className={`btn ${effortRating === "comfortable" ? "selected" : ""}`} type="button" onClick={() => saveRoundEffort("comfortable")}>Comfortable</button><button className={`btn ${effortRating === "working" ? "selected" : ""}`} type="button" onClick={() => saveRoundEffort("working")}>Working</button><button className={`btn ${effortRating === "exhausting" ? "selected" : ""}`} type="button" onClick={() => saveRoundEffort("exhausting")}>Exhausting</button></div><small>This is separate from accuracy; leaving it blank is valid.</small></div>
             <div className="trainer-exposure-summary"><span>Fresh transitions: <strong>{freshCount}</strong></span><span>Repeated / recovery exposures: <strong>{repeatCount}</strong></span></div>
             {sectionDrillOn && selectedSongSet && <LazySectionCheckpoint section={rehearsalSection} length={sequence.length} pace={sectionPaces[rehearsalSection]} marked={Boolean(sectionNeedsPractice[rehearsalSection])} onMark={markSectionNeedsPractice} />}
             <LazyTensionSummary checks={tensionChecks} />
-            <p className="trainer-evidence-note">{evidenceLabel(Object.keys(feedback).length, roundConfig.length, feedbackSummary.clean, roundConfig.pace)}</p>
+            <p className="trainer-evidence-note">{evidenceLabel(Object.keys(feedback).length, roundConfig.length, feedbackSummary.clean, roundConfig.pace)} Rated coverage: {Object.keys(feedback).length}/{roundConfig.length}. Ratings are self-reported; no audio or timing measurement is implied.</p>
             <div className="trainer-confidence-recap"><span>Before: <strong>{preConfidence}/5</strong></span><label>After<select value={postConfidence} onChange={(event) => setPostConfidence(Number(event.target.value))}>{[1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{value}/5</option>)}</select></label><span>Change: <strong>{postConfidence - preConfidence > 0 ? "+" : ""}{postConfidence - preConfidence}</strong></span></div>
             {status === "complete" && <LazyRoundGrowthRecap criteria={cleanCriteria} checks={criteriaChecks} length={sequence.length} comparison={sameDrillComparison ? { currentRate: sameDrillComparison.currentRate, previousRate: sameDrillComparison.previousRate, previousPace: sameDrillComparison.previous?.pace, pace: roundConfig.pace, transition: sameDrillComparison.transition } : null} />}
             {flaggedTransitions.length > 0 && <div className="trainer-flagged"><span className="label">Flagged transitions</span><ul>{flaggedTransitions.map((item, index) => <li key={`${item.key}-${index}`}>{item.key} — {RATING_LABEL[item.rating]}</li>)}</ul></div>}

@@ -64,7 +64,7 @@ export type RecordingAnalysis = {
   timingProfile?: TimingProfile;
   personalizedTiming?: { score: number; beatTimings: BeatTiming[] };
   scoringWindow?: { startMs: number; endMs: number; sourceDurationMs: number; originalRecordingId?: string };
-  practiceContext?: { bpm: number; pattern: string[]; chordProgression: string[] };
+  practiceContext?: { bpm: number; pattern: string[]; chordProgression: string[]; tuning: string; profileId: string; subdivisionsPerBeat: number; technique: "strumming" | "plectrum" | "fingerpicking"; targetSound: "acoustic-strum" | "muted-funk" | "fingerstyle" | "clean-electric" };
   retained?: boolean;
   analysisOptions?: AnalysisOptions;
   referenceVoice?: ReferenceVoice;

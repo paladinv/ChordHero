@@ -4,7 +4,7 @@ import { HARMONY_NOTES, getFunctionOptions } from "./harmony";
 export type LibraryFilters = {
   root: string; quality: string; inversion: string; tag: string; functionKey: string;
   mode: string; event: string; role: string; search: string; fret: string; strings: string;
-  collection: string; packId: string;
+  noBarre: string; maxSpan: string; collection: string; packId: string;
 };
 export type FilterSnapshot = { filters: LibraryFilters; selectedId: string };
 const text = (v: unknown, max = 120) => typeof v === "string" ? v.slice(0, max) : "";
@@ -16,13 +16,15 @@ export function validateLibraryFilters(value: unknown, knownPackIds: readonly st
   const events = ["all","diatonic","borrowed","secondary-dominant","tonicization","cadence"];
   const qualities = CHORD_QUALITY_OPTIONS.map(q => q.value);
   const inversions = ["all", ...CHORD_LIBRARY.map(entry => entry.id)];
-  const allowedValues: Record<string, readonly string[]> = { root:["any",...CHORD_LIBRARY_ROOTS], quality:["any",...qualities], inversion:inversions, tag:["all",...CHORD_DIFFICULTY_TAGS], functionKey:["any",...HARMONY_NOTES], mode:["major","minor"], event:events, role:roles, fret:["all","4","7","8","12"], strings:["all","open","partial","full"], collection:["all","favorites","recent"] };
+  const allowedValues: Record<string, readonly string[]> = { root:["any",...CHORD_LIBRARY_ROOTS], quality:["any",...qualities], inversion:inversions, tag:["all",...CHORD_DIFFICULTY_TAGS], functionKey:["any",...HARMONY_NOTES], mode:["major","minor"], event:events, role:roles, fret:["all","4","7","8","12"], strings:["all","open","partial","full"], noBarre:["allow","exclude"], maxSpan:["all","1","2","3","4","5","6","7"], collection:["all","favorites","recent"] };
   for (const [key, allowed] of Object.entries(allowedValues)) if (key in v && (typeof v[key] !== "string" || !allowed.includes(v[key] as string))) return null;
   return {
     root: one("root", ["any", ...CHORD_LIBRARY_ROOTS], "any"), quality: one("quality", ["any", ...qualities], "any"), inversion: one("inversion", inversions, "all"), tag: one("tag", ["all", ...CHORD_DIFFICULTY_TAGS], "all"),
     functionKey: one("functionKey", ["any", ...HARMONY_NOTES], "any"), mode: one("mode", ["major", "minor"], "major"), event: one("event", events, "all"), role: one("role", roles, "any"),
     search: text(v.search, 160), fret: one("fret", ["all", "4", "7", "8", "12"], "all"),
     strings: one("strings", ["all", "open", "partial", "full"], "all"),
+    noBarre: one("noBarre", ["allow", "exclude"], "allow"),
+    maxSpan: one("maxSpan", ["all", "1", "2", "3", "4", "5", "6", "7"], "all"),
     collection: one("collection", ["all", "favorites", "recent"], "all"),
     packId: one("packId", ["all", ...knownPackIds], "all")
   };

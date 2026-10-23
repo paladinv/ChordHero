@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { SongComposition, SongCompositionTrack } from "@/lib/songLibrary";
-import { estimateSongPitch, estimateSongPitchWithConfidence, estimateSongPitches, songPitchName } from "@/lib/songBuilderPitch";
+import { analyzeSongAudio, estimateSongPitch, estimateSongPitchWithConfidence, estimateSongPitches, songPitchName, type AudioSongAnalysis } from "@/lib/songBuilderPitch";
 
 type MidiMessage = { data: Uint8Array };
 type MidiInputPort = { id: string; name?: string; onmidimessage: ((event: MidiMessage) => void) | null };
 type MidiAccessLike = { inputs: { values: () => IterableIterator<MidiInputPort> }; onstatechange: (() => void) | null };
 export type CapturedSongNote = { pitch: number | number[]; startBeat: number; durationBeats: number; velocity: number; sectionId: string; trackId: string; measureIndex: number };
+export type CapturedSongChord = { chord: string; startBeat: number; durationBeats: number; confidence: number };
 type Props = {
   composition: SongComposition;
   sectionId: string;
@@ -15,6 +16,8 @@ type Props = {
   measureIndex: number;
   startBeat: number;
   onCapture: (note: CapturedSongNote) => void;
+  onChordSuggestions: (chords: CapturedSongChord[]) => void;
+  onAudioAnalysis: (analysis: Pick<AudioSongAnalysis, "key" | "meter"> & { bpm: number }) => void;
   onMessage: (message: string) => void;
   onTempoDetected?: (bpm: number) => void;
 };
@@ -47,24 +50,26 @@ function quantizeBeat(value: number, choice: QuantizeChoice, subdivision: number
   return Math.max(0, Number((Math.round(value / step) * step).toFixed(3)));
 }
 
-export default function SongBuilderCapture({ composition, sectionId, track, measureIndex, startBeat, onCapture, onMessage, onTempoDetected }: Props) {
+export default function SongBuilderCapture({ composition, sectionId, track, measureIndex, startBeat, onCapture, onChordSuggestions, onAudioAnalysis, onMessage, onTempoDetected }: Props) {
   const [inputs, setInputs] = useState<Array<{ id: string; name: string }>>([]);
   const [inputId, setInputId] = useState("");
   const [midiReady, setMidiReady] = useState(false);
   const [midiArmed, setMidiArmed] = useState(false);
   const [micActive, setMicActive] = useState(false);
   const [micStatus, setMicStatus] = useState("Microphone is off.");
+  const [micTranscription, setMicTranscription] = useState<TranscribedNote[]>([]);
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [audioPreview, setAudioPreview] = useState("");
   const [waveform, setWaveform] = useState<number[]>([]);
   const [audioDuration, setAudioDuration] = useState(0);
   const [audioPosition, setAudioPosition] = useState(0);
   const [detectedTempo, setDetectedTempo] = useState<number | null>(null);
+  const [audioAnalysis, setAudioAnalysis] = useState<AudioSongAnalysis | null>(null);
   const [transcription, setTranscription] = useState<TranscribedNote[]>([]);
   const [transcriptionMode, setTranscriptionMode] = useState<"melody" | "polyphonic">("melody");
   const [quantize, setQuantize] = useState<QuantizeChoice>("composition");
   const [transcribing, setTranscribing] = useState(false);
-  const [transcriptionStatus, setTranscriptionStatus] = useState("Choose a short audio recording to suggest a single-note melody.");
+  const [transcriptionStatus, setTranscriptionStatus] = useState("Choose a short audio recording to suggest notes, chords, key, meter, and tempo.");
   const accessRef = useRef<MidiAccessLike | null>(null);
   const activeNotes = useRef(new Map<number, { at: number; velocity: number }>());
   const captureStart = useRef({ at: 0, beat: 0, sectionId, trackId: track.id, measureIndex });
@@ -76,7 +81,7 @@ export default function SongBuilderCapture({ composition, sectionId, track, meas
   const contextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const micTimerRef = useRef<number | null>(null);
-  const finishMicNoteRef = useRef<(at?: number) => void>(() => undefined);
+  const micTranscriptionRef = useRef<TranscribedNote[]>([]);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const currentMicNote = useRef<{ pitch: number; at: number; velocity: number } | null>(null);
   const candidatePitch = useRef<{ pitch: number | null; count: number } | null>(null);
@@ -104,10 +109,11 @@ export default function SongBuilderCapture({ composition, sectionId, track, meas
     setTranscription([]);
     setWaveform([]);
     setDetectedTempo(null);
+    setAudioAnalysis(null);
     setAudioDuration(0);
     setAudioPosition(0);
     setAudioPreview(file ? URL.createObjectURL(file) : "");
-    setTranscriptionStatus(file ? `${file.name} selected. Audio will be analyzed locally in this browser.` : "Choose a short audio recording to suggest a single-note melody.");
+    setTranscriptionStatus(file ? `${file.name} selected. Audio will be analyzed locally in this browser.` : "Choose a short audio recording to suggest notes, chords, key, meter, and tempo.");
   }
 
   async function analyzeAudio() {
@@ -132,7 +138,7 @@ export default function SongBuilderCapture({ composition, sectionId, track, meas
         let energy = 0;
         for (const sample of frame) energy += sample * sample;
         const estimate = transcriptionMode === "melody" ? estimateSongPitchWithConfidence(frame, decoded.sampleRate) : null;
-        candidates.push({ pitch: estimate?.pitch ?? null, confidence: estimate?.confidence ?? 0, pitches: transcriptionMode === "polyphonic" ? estimateSongPitches(frame, decoded.sampleRate) : [], at: offset / decoded.sampleRate, energy: Math.sqrt(energy / frame.length) });
+        candidates.push({ pitch: estimate?.pitch ?? null, confidence: estimate?.confidence ?? 0, pitches: estimateSongPitches(frame, decoded.sampleRate), at: offset / decoded.sampleRate, energy: Math.sqrt(energy / frame.length) });
       }
       const buckets = 180;
       const points = Array.from({ length: buckets }, (_, index) => {
@@ -144,7 +150,9 @@ export default function SongBuilderCapture({ composition, sectionId, track, meas
       });
       setWaveform(points);
       setAudioDuration(decoded.duration);
-      setDetectedTempo(estimateTempoFromEnvelope(candidates.map((item) => item.energy), hop / decoded.sampleRate));
+      const tempoEstimate = estimateTempoFromEnvelope(candidates.map((item) => item.energy), hop / decoded.sampleRate);
+      setDetectedTempo(tempoEstimate);
+      setAudioAnalysis(tempoEstimate ? analyzeSongAudio(candidates.map((item) => ({ at: item.at, pitches: item.pitches.length ? item.pitches : item.pitch === null ? [] : [item.pitch], energy: item.energy })), tempoEstimate) : null);
       const notes: TranscribedNote[] = [];
       if (transcriptionMode === "polyphonic") {
         const active = new Map<number, { startSeconds: number; frames: number }>();
@@ -196,13 +204,35 @@ export default function SongBuilderCapture({ composition, sectionId, track, meas
     }
     for (const group of groups) {
       const note = group[0];
-      const noteStartBeat = quantizeBeat(startBeat + note.startSeconds / beatSeconds, quantize, composition.subdivision);
-      const noteEndBeat = quantizeBeat(startBeat + (note.startSeconds + note.durationSeconds) / beatSeconds, quantize, composition.subdivision);
+      const alignedStartSeconds = Math.max(0, note.startSeconds - (audioAnalysis?.downbeatSeconds ?? 0));
+      const noteStartBeat = quantizeBeat(startBeat + alignedStartSeconds / beatSeconds, quantize, composition.subdivision);
+      const noteEndBeat = quantizeBeat(startBeat + (alignedStartSeconds + note.durationSeconds) / beatSeconds, quantize, composition.subdivision);
       const minimum = quantize === "off" ? 0.0625 : quantize === "composition" ? 4 / composition.subdivision : quantize === "quarter" ? 1 : quantize === "eighth" ? 0.5 : quantize === "triplet" ? 1 / 3 : 0.25;
       onCapture({ pitch: group.length > 1 ? group.map((item) => item.pitch) : note.pitch, startBeat: noteStartBeat, durationBeats: Math.max(minimum, noteEndBeat - noteStartBeat), velocity: 0.72, sectionId, trackId: track.id, measureIndex });
     }
     setTranscriptionStatus(`${transcription.length} note suggestions added to ${track.name}.`);
     setTranscription([]);
+  }
+
+  function importChordSuggestions() {
+    if (!audioAnalysis?.chords.length || !detectedTempo) return;
+    const beatSeconds = 60 / detectedTempo;
+    onChordSuggestions(audioAnalysis.chords.map((item) => ({ chord: item.chord, startBeat: startBeat + item.startSeconds / beatSeconds, durationBeats: Math.max(.25, item.durationSeconds / beatSeconds), confidence: item.confidence })));
+    setTranscriptionStatus(`${audioAnalysis.chords.length} chord suggestions added to ${track.name}. Review the voicings and timing.`);
+  }
+
+  function importMicTranscription() {
+    const beatSeconds = 60 / (composition.bpm || 90);
+    for (const note of micTranscription) {
+      const noteStartBeat = quantizeBeat(startBeat + note.startSeconds / beatSeconds, quantize, composition.subdivision);
+      const noteEndBeat = quantizeBeat(startBeat + (note.startSeconds + note.durationSeconds) / beatSeconds, quantize, composition.subdivision);
+      const minimum = quantize === "off" ? 0.0625 : quantize === "composition" ? 4 / composition.subdivision : quantize === "quarter" ? 1 : quantize === "eighth" ? 0.5 : quantize === "triplet" ? 1 / 3 : 0.25;
+      onCapture({ pitch: note.pitch, startBeat: noteStartBeat, durationBeats: Math.max(minimum, noteEndBeat - noteStartBeat), velocity: 0.72, sectionId, trackId: track.id, measureIndex });
+    }
+    const count = micTranscription.length;
+    setMicTranscription([]);
+    micTranscriptionRef.current = [];
+    setMicStatus(`${count} reviewed note suggestions added to ${track.name}.`);
   }
 
   async function connectMidi() {
@@ -259,10 +289,15 @@ export default function SongBuilderCapture({ composition, sectionId, track, meas
 
   function finishMicNote(at = performance.now()) {
     const current = currentMicNote.current;
-    if (current) commit(current.pitch, current.at, at, current.velocity);
+    if (current && at - current.at >= 70) {
+      const startSeconds = Math.max(0, (current.at - captureStart.current.at) / 1000);
+      const durationSeconds = Math.max(0.08, (at - current.at) / 1000);
+      const next = [...micTranscriptionRef.current, { pitch: current.pitch, startSeconds, durationSeconds }].slice(-256);
+      micTranscriptionRef.current = next;
+      setMicTranscription(next);
+    }
     currentMicNote.current = null;
   }
-  finishMicNoteRef.current = finishMicNote;
 
   async function startMicrophone() {
     if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined") { setMicStatus("Microphone capture is unavailable in this browser."); return; }
@@ -278,14 +313,17 @@ export default function SongBuilderCapture({ composition, sectionId, track, meas
       analyserRef.current = analyser;
       captureStart.current = { at: performance.now(), beat: startBeat, sectionId, trackId: track.id, measureIndex };
       currentMicNote.current = null;
+      micTranscriptionRef.current = [];
+      setMicTranscription([]);
       candidatePitch.current = null;
       setMicActive(true);
-      setMicStatus("Listening for a single-note melody. Audio stays in this browser and is not saved.");
+      setMicStatus("Listening for a single-note melody. Stop within 15 seconds to review notes before adding them. Audio stays in this browser and is not saved.");
       const samples = new Float32Array(analyser.fftSize);
       micTimerRef.current = window.setInterval(() => {
         analyser.getFloatTimeDomainData(samples);
         const detected = estimateSongPitch(samples, context.sampleRate);
         const now = performance.now();
+        if (now - captureStart.current.at >= 15_000) { stopMicrophone(); return; }
         const previous = candidatePitch.current;
         candidatePitch.current = { pitch: detected, count: previous?.pitch === detected ? (previous.count + 1) : 1 };
         const stable = candidatePitch.current.count >= 2 ? detected : null;
@@ -307,20 +345,21 @@ export default function SongBuilderCapture({ composition, sectionId, track, meas
     if (micTimerRef.current !== null) window.clearInterval(micTimerRef.current);
     micTimerRef.current = null;
     finishMicNote();
+    const count = micTranscriptionRef.current.length;
     streamRef.current?.getTracks().forEach((item) => item.stop());
     streamRef.current = null;
     void contextRef.current?.close();
     contextRef.current = null;
     analyserRef.current = null;
     setMicActive(false);
-    setMicStatus("Microphone is off.");
+    setMicStatus(count ? `${count} live note suggestions ready for review. They have not been added to the composition yet.` : "Microphone is off. No clear notes were captured.");
   }
 
   useEffect(() => () => {
     const now = performance.now();
     activeNotes.current.forEach((note, pitch) => commit(pitch, note.at, now, note.velocity));
     activeNotes.current.clear();
-    finishMicNoteRef.current(now);
+    currentMicNote.current = null;
     accessRef.current && (accessRef.current.onstatechange = null);
     if (micTimerRef.current !== null) window.clearInterval(micTimerRef.current);
     streamRef.current?.getTracks().forEach((item) => item.stop());
@@ -344,7 +383,7 @@ export default function SongBuilderCapture({ composition, sectionId, track, meas
       </div>
       <div className="builder-capture-control">
         <strong>Transcribe an audio clip</strong>
-        <p className="song-builder-muted">Analysis stays in this browser. Melody mode follows one pitch; polyphonic mode suggests several stable pitches at once. Review each result before adding it.</p>
+        <p className="song-builder-muted">Analysis stays in this browser. Melody mode follows one pitch; polyphonic mode suggests several simultaneous notes. Both modes estimate chord changes and musical key. Review each result before adding it.</p>
         <label>Analysis mode<select value={transcriptionMode} onChange={(event) => setTranscriptionMode(event.target.value as "melody" | "polyphonic")}><option value="melody">Single-note melody</option><option value="polyphonic">Multiple simultaneous notes</option></select></label>
         <label>Audio file · up to 30 seconds<input type="file" accept="audio/*,.wav,.mp3,.ogg,.m4a" onChange={(event) => chooseAudio(event.target.files?.[0])} /></label>
         {audioPreview ? <>
@@ -354,8 +393,9 @@ export default function SongBuilderCapture({ composition, sectionId, track, meas
             <label>Audio position · {audioPosition.toFixed(1)} / {audioDuration.toFixed(1)} sec<input aria-label="Seek audio preview" type="range" min={0} max={audioDuration || 1} step={0.05} value={Math.min(audioPosition, audioDuration || 0)} onChange={(event) => { const position = Number(event.target.value); if (audioRef.current) audioRef.current.currentTime = position; setAudioPosition(position); }} /></label>
           </div> : null}
         </> : null}
-        <div className="builder-inline-actions"><button className="btn" type="button" disabled={!audioFile || transcribing} onClick={() => void analyzeAudio()}>{transcribing ? "Analyzing…" : "Suggest notes"}</button><button className="btn primary" type="button" disabled={!transcription.length} onClick={importTranscription}>Add {transcription.length || "suggested"} notes</button></div>
+        <div className="builder-inline-actions"><button className="btn" type="button" disabled={!audioFile || transcribing} onClick={() => void analyzeAudio()}>{transcribing ? "Analyzing…" : "Analyze audio"}</button><button className="btn" type="button" disabled={!transcription.length} onClick={importTranscription}>Add {transcription.length || "suggested"} notes</button><button className="btn primary" type="button" disabled={!audioAnalysis?.chords.length} onClick={importChordSuggestions}>Add {audioAnalysis?.chords.length || "suggested"} chords</button></div>
         {detectedTempo ? <p className="builder-tempo-detection">Beat estimate: <strong>about {detectedTempo} BPM</strong>. {detectedTempo === composition.bpm ? "This matches the current tempo." : <button className="text-button" type="button" onClick={() => { onTempoDetected?.(detectedTempo); setTranscriptionStatus(`Composition tempo set to ${detectedTempo} BPM. Review the note timing again before adding it.`); }}>Use {detectedTempo} BPM</button>}</p> : null}
+        {audioAnalysis ? <div className="builder-audio-analysis" aria-label="Audio analysis suggestions"><strong>Reviewable audio estimates</strong><span>Key: {audioAnalysis.key} · {Math.round(audioAnalysis.keyConfidence * 100)}% confidence</span><span>Meter: {audioAnalysis.meter} · {Math.round(audioAnalysis.meterConfidence * 100)}% confidence · downbeat near {audioAnalysis.downbeatSeconds.toFixed(2)} sec</span><span>Chord map: {audioAnalysis.chords.length ? audioAnalysis.chords.slice(0, 12).map((item) => `${item.chord} ${item.startSeconds.toFixed(1)}s`).join(" · ") : "No clear chord changes found"}</span><button className="text-button" type="button" onClick={() => { onAudioAnalysis({ key: audioAnalysis.key, meter: audioAnalysis.meter, bpm: detectedTempo ?? composition.bpm }); setTranscriptionStatus(`Applied ${audioAnalysis.key}, ${audioAnalysis.meter}, and the tempo estimate. Review the transcription before adding notes.`); }}>Use key, meter, and tempo estimates</button></div> : null}
         <span className="song-builder-muted" role="status" aria-live="polite">{transcriptionStatus}</span>
         {transcription.length ? <ol className="builder-transcription-list">{transcription.slice(0, 48).map((note, index) => <li key={`${note.startSeconds}-${note.pitch}-${index}`}>
           <label>Pitch<input aria-label={`Suggestion ${index + 1} pitch`} type="number" min={28} max={96} value={note.pitch} onChange={(event) => setTranscription((current) => current.map((item, position) => position === index ? { ...item, pitch: Math.max(28, Math.min(96, Number(event.target.value) || item.pitch)) } : item))} /><span>{songPitchName(note.pitch)} · {note.confidence !== undefined ? `${Math.round(note.confidence * 100)}% confidence` : `${note.stability ?? 1} stable windows`}</span></label>
@@ -365,9 +405,11 @@ export default function SongBuilderCapture({ composition, sectionId, track, meas
         </li>)}</ol> : null}
       </div>
       <div className="builder-capture-control">
-        <strong>Single-note microphone transcription</strong>
-        <button className={`btn ${micActive ? "primary" : ""}`} type="button" aria-pressed={micActive} onClick={() => micActive ? stopMicrophone() : void startMicrophone()}>{micActive ? "Stop listening" : "Start microphone capture"}</button>
+        <strong>Record and review a live phrase</strong>
+        <p className="song-builder-muted">Captures a short monophonic phrase for pitch and timing review before it is added. For chords, use an audio clip with polyphonic analysis.</p>
+        <div className="builder-inline-actions"><button className={`btn ${micActive ? "primary" : ""}`} type="button" aria-pressed={micActive} onClick={() => micActive ? stopMicrophone() : void startMicrophone()}>{micActive ? "Stop and review" : "Record up to 15 seconds"}</button>{micTranscription.length ? <><button className="btn" type="button" onClick={importMicTranscription}>Add {micTranscription.length} reviewed notes</button><button className="text-button" type="button" onClick={() => { setMicTranscription([]); micTranscriptionRef.current = []; setMicStatus("Live note suggestions cleared."); }}>Clear suggestions</button></> : null}</div>
         <span className="song-builder-muted" role="status" aria-live="polite">{micStatus}</span>
+        {micTranscription.length ? <ol className="builder-transcription-list" aria-label="Live microphone note suggestions">{micTranscription.slice(0, 48).map((note, index) => <li key={`${note.startSeconds}-${note.pitch}-${index}`}><label>Pitch<input aria-label={`Live suggestion ${index + 1} pitch`} type="number" min={28} max={96} value={note.pitch} onChange={(event) => setMicTranscription((current) => { const next = current.map((item, position) => position === index ? { ...item, pitch: Math.max(28, Math.min(96, Number(event.target.value) || item.pitch)) } : item); micTranscriptionRef.current = next; return next; })} /><span>{songPitchName(note.pitch)}</span></label><label>Onset · sec<input aria-label={`Live suggestion ${index + 1} onset seconds`} type="number" min={0} max={15} step={0.01} value={Number(note.startSeconds.toFixed(2))} onChange={(event) => setMicTranscription((current) => { const next = current.map((item, position) => position === index ? { ...item, startSeconds: Math.max(0, Math.min(15, Number(event.target.value) || 0)) } : item); micTranscriptionRef.current = next; return next; })} /></label><label>Length · sec<input aria-label={`Live suggestion ${index + 1} length seconds`} type="number" min={0.05} max={15} step={0.01} value={Number(note.durationSeconds.toFixed(2))} onChange={(event) => setMicTranscription((current) => { const next = current.map((item, position) => position === index ? { ...item, durationSeconds: Math.max(0.05, Math.min(15, Number(event.target.value) || 0.05)) } : item); micTranscriptionRef.current = next; return next; })} /></label><button className="text-button" type="button" aria-label={`Remove live ${songPitchName(note.pitch)} suggestion`} onClick={() => setMicTranscription((current) => { const next = current.filter((_, position) => position !== index); micTranscriptionRef.current = next; return next; })}>Remove</button></li>)}</ol> : null}
       </div>
     </div>
   </details>;

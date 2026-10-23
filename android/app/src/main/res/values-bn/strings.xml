@@ -15,6 +15,7 @@
     <string name="all">সব</string>
     <string name="anchor_from">অ্যাঙ্কর শুরু</string>
     <string name="anchor_to">অ্যাঙ্কর শেষ</string>
+    <string name="appearance">চেহারা</string>
     <string name="audio">অডিও</string>
     <string name="backing_groove">সহজ স্থানীয় ব্যাকিং</string>
     <string name="barre_chords_only">শুধু ব্যারে কর্ড</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">দৈনিক পরিকল্পনা</string>
     <string name="daily_plan_description">কর্ড, গান ও ছন্দের অনুশীলন পরিকল্পনা করুন।</string>
     <string name="daily_session_goal_label">দৈনিক সেশনের লক্ষ্য</string>
+    <string name="dark">গাঢ়</string>
     <string name="day">দিন</string>
     <string name="default_tempo">ডিফল্ট গতি</string>
     <string name="delete">মুছুন</string>
@@ -96,6 +98,7 @@
     <string name="library">লাইব্রেরি</string>
     <string name="library_description">কর্ড দেখুন, শেপ সংরক্ষণ করুন ও পুনরাবৃত্তি করুন।</string>
     <string name="license">লাইসেন্স:</string>
+    <string name="light">হালকা</string>
     <string name="listening">শুনছে…</string>
     <string name="load_warmup">১ মিনিটের ওয়ার্ম-আপ চালু করুন</string>
     <string name="loading">লোড হচ্ছে…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Chord Hero নিজের মতো সাজান</string>
     <string name="manual_non_timed">ম্যানুয়াল / সময়বিহীন</string>
     <string name="mark_clean">নির্ভুল চিহ্নিত করুন</string>
+    <string name="menu">মেনু</string>
     <string name="micro_goal">ক্ষুদ্র লক্ষ্য: একই আঙুল ৩ বার চেপে রাখুন</string>
     <string name="minutes">মিনিট</string>
     <string name="missed">মিস হয়েছে</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">স্ট্রামিং সংকেত</string>
     <string name="strumming_description">নিচে ও ওপরে স্ট্রাম, জোর এবং মিউট ব্যবহার করে স্বচ্ছন্দ, সমান ছন্দ তৈরি করুন।</string>
     <string name="surprise_me">আমাকে চমকে দিন</string>
+    <string name="system">সিস্টেম</string>
     <string name="technique">কৌশল</string>
     <string name="technique_click">কৌশল ক্লিক</string>
     <string name="tempo">গতি</string>
     <string name="to">পর্যন্ত</string>
+    <string name="today">আজ</string>
     <string name="today_practice_unfinished">আজকের অনুশীলন শেষ হয়নি।</string>
     <string name="too_fast">খুব দ্রুত</string>
+    <string name="tools">সরঞ্জাম</string>
     <string name="trainer">প্রশিক্ষক</string>
     <string name="trainer_description">সময় ধরে দশটি কর্ড পরিবর্তনের অনুশীলন করুন।</string>
     <string name="trainer_intro">অভিযোজিত রাউন্ড তৈরি করুন, প্রতিটি পরিবর্তন সৎভাবে মূল্যায়ন করুন এবং ভুলকে পরের দরকারি অনুশীলনে বদলান।</string>

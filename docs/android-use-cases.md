@@ -52,6 +52,13 @@ This document applies the shared UC-01–69 mobile contract to the native Androi
 - **UC-40:** Select strumming, fingerpicking, or plectrum variations and open them in Song Coach.
 - **UC-41:** Save Ultimate Guitar metadata and source URLs, then open the original page through Android intents.
 - **UC-42:** Keep full tab/lyric import disabled until an authorized provider response is available.
+- **UC-43:** Search chord symbols, lyrics, and tab text; rank near-title matches while preserving exact results.
+- **UC-44:** Combine technique, key, meter, difficulty, and favorite filters with a clear empty state.
+- **UC-45:** Steer focused queue recommendations toward weak sections, new songs, review-due songs, or a balanced mix.
+- **UC-46:** Create offline queues and show that bundled sheets are local while saved source links need connectivity.
+- **UC-47:** Review and import/export the bounded web-compatible JSON rehearsal-pack format; preserve repeated ordered entries, target duration, per-entry variation/capo/tuning/performance notes, and rights metadata. Persist custom song sheets and collections locally in Room. Commit pack entities in one transaction; commercial references remain metadata-only links.
+- **UC-48:** Apply bulk queue/library actions to selected songs with undo for reversible creation.
+- **UC-49:** Show guided song-health checks and current activity/last-practice context.
 
 ## Chord library and study
 
@@ -94,7 +101,7 @@ This document applies the shared UC-01–69 mobile contract to the native Androi
 | Content | Chord/right-hand/settings schema v1 plus songs schema v2; unique IDs, six-string chord shapes, valid six-/seven-string tuning arrays, ranges, and references. |
 | Domain | Base fret, capo, tuning, pitch classes, comparison, filters, recents, recommendations, and review intervals. |
 | State | Trainer cadence/cap/pause; exercise subdivision/wrap/cancellation; song count-in/progression/final bounds. |
-| Storage | Profile seed/selection/isolation, CRUD, atomic import, ten-item pack cap, DataStore recovery, and schema v1. |
+| Storage | Profile seed/selection/isolation, CRUD, atomic pack import, migration to Room schema v8, custom-sheet persistence, ten-item pack cap, DataStore recovery, and schema v1. |
 | Services | Audio frequencies/envelopes/focus; MIDI parsing/fallback; JSON round trips; PDF/URI/share/print behavior. |
 | UI | Every destination and representative trainer, exercise, song, library, profile, pack, ear, and PDF flow. |
 | Accessibility | Semantics, TalkBack order, large text, keyboard/D-pad, reduced motion, targets, contrast, and non-color cues. |

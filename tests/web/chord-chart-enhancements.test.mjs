@@ -12,6 +12,24 @@ test("optimizer chooses a bounded low-movement progression", () => {
   assert.deepEqual(result.entries.map((entry) => entry.id), ["c", "g"]);
 });
 
+test("optimizer accepts bounded explicit preference weights while preserving defaults", () => {
+  const c = item("c", "C", "major", [-1, 3, 2, 0, 1, 0]);
+  const g = item("g", "G", "major", [3, 2, 0, 0, 0, 3]);
+  const map = new Map([["C:major", [c]], ["G:major", [g]]]);
+  const weighted = optimizeChordProgression([c, g], map, 8, { handMovement: 4, bassMotion: 2, easyShape: 3, openStrings: 1 });
+  assert.deepEqual(weighted.entries.map((entry) => entry.id), ["c", "g"]);
+  assert.match(weighted.explanation, /bass motion \(2\)/);
+  assert.doesNotThrow(() => optimizeChordProgression([c, g], map, 8, { handMovement: 999 }));
+});
+
+test("optimizer accepts normalized pitch-class candidate buckets used by the chart page", () => {
+  const requested = item("requested", "C", "major", [8, 10, 10, 9, 8, 8]);
+  const easy = item("easy", "C", "major", [-1, 3, 2, 0, 1, 0]);
+  const map = new Map([["0:major", [easy]]]);
+  const result = optimizeChordProgression([requested], map);
+  assert.deepEqual(result.entries.map((entry) => entry.id), ["easy"]);
+});
+
 test("spelling follows the requested key", () => {
   assert.equal(spellChordForKey("A#", "F"), "Bb");
   assert.equal(spellChordForKey("Bb", "B"), "A#");

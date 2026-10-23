@@ -20,6 +20,8 @@ data class AppSettings(
     val voice: String = "steel",
     val metronome: Boolean = true,
     val reducedMotion: Boolean = false,
+    val appearance: String = "system",
+    val songRecommendationFocus: String = "balanced",
 )
 
 class SettingsRepository(private val context: Context) {
@@ -32,6 +34,8 @@ class SettingsRepository(private val context: Context) {
         val voice = stringPreferencesKey("voice")
         val metronome = booleanPreferencesKey("metronome")
         val reducedMotion = booleanPreferencesKey("reduced_motion")
+        val appearance = stringPreferencesKey("appearance")
+        val songRecommendationFocus = stringPreferencesKey("song_recommendation_focus")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map {
@@ -44,6 +48,8 @@ class SettingsRepository(private val context: Context) {
             voice = it[Keys.voice] ?: "steel",
             metronome = it[Keys.metronome] ?: true,
             reducedMotion = it[Keys.reducedMotion] ?: false,
+            appearance = it[Keys.appearance]?.takeIf { value -> value in setOf("system", "light", "dark") } ?: "system",
+            songRecommendationFocus = it[Keys.songRecommendationFocus]?.takeIf { value -> value in setOf("balanced", "weak-sections", "new-songs", "review-due") } ?: "balanced",
         )
     }
 
@@ -58,6 +64,8 @@ class SettingsRepository(private val context: Context) {
                 voice = preferences[Keys.voice] ?: "steel",
                 metronome = preferences[Keys.metronome] ?: true,
                 reducedMotion = preferences[Keys.reducedMotion] ?: false,
+                appearance = preferences[Keys.appearance]?.takeIf { value -> value in setOf("system", "light", "dark") } ?: "system",
+                songRecommendationFocus = preferences[Keys.songRecommendationFocus]?.takeIf { value -> value in setOf("balanced", "weak-sections", "new-songs", "review-due") } ?: "balanced",
             )
             val next = block(old)
             preferences[Keys.destination] = next.destination
@@ -68,6 +76,8 @@ class SettingsRepository(private val context: Context) {
             preferences[Keys.voice] = next.voice
             preferences[Keys.metronome] = next.metronome
             preferences[Keys.reducedMotion] = next.reducedMotion
+            preferences[Keys.appearance] = next.appearance.takeIf { it in setOf("system", "light", "dark") } ?: "system"
+            preferences[Keys.songRecommendationFocus] = next.songRecommendationFocus.takeIf { it in setOf("balanced", "weak-sections", "new-songs", "review-due") } ?: "balanced"
         }
     }
 }

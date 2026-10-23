@@ -10,6 +10,7 @@ const host = process.env.CHORD_HERO_SYNC_HOST ?? "127.0.0.1";
 const storePath = resolve(process.env.CHORD_HERO_SYNC_STORE ?? resolve(dirname(fileURLToPath(import.meta.url)), "sync-store.json"));
 const libraries = new Map();
 const clients = new Map();
+const activePresence = new Map();
 const tickets = new Map();
 let persistQueue = Promise.resolve();
 const allowedOrigins = new Set((process.env.CHORD_HERO_SYNC_ORIGINS ?? "").split(",").map((origin) => origin.trim()).filter(Boolean));
@@ -79,6 +80,14 @@ function broadcast(libraryID, message) {
     else socket.close(1008, "Library access revoked");
   });
 }
+function presenceFor(libraryID) {
+  const sessions = activePresence.get(libraryID);
+  if (!sessions) return [];
+  const cutoff = Date.now() - 45_000;
+  for (const [sessionID, item] of sessions) if (item.updatedAtMs < cutoff) sessions.delete(sessionID);
+  if (!sessions.size) activePresence.delete(libraryID);
+  return [...sessions.values()].map(({ updatedAtMs, ...item }) => item);
+}
 async function body(request) {
   const chunks = [];
   let length = 0;
@@ -120,7 +129,7 @@ const server = http.createServer(async (request, response) => {
     return response.end();
   }
   try {
-    const route = request.url?.match(/^\/sync\/([^/?]+)(?:\/(ticket|access))?(?:\?.*)?$/);
+    const route = request.url?.match(/^\/sync\/([^/?]+)(?:\/(ticket|access|presence))?(?:\?.*)?$/);
     if (!route) return json(response, 404, { error: "Not found" });
     let libraryID;
     try { libraryID = decodeURIComponent(route[1]); }
@@ -152,6 +161,24 @@ const server = http.createServer(async (request, response) => {
       await persist();
       broadcast(libraryID, { type: "library.access-updated", ...updated });
       return json(response, 200, { permissions: updated.permissions, updatedAt: updated.updatedAt });
+    }
+
+    if (operation === "presence" && request.method === "POST") {
+      if (!record || !roleFor(record, accountID)) return json(response, 403, { error: "Permission denied" });
+      const payload = await body(request);
+      const sessionID = typeof payload.sessionId === "string" ? payload.sessionId : "";
+      if (!/^[A-Za-z0-9_-]{8,100}$/.test(sessionID) || typeof payload.active !== "boolean") return json(response, 400, { error: "A valid session ID and active state are required" });
+      const sessions = activePresence.get(libraryID) ?? new Map();
+      const message = { type: "presence.updated", presence: { sessionId: sessionID, accountId: accountID, active: payload.active, songId: String(payload.songId ?? "").slice(0, 100), songTitle: String(payload.songTitle ?? "Song Builder").slice(0, 120), sectionTitle: String(payload.sectionTitle ?? "").slice(0, 120), measure: Number.isFinite(payload.measure) ? Math.max(1, Math.min(9999, Math.round(payload.measure))) : undefined, updatedAt: new Date().toISOString() } };
+      if (payload.active) {
+        sessions.set(sessionID, { ...message.presence, updatedAtMs: Date.now() });
+        activePresence.set(libraryID, sessions);
+      } else {
+        sessions.delete(sessionID);
+        if (sessions.size) activePresence.set(libraryID, sessions); else activePresence.delete(libraryID);
+      }
+      broadcast(libraryID, message);
+      return json(response, 200, { ok: true });
     }
 
     if (operation !== "library") return json(response, 405, { error: "Method not allowed" });
@@ -188,6 +215,7 @@ websocket.on("connection", (socket, _request, context) => {
   clients.set(context.libraryID, set);
   const record = libraries.get(context.libraryID);
   socket.send(JSON.stringify({ type: "library.snapshot", ...record, accessRole: roleFor(record, context.accountID) }));
+  for (const presence of presenceFor(context.libraryID)) socket.send(JSON.stringify({ type: "presence.updated", presence: { ...presence, active: true } }));
   socket.on("close", () => { set.delete(client); if (!set.size) clients.delete(context.libraryID); });
   socket.on("error", () => socket.close());
 });

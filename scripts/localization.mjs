@@ -195,7 +195,7 @@ for (const key of englishKeys) {
   }
   nativeStrings[ALL_CATALOG.en[key]] = { comment: "Generated from the shared Chord Hero localization catalog.", localizations };
 }
-for (const [englishKey, messageKey] of [["Chart", "chordChart"], ["Tools", "settings"]]) {
+for (const [englishKey, messageKey] of [["Chart", "chordChart"]]) {
   const localizations = {};
   for (const [locale] of LANGUAGE_OPTIONS) {
     if (locale === "en") continue;

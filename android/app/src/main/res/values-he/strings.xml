@@ -15,6 +15,7 @@
     <string name="all">הכול</string>
     <string name="anchor_from">עוגן מ־</string>
     <string name="anchor_to">עוגן אל</string>
+    <string name="appearance">מראה</string>
     <string name="audio">שמע</string>
     <string name="backing_groove">ליווי מקומי פשוט</string>
     <string name="barre_chords_only">אקורדי בארה בלבד</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">תוכנית יומית</string>
     <string name="daily_plan_description">תכננו אימון של אקורדים, שירים וקצב.</string>
     <string name="daily_session_goal_label">יעד אימון יומי</string>
+    <string name="dark">כהה</string>
     <string name="day">יום</string>
     <string name="default_tempo">קצב ברירת מחדל</string>
     <string name="delete">מחיקה</string>
@@ -96,6 +98,7 @@
     <string name="library">ספרייה</string>
     <string name="library_description">גלו אקורדים, שמרו צורות וחזרו עליהן.</string>
     <string name="license">רישיון:</string>
+    <string name="light">בהיר</string>
     <string name="listening">מקשיב…</string>
     <string name="load_warmup">טעינת חימום של דקה</string>
     <string name="loading">בטעינה…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">התאמה אישית של Chord Hero</string>
     <string name="manual_non_timed">ידני / ללא מדידת זמן</string>
     <string name="mark_clean">סימון כנקי</string>
+    <string name="menu">תפריט</string>
     <string name="micro_goal">מיקרו-יעד: להשאיר אצבע משותפת לחוצה 3 פעמים</string>
     <string name="minutes">דקות</string>
     <string name="missed">הוחמץ</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">רמז לפריטה</string>
     <string name="strumming_description">בנו גרוב נינוח ואחיד עם פריטות למטה ולמעלה, הדגשות והשתקות.</string>
     <string name="surprise_me">הפתיעו אותי</string>
+    <string name="system">מערכת</string>
     <string name="technique">טכניקה</string>
     <string name="technique_click">נקישת טכניקה</string>
     <string name="tempo">קצב</string>
     <string name="to">אל</string>
+    <string name="today">היום</string>
     <string name="today_practice_unfinished">האימון של היום לא הושלם.</string>
     <string name="too_fast">מהיר מדי</string>
+    <string name="tools">כלים</string>
     <string name="trainer">מאמן</string>
     <string name="trainer_description">תרגלו עשרה מעברי אקורדים בסבבים מתוזמנים.</string>
     <string name="trainer_intro">בנו סבב מסתגל, דרגו כל מעבר בכנות והפכו כל טעות לתרגיל הבא שיועיל לכם.</string>

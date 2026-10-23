@@ -1,0 +1,30 @@
+"use client";
+
+import { useState } from "react";
+import LicensedDemo from "./LicensedDemo";
+import type { RightHandTechnique } from "../lib/rightHandExercises";
+
+export default function RightHandTechniqueClinic({ technique }: { technique: RightHandTechnique }) {
+  const [showDemoMedia, setShowDemoMedia] = useState(false);
+  return <>
+    <div className="motion-storyboard" aria-label={`${technique} motion demonstration`}>
+      <span><b>1</b>Set a relaxed grip</span><span><b>2</b>Move through the target string</span><span><b>3</b>Return without locking the wrist</span>
+    </div>
+    <p>The follow-along and approved media slot respond to the global left/right-handed setting. No media is fetched until you ask for it.</p>
+    {showDemoMedia ? <LicensedDemo technique={technique} /> : <button className="load-demo-media" type="button" onClick={() => setShowDemoMedia(true)}>Load close-up video slot</button>}
+  </>;
+}
+
+export function RightHandNotationGuide() {
+  return <>
+    <div>
+      <span><b>↓ / ↑</b> Down / up stroke</span>
+      <span><b>×</b> Muted stroke</span>
+      <span><b>—</b> Rest; keep moving</span>
+      <span><b>P i m a</b> Thumb, index, middle, ring</span>
+      <span><b>1–6</b> High E to low E string</span>
+      <span><b>Orange edge</b> Accent</span>
+    </div>
+    <p>Shortcuts: Space play/pause · ↑/↓ tempo · [ / ] previous/next.</p>
+  </>;
+}

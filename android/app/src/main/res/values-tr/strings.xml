@@ -15,6 +15,7 @@
     <string name="all">Tümü</string>
     <string name="anchor_from">Çapa başlangıcı</string>
     <string name="anchor_to">Çapa bitişi</string>
+    <string name="appearance">Görünüm</string>
     <string name="audio">Ses</string>
     <string name="backing_groove">Basit yerel eşlik</string>
     <string name="barre_chords_only">Yalnızca bare akorlar</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">Günlük Plan</string>
     <string name="daily_plan_description">Akor, şarkı ve ritim çalışmalarını planla.</string>
     <string name="daily_session_goal_label">Günlük çalışma hedefi</string>
+    <string name="dark">Koyu</string>
     <string name="day">Gün</string>
     <string name="default_tempo">Varsayılan tempo</string>
     <string name="delete">Sil</string>
@@ -96,6 +98,7 @@
     <string name="library">Kitaplık</string>
     <string name="library_description">Akorları keşfet, şekilleri kaydet ve tekrar et.</string>
     <string name="license">Lisans:</string>
+    <string name="light">Açık</string>
     <string name="listening">Dinleniyor…</string>
     <string name="load_warmup">1 dakikalık ısınmayı yükle</string>
     <string name="loading">Yükleniyor…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Chord Hero’yu kişiselleştir</string>
     <string name="manual_non_timed">Elle / zaman sınırsız</string>
     <string name="mark_clean">Temiz olarak işaretle</string>
+    <string name="menu">Menü</string>
     <string name="micro_goal">Mikro hedef: ortak bir parmağı 3 kez basılı tut</string>
     <string name="minutes">dakika</string>
     <string name="missed">Kaçırıldı</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">Ritim işareti</string>
     <string name="strumming_description">Aşağı ve yukarı vuruşları, vurguları ve susturmaları kullanarak rahat ve dengeli bir ritim kurun.</string>
     <string name="surprise_me">Beni şaşırt</string>
+    <string name="system">Sistem</string>
     <string name="technique">Teknik</string>
     <string name="technique_click">Teknik tıklaması</string>
     <string name="tempo">Tempo</string>
     <string name="to">Bitiş</string>
+    <string name="today">Bugün</string>
     <string name="today_practice_unfinished">Bugünkü çalışma tamamlanmadı.</string>
     <string name="too_fast">Çok hızlı</string>
+    <string name="tools">Araçlar</string>
     <string name="trainer">Antrenör</string>
     <string name="trainer_description">Zamanlı turlarda on akor geçişi çalış.</string>
     <string name="trainer_intro">Uyarlanabilir bir tur oluşturun, her geçişi dürüstçe değerlendirin ve her hatayı yararlı bir sonraki alıştırmaya dönüştürün.</string>

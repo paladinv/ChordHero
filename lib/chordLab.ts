@@ -47,8 +47,11 @@ export function actualChordName(entry: ChordLibraryItem, tuning: ChordLabTuning,
   const m = chosen[0]; return `${spellPitchClass(m.root, spelling)}${labels[m.quality]}${s.bass && pc(s.bass) !== m.root ? `/${s.bass}` : ""}`;
 }
 
-export function optimizeProgression(identities: ChordLibraryItem[][], tuning: ChordLabTuning, capo = 0) {
-  if (identities.length < 1 || identities.length > 12 || identities.some(group => !group.length || group.length > 12 || group.some(e => e.chord.frets.length !== 6)) || tuning.semitoneOffsets.length !== 6) return null;
+export type ProgressionRoute = { entry: ChordLibraryItem; total: number; path: ChordLibraryItem[] };
+
+/** Returns at most two distinct globally low-cost routes through the bounded progression graph. */
+export function optimizeProgressionRoutes(identities: ChordLibraryItem[][], tuning: ChordLabTuning, capo = 0): ProgressionRoute[] {
+  if (identities.length < 1 || identities.length > 12 || identities.some(group => !group.length || group.length > 12 || group.some(e => e.chord.frets.length !== 6)) || tuning.semitoneOffsets.length !== 6) return [];
   const notes = identities.map(group => group.map(entry => Array.from({length:6}, (_,i) => entry.chord.frets[i] < 0 ? null : OPEN_MIDI[i] + tuning.semitoneOffsets[i] + entry.chord.frets[i] + capo)));
   const allEntries = identities.flat(); const noteById = new Map(allEntries.map((entry,i) => [entry.id, notes.flat()[i]]));
   const pairCosts = new Map<string, number>();
@@ -58,13 +61,43 @@ export function optimizeProgression(identities: ChordLibraryItem[][], tuning: Ch
     pairCosts.set(`${a.id}\0${b.id}`, perString + scoreTransition(a.chord,b.chord).score / 20);
   }
   const cost = (a: ChordLibraryItem, b: ChordLibraryItem) => pairCosts.get(`${a.id}\0${b.id}`) ?? Infinity;
-  let states = identities[0].map(entry => ({ entry, total: 0, path: [entry] }));
-  for (const choices of identities.slice(1)) states = choices.map(entry => { const best = states.map(s => ({ ...s, total: s.total + cost(s.entry, entry), path: [...s.path, entry] })).sort((a,b) => a.total-b.total)[0]; return { ...best, entry }; });
-  return states.sort((a,b) => a.total-b.total)[0];
+  let states: ProgressionRoute[] = identities[0].map(entry => ({ entry, total: 0, path: [entry] }));
+  for (const choices of identities.slice(1)) {
+    states = choices.flatMap(entry => states
+      .map(state => ({ entry, total: state.total + cost(state.entry, entry), path: [...state.path, entry] }))
+      .sort((a, b) => a.total - b.total || a.path.map(item => item.id).join("\0").localeCompare(b.path.map(item => item.id).join("\0")))
+      .slice(0, 2));
+  }
+  const seen = new Set<string>();
+  return states.sort((a, b) => a.total - b.total || a.path.map(item => item.id).join("\0").localeCompare(b.path.map(item => item.id).join("\0")))
+    .filter(route => { const signature = route.path.map(item => item.id).join("\0"); if (seen.has(signature)) return false; seen.add(signature); return true; })
+    .slice(0, 2);
+}
+
+export function optimizeProgression(identities: ChordLibraryItem[][], tuning: ChordLabTuning, capo = 0) {
+  return optimizeProgressionRoutes(identities, tuning, capo)[0] ?? null;
 }
 
 export const soundingMidi = (chord: Chord, tuning: ChordLabTuning, capo = 0) => chord.frets.flatMap((fret, i) => fret < 0 ? [] : [OPEN_MIDI[i] + (tuning.semitoneOffsets[i] ?? 0) + fret + capo]);
 export const pitchClasses = (chord: Chord, tuning: ChordLabTuning) => new Set(soundingMidi(chord, tuning).map(n => n % 12));
+
+export type SoundEquivalentGroup = { key: string; midi: number[]; entries: ChordLibraryItem[] };
+
+/** Groups a bounded visible list by the exact sounding MIDI-note multiset, preserving entry order. */
+export function groupSoundEquivalentVoicings(entries: readonly ChordLibraryItem[], tuning: ChordLabTuning, capo = 0, limit = 96): SoundEquivalentGroup[] {
+  if (tuning.semitoneOffsets.length !== 6 || !Number.isInteger(capo) || capo < 0 || capo > 24) return [];
+  const bounded = entries.slice(0, Math.max(1, Math.min(500, Math.floor(limit))));
+  const groups = new Map<string, SoundEquivalentGroup>();
+  for (const entry of bounded) {
+    if (entry.chord.frets.length !== 6) continue;
+    const midi = soundingMidi(entry.chord, tuning, capo).sort((a, b) => a - b);
+    const key = midi.length ? midi.join(",") : `silent:${entry.id}`;
+    const group = groups.get(key) ?? { key, midi, entries: [] };
+    group.entries.push(entry);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
 
 export function voicingIntent(entry: ChordLibraryItem, tuning?: ChordLabTuning, capo = 0) {
   const frets = entry.chord.frets.filter(f => f >= 0), open = frets.filter(f => f === 0).length;

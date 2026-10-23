@@ -2,11 +2,13 @@ import { mergeLibraryStates, type SongSyncEnvelope } from "./songSync";
 import { prepareSongLibraryForSync, type SongLibraryState } from "./songLibrary";
 
 export type RevisionSyncEnvelope<T> = { accountId: string; revision: number; updatedAt: string; state: T; permissions?: Record<string, "viewer" | "editor">; accessRole?: "owner" | "editor" | "viewer" };
+export type SongSyncPresence = { sessionId: string; accountId?: string; active: boolean; songId?: string; songTitle?: string; sectionTitle?: string; measure?: number; updatedAt?: string };
 export type RevisionSyncClient<T> = {
   push: (state: T, revision: number) => Promise<RevisionSyncEnvelope<T>>;
   pull: () => Promise<RevisionSyncEnvelope<T>>;
   setAccess: (accountId: string, role: "viewer" | "editor" | null) => Promise<Record<string, "viewer" | "editor">>;
-  subscribe: (onUpdate: (envelope: RevisionSyncEnvelope<T>) => void) => () => void;
+  presence: (presence: SongSyncPresence) => Promise<void>;
+  subscribe: (onUpdate: (envelope: RevisionSyncEnvelope<T>) => void, onPresence?: (presence: SongSyncPresence) => void) => () => void;
 };
 
 export function createRevisionSyncClient<T>(baseURL: string, libraryID: string, accountID: string, accessToken: string): RevisionSyncClient<T> {
@@ -30,7 +32,11 @@ export function createRevisionSyncClient<T>(baseURL: string, libraryID: string, 
       if (!response.ok) throw new Error(result.error || `Access update failed (${response.status})`);
       return result.permissions ?? {};
     },
-    subscribe(onUpdate) {
+    async presence(value) {
+      const response = await fetch(`${httpBase}/presence`, { method: "POST", headers: { ...headers(), "content-type": "application/json" }, body: JSON.stringify(value), cache: "no-store" });
+      if (!response.ok) throw new Error(`Presence update failed (${response.status})`);
+    },
+    subscribe(onUpdate, onPresence) {
       if (typeof WebSocket === "undefined") return () => undefined;
       let closed = false;
       let retry = 0;
@@ -54,7 +60,8 @@ export function createRevisionSyncClient<T>(baseURL: string, libraryID: string, 
           websocket.onopen = () => { retry = 0; };
           websocket.onmessage = (event) => {
             try {
-              const message = JSON.parse(event.data) as RevisionSyncEnvelope<T> & { type?: string };
+              const message = JSON.parse(event.data) as RevisionSyncEnvelope<T> & { type?: string; presence?: SongSyncPresence };
+              if (message.type === "presence.updated" && message.presence) { onPresence?.(message.presence); return; }
               if (message.state && Number.isFinite(message.revision)) onUpdate(message);
             } catch { /* Ignore malformed or non-library server messages. */ }
           };

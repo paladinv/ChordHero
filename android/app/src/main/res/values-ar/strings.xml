@@ -15,6 +15,7 @@
     <string name="all">الكل</string>
     <string name="anchor_from">نقطة الارتكاز من</string>
     <string name="anchor_to">نقطة الارتكاز إلى</string>
+    <string name="appearance">المظهر</string>
     <string name="audio">الصوت</string>
     <string name="backing_groove">مرافقة محلية بسيطة</string>
     <string name="barre_chords_only">أوتار باريه فقط</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">الخطة اليومية</string>
     <string name="daily_plan_description">خطط لتدريب الأوتار والأغاني والإيقاع.</string>
     <string name="daily_session_goal_label">هدف الجلسة اليومية</string>
+    <string name="dark">داكن</string>
     <string name="day">اليوم</string>
     <string name="default_tempo">الإيقاع الافتراضي</string>
     <string name="delete">حذف</string>
@@ -96,6 +98,7 @@
     <string name="library">المكتبة</string>
     <string name="library_description">استكشف الأوتار واحفظ الأشكال وراجعها.</string>
     <string name="license">الترخيص:</string>
+    <string name="light">فاتح</string>
     <string name="listening">جارٍ الاستماع…</string>
     <string name="load_warmup">تحميل إحماء لمدة دقيقة</string>
     <string name="loading">جارٍ التحميل…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">خصّص Chord Hero</string>
     <string name="manual_non_timed">يدوي / بلا توقيت</string>
     <string name="mark_clean">علّمها نظيفة</string>
+    <string name="menu">القائمة</string>
     <string name="micro_goal">هدف مصغر: أبقِ إصبعًا مشتركًا ثابتًا 3 مرات</string>
     <string name="minutes">دقائق</string>
     <string name="missed">فاتت</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">إشارة العزف الإيقاعي</string>
     <string name="strumming_description">ابنِ إيقاعًا مريحًا ومتوازنًا بضربات إلى الأسفل والأعلى، مع التأكيدات وكتم الأوتار.</string>
     <string name="surprise_me">فاجئني</string>
+    <string name="system">النظام</string>
     <string name="technique">التقنية</string>
     <string name="technique_click">نقرة التقنية</string>
     <string name="tempo">الإيقاع</string>
     <string name="to">إلى</string>
+    <string name="today">اليوم</string>
     <string name="today_practice_unfinished">لم يكتمل تدريب اليوم.</string>
     <string name="too_fast">سريع جدًا</string>
+    <string name="tools">الأدوات</string>
     <string name="trainer">المدرّب</string>
     <string name="trainer_description">تدرّب على عشرة انتقالات بين الأوتار في جولات محددة الوقت.</string>
     <string name="trainer_intro">أنشئ جولة تكيفية، وقيّم كل انتقال بصدق، وحوّل كل خطأ إلى تمرين مفيد تالٍ.</string>

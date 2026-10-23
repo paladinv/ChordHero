@@ -15,6 +15,7 @@
     <string name="all">ทั้งหมด</string>
     <string name="anchor_from">จุดยึดเริ่ม</string>
     <string name="anchor_to">จุดยึดปลาย</string>
+    <string name="appearance">ลักษณะที่ปรากฏ</string>
     <string name="audio">เสียง</string>
     <string name="backing_groove">เสียงคลอในเครื่องแบบง่าย</string>
     <string name="barre_chords_only">เฉพาะคอร์ดบาร์เร</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">แผนรายวัน</string>
     <string name="daily_plan_description">วางแผนฝึกคอร์ด เพลง และจังหวะ</string>
     <string name="daily_session_goal_label">เป้าหมายฝึกประจำวัน</string>
+    <string name="dark">มืด</string>
     <string name="day">วัน</string>
     <string name="default_tempo">จังหวะเริ่มต้น</string>
     <string name="delete">ลบ</string>
@@ -96,6 +98,7 @@
     <string name="library">คลัง</string>
     <string name="library_description">สำรวจคอร์ด บันทึกรูปแบบ และทบทวน</string>
     <string name="license">ใบอนุญาต:</string>
+    <string name="light">สว่าง</string>
     <string name="listening">กำลังฟัง…</string>
     <string name="load_warmup">โหลดวอร์มอัป 1 นาที</string>
     <string name="loading">กำลังโหลด…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">ปรับแต่ง Chord Hero</string>
     <string name="manual_non_timed">กำหนดเอง / ไม่จับเวลา</string>
     <string name="mark_clean">ทำเครื่องหมายว่าดี</string>
+    <string name="menu">เมนู</string>
     <string name="micro_goal">เป้าหมายย่อย: กดนิ้วร่วมค้างไว้ 3 ครั้ง</string>
     <string name="minutes">นาที</string>
     <string name="missed">พลาด</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">สัญญาณการตีคอร์ด</string>
     <string name="strumming_description">สร้างจังหวะที่ผ่อนคลายและสม่ำเสมอด้วยการตีลง ตีขึ้น เน้นจังหวะ และปิดเสียงสาย</string>
     <string name="surprise_me">สุ่มให้ฉัน</string>
+    <string name="system">ระบบ</string>
     <string name="technique">เทคนิค</string>
     <string name="technique_click">เสียงคลิกเทคนิค</string>
     <string name="tempo">จังหวะ</string>
     <string name="to">ถึง</string>
+    <string name="today">วันนี้</string>
     <string name="today_practice_unfinished">การฝึกวันนี้ยังไม่เสร็จสิ้น</string>
     <string name="too_fast">เร็วเกินไป</string>
+    <string name="tools">เครื่องมือ</string>
     <string name="trainer">ฝึกซ้อม</string>
     <string name="trainer_description">ฝึกเปลี่ยนคอร์ดสิบครั้งในรอบจับเวลา</string>
     <string name="trainer_intro">สร้างรอบฝึกแบบปรับตามผล ประเมินการเปลี่ยนแต่ละครั้งอย่างตรงไปตรงมา และเปลี่ยนทุกข้อผิดพลาดเป็นแบบฝึกที่มีประโยชน์ถัดไป</string>

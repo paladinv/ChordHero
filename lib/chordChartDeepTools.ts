@@ -14,9 +14,38 @@ const STANDARD_OPEN_MIDI = [40, 45, 50, 55, 59, 64];
 const STANDARD_OPEN_PITCH = [4, 9, 2, 7, 11, 4];
 
 export type SupportedInstrument = "ukulele" | "baritone-guitar" | "seven-string";
+export type PersonalComfortProfile = { maxFretSpan: number; maxFretPosition: number; avoidBarre: boolean; avoidPinky: boolean };
+export const DEFAULT_PERSONAL_COMFORT: PersonalComfortProfile = { maxFretSpan: 7, maxFretPosition: 12, avoidBarre: false, avoidPinky: false };
+export function matchesPersonalComfort(entry: Pick<ChordLibraryItem, "chord">, profile: PersonalComfortProfile) {
+  const fretted = entry.chord.frets.filter((fret) => fret > 0);
+  const span = fretted.length ? Math.max(...fretted) - Math.min(...fretted) : 0;
+  if (profile.avoidBarre && entry.chord.barre) return false;
+  if (profile.avoidPinky && entry.chord.fingers?.includes(4)) return false;
+  if (fretted.length && Math.max(...fretted) > Math.max(1, Math.min(24, profile.maxFretPosition ?? 24))) return false;
+  return span <= Math.max(1, Math.min(7, profile.maxFretSpan));
+}
+/** Conservative fingering flags. Results are prompts for human review, never validation verdicts. */
+export function fingeringReviewHints(entry: Pick<ChordLibraryItem, "chord">) {
+  const fretted = entry.chord.frets.map((fret, string) => ({ fret, finger: entry.chord.fingers?.[string] ?? null })).filter((item) => item.fret > 0);
+  const soundingCount = entry.chord.frets.filter((fret) => fret >= 0).length;
+  const hints: string[] = [];
+  const assigned = new Map<number, Set<number>>();
+  fretted.forEach(({ finger, fret }) => { if (finger) assigned.set(finger, new Set([...(assigned.get(finger) ?? []), fret])); });
+  if ([...assigned.values()].some((positions) => positions.size > 1) && !entry.chord.barre) hints.push("One finger is assigned to multiple frets without a marked barre; confirm the fingering.");
+  if (fretted.length && Math.max(...fretted.map((item) => item.fret)) - Math.min(...fretted.map((item) => item.fret)) >= 5) hints.push("The marked frets span five or more frets; check that the stretch is intentional.");
+  if (soundingCount < 3) hints.push("Fewer than three strings sound; confirm this partial voicing is intentional.");
+  return hints;
+}
 export type StrumDirection = "down" | "up" | "alternate";
 export type PreviewArticulation = "ring" | "short" | "muted";
-export type SyntheticTone = "triangle" | "sine" | "sawtooth";
+export type SyntheticTone = "triangle" | "sine" | "sawtooth" | "pluck";
+/** Approximate amplitude normalization so denser voicings do not gain energy just from more oscillators. */
+export function matchedVoicingNoteGain(noteCount: number, basePeakGain = 0.055) {
+  const count = Math.max(0, Math.min(12, Math.floor(Number.isFinite(noteCount) ? noteCount : 0)));
+  if (!count) return 0;
+  const base = Math.max(0.001, Math.min(0.08, Number.isFinite(basePeakGain) ? basePeakGain : 0.055));
+  return Math.max(base * 0.25, Math.min(base, base / Math.sqrt(count)));
+}
 export type AudioPreviewSettings = { direction: StrumDirection; articulation: PreviewArticulation; tone: SyntheticTone };
 export const DEFAULT_AUDIO_PREVIEW_SETTINGS: AudioPreviewSettings = { direction: "down", articulation: "ring", tone: "triangle" };
 export const INSTRUMENT_TUNINGS: Record<SupportedInstrument, { label: string; notes: string[]; midi: number[] }> = {
@@ -39,6 +68,19 @@ export type GeneratedVoicing = {
 export const CHORD_FAMILY_QUALITIES = Object.keys(QUALITY_INTERVALS);
 
 const normalizedPitch = (value: number) => ((value % 12) + 12) % 12;
+/** Generate a short, bounded Karplus–Strong-style buffer; this is procedural audio, not a recording. */
+export function generateSyntheticPluckSamples(sampleRate: number, midi: number, durationSeconds = 0.42) {
+  const rate = Math.max(8000, Math.min(96000, Math.floor(Number.isFinite(sampleRate) ? sampleRate : 44100)));
+  const duration = Math.max(0.05, Math.min(0.5, Number.isFinite(durationSeconds) ? durationSeconds : 0.42));
+  const length = Math.max(128, Math.min(22_050, Math.floor(rate * duration)));
+  const samples = new Float32Array(length);
+  const frequency = 440 * 2 ** ((Math.max(24, Math.min(96, midi)) - 69) / 12);
+  const delay = Math.max(2, Math.min(length - 1, Math.floor(rate / frequency)));
+  let seed = ((Math.floor(midi) * 2654435761) >>> 0) || 1;
+  for (let index = 0; index < delay; index += 1) { seed = (1664525 * seed + 1013904223) >>> 0; samples[index] = (seed / 0xffffffff - 0.5) * 0.8; }
+  for (let index = delay; index < length; index += 1) samples[index] = ((samples[index - delay] + samples[index - delay + 1]) * 0.5) * 0.996;
+  return samples;
+}
 export const intervalsForQuality = (quality: string) => QUALITY_INTERVALS[quality] ?? [0, 4, 7];
 
 const signedPitchDelta = (value: number) => {
@@ -107,10 +149,10 @@ export function chartShapeEvidence(matches: boolean, partial = false) {
 export function buildSyntheticStrumPlan(notes: readonly number[], settings: AudioPreviewSettings, strokeIndex = 0, spreadSeconds = 0.025) {
   const upward = settings.direction === "up" || (settings.direction === "alternate" && strokeIndex % 2 === 1);
   const ordered = upward ? [...notes].reverse() : [...notes];
-  const duration = settings.articulation === "ring" ? 1.35 : settings.articulation === "short" ? 0.62 : 0.28;
-  const peakGain = settings.articulation === "muted" ? 0.03 : 0.045;
-  const filterHz = settings.tone === "sawtooth" ? 1450 : settings.tone === "sine" ? 1100 : 1800;
-  return ordered.map((midi, index) => ({ midi, offset: index * Math.max(0, Math.min(0.12, spreadSeconds)), duration, peakGain, filterHz, oscillator: settings.tone }));
+  const duration = settings.tone === "pluck" ? 0.42 : settings.articulation === "ring" ? 1.35 : settings.articulation === "short" ? 0.62 : 0.28;
+  const peakGain = settings.articulation === "muted" ? 0.03 : settings.tone === "pluck" ? 0.038 : 0.045;
+  const filterHz = settings.tone === "sawtooth" ? 1450 : settings.tone === "sine" ? 1100 : settings.tone === "pluck" ? 2400 : 1800;
+  return ordered.map((midi, index) => ({ midi, offset: index * Math.max(0, Math.min(0.12, spreadSeconds)), duration, peakGain, filterHz, oscillator: settings.tone === "pluck" ? "triangle" : settings.tone, syntheticPluck: settings.tone === "pluck" }));
 }
 
 /** Generate a small set of verified pitch-correct shapes. Work is capped by fret windows and result count. */
@@ -180,6 +222,34 @@ export function analyzeVoicingCoverage(frets: readonly number[], tuning: readonl
   const counts = contacts.reduce<Record<string, number>>((result, contact) => ({ ...result, [contact.label]: (result[contact.label] ?? 0) + 1 }), {});
   const summary = `${present.map((label) => `${label}×${counts[label]}`).join(" · ") || "No chord tones"}${missing.length ? ` · missing ${missing.join(", ")}` : " · complete formula"}`;
   return { contacts, present, missing, summary };
+}
+
+/** A concise, explicitly local diagnostic suitable for a user-initiated clipboard copy. */
+export function formatLocalVoicingReviewReport(entry: ChordLibraryItem, tuning: readonly string[], capo = 0) {
+  const coverage = analyzeVoicingCoverage(entry.chord.frets, tuning, entry.root, entry.quality, capo);
+  const intervalNotes = new Map(intervalsForQuality(entry.quality).map((interval) => { const normalized = normalizedPitch(interval); return [INTERVAL_LABELS[normalized], SHARP_NAMES[normalizedPitch((NOTE_INDEX[entry.root] ?? 0) + capo + interval)]] as const; }));
+  const counts = coverage.contacts.reduce<Record<string, { count: number; note: string }>>((result, contact) => {
+    const notePitch = NOTE_INDEX[tuning[contact.string] ?? ""];
+    const note = notePitch === undefined ? "?" : SHARP_NAMES[normalizedPitch(notePitch + contact.fret + capo)];
+    const prior = result[contact.label];
+    result[contact.label] = { count: (prior?.count ?? 0) + 1, note };
+    return result;
+  }, {});
+  const doubled = Object.entries(counts).filter(([, value]) => value.count > 1).map(([label, value]) => `${label} (${value.note}×${value.count})`);
+  const missing = coverage.missing.length ? coverage.missing.map((label) => `${label} (${intervalNotes.get(label) ?? "note unknown"})`).join(", ") : "none";
+  const hints = fingeringReviewHints(entry);
+  return [
+    "Local chord-voicing review report — copied by user; not sent anywhere.",
+    `Chord: ${entry.chord.name} (${entry.root} ${entry.quality})`,
+    `Entry ID: ${entry.id}`,
+    `Tuning (low to high): ${tuning.join(" ")} · capo: ${Math.max(0, Math.round(capo))}`,
+    `Frets (low to high): ${entry.chord.frets.map((fret) => fret < 0 ? "x" : fret).join(" ")}`,
+    `Fingers (low to high): ${(entry.chord.fingers ?? []).map((finger) => finger ?? "—").join(" ") || "not supplied"}`,
+    `Pitch check missing tones: ${missing}`,
+    `Pitch check doubled tones: ${doubled.join(", ") || "none"}`,
+    `Heuristic fingering hints: ${hints.join(" ") || "none"}`,
+    "This is a local review aid, not an authoritative error judgment."
+  ].join("\n");
 }
 
 export function neckChordTones(root: string, quality: string, tuning: readonly string[], maxFret = 12, capo = 0) {

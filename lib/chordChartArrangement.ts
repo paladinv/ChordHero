@@ -15,6 +15,13 @@ export type ChordOccurrence = {
   held?: boolean;
   cue?: string;
   ending?: ArrangementEnding;
+  lyricBefore?: string;
+  lyricAfter?: string;
+  line?: number;
+  column?: number;
+  occurrence?: number;
+  bar?: number;
+  beat?: number;
 };
 
 export type ArrangementSection = {
@@ -27,6 +34,10 @@ export type ArrangementSection = {
   firstEnding?: ChordOccurrence[];
   secondEnding?: ChordOccurrence[];
   cue?: string;
+  lyrics?: string;
+  /** Bounded original ChordPro line, retained for spacing-preserving export. */
+  chordProSource?: string;
+  chordPositions?: Array<{ line: number; column: number; occurrence: number; bar: number; beat: number; symbol: string }>;
 };
 
 export type ChordChartArrangement = {
@@ -81,7 +92,16 @@ const normalizeOccurrence = (value: unknown, index: number, defaultBeats: number
   if (!chord) return null;
   const beats = Math.max(0.125, Math.min(64, finite(candidate.beats ?? candidate.durationBeats ?? candidate.duration, defaultBeats)));
   const ending = candidate.ending === "first" || candidate.ending === "second" ? candidate.ending : "none";
-  return { id: text(candidate.id, `occ-${index + 1}`, 80), chord, beats, held: Boolean(candidate.held), cue: text(candidate.cue), ending };
+  const result: ChordOccurrence = { id: text(candidate.id, `occ-${index + 1}`, 80), chord, beats, held: Boolean(candidate.held), cue: text(candidate.cue), ending };
+  const lyricBefore = text(candidate.lyricBefore, "", 240), lyricAfter = text(candidate.lyricAfter, "", 240);
+  if (lyricBefore) result.lyricBefore = lyricBefore;
+  if (lyricAfter) result.lyricAfter = lyricAfter;
+  const boundedNumber = (value: unknown, minimum: number, maximum: number) => Number.isFinite(Number(value)) ? Math.max(minimum, Math.min(maximum, Number(value))) : null;
+  for (const [key, minimum, maximum] of [["line", 1, 2000], ["column", 1, 2000], ["occurrence", 1, 10000], ["bar", 1, 10000], ["beat", 1, 64]] as const) {
+    const number = boundedNumber(candidate[key], minimum, maximum);
+    if (number !== null) result[key] = key === "beat" ? number : Math.round(number);
+  }
+  return result;
 };
 
 const normalizeSection = (value: unknown, index: number, defaultBpm = 80): ArrangementSection | null => {
@@ -98,11 +118,17 @@ const normalizeSection = (value: unknown, index: number, defaultBpm = 80): Arran
     defaultBeats,
   ) ?? []).slice(0, MAX_OCCURRENCES);
   const ending = (key: "firstEnding" | "secondEnding") => Array.isArray(candidate[key]) ? candidate[key].flatMap((entry, endingIndex) => normalizeOccurrence(entry, endingIndex, defaultBeats) ?? []).slice(0, 32) : undefined;
+  const chordPositions = Array.isArray(candidate.chordPositions) ? candidate.chordPositions.slice(0, 32).flatMap((raw) => {
+    if (!raw || typeof raw !== "object") return [];
+    const item = raw as Partial<{ line: number; column: number; occurrence: number; bar: number; beat: number; symbol: string }>;
+    if (typeof item.symbol !== "string" || !item.symbol.trim()) return [];
+    return [{ line: Math.max(1, Math.min(2000, Math.round(Number(item.line) || 1))), column: Math.max(1, Math.min(2000, Math.round(Number(item.column) || 1))), occurrence: Math.max(1, Math.min(10000, Math.round(Number(item.occurrence) || 1))), bar: Math.max(1, Math.min(10000, Math.round(Number(item.bar) || 1))), beat: Math.max(1, Math.min(64, Number(item.beat) || 1)), symbol: text(item.symbol, "", 40) }];
+  }) : undefined;
   return {
     id: text(candidate.id, `section-${index + 1}`, 80), title, meter,
     bpm: Math.max(30, Math.min(300, Math.round(finite(candidate.bpm, defaultBpm)))),
     repeats: Math.max(1, Math.min(MAX_REPEATS, Math.round(finite(candidate.repeats, 1)))), occurrences,
-    firstEnding: ending("firstEnding"), secondEnding: ending("secondEnding"), cue: text(candidate.cue),
+    firstEnding: ending("firstEnding"), secondEnding: ending("secondEnding"), cue: text(candidate.cue), lyrics: text(candidate.lyrics, "", 4_000) || undefined, chordProSource: text(candidate.chordProSource, "", 1_000) || undefined, chordPositions,
   };
 };
 

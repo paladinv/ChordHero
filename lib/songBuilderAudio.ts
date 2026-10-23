@@ -9,7 +9,7 @@ export type SongBuilderAudio = {
   prepare: (midiNotes: number[], percussion?: boolean, instruments?: SongInstrument[]) => Promise<void>;
   play: (midi: number, when: number, duration: number, instrument: SongInstrument, accent?: boolean, track?: SongCompositionTrack, technique?: SongCompositionEvent["technique"], expression?: SongCompositionEvent & { targetMidi?: number }) => void;
   click: (when: number, accent?: boolean) => void;
-  updateMix: (tracks: SongCompositionTrack[]) => void;
+  updateMix: (tracks: SongCompositionTrack[], atTime?: number) => void;
   stop: () => void;
   close: () => void;
 };
@@ -100,18 +100,18 @@ export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<Son
 
   return {
     context,
-    updateMix(tracks) {
+    updateMix(tracks, atTime = context.currentTime) {
       const solo = tracks.some((track) => track.solo);
       for (const track of tracks) {
         const existing = mixers.has(track.id);
         const bus = mixerFor(track);
         const value = track.muted || solo && !track.solo ? 0 : track.volume ?? 1;
-        if(existing) bus.volume.gain.setTargetAtTime(value, context.currentTime, 0.015);
-        else bus.volume.gain.setValueAtTime(value, context.currentTime);
-        bus.panner.pan.setTargetAtTime(track.pan ?? 0, context.currentTime, 0.015);
+        if(existing) bus.volume.gain.setTargetAtTime(value, atTime, 0.015);
+        else bus.volume.gain.setValueAtTime(value, atTime);
+        bus.panner.pan.setTargetAtTime(track.pan ?? 0, atTime, 0.015);
         const wet = Math.max(0, Math.min(.28, (track.reverb ?? 0) * .28));
-        if (existing) bus.reverb.gain.setTargetAtTime(wet, context.currentTime, .025);
-        else bus.reverb.gain.setValueAtTime(wet, context.currentTime);
+        if (existing) bus.reverb.gain.setTargetAtTime(wet, atTime, .025);
+        else bus.reverb.gain.setValueAtTime(wet, atTime);
       }
     },
     async prepare(midiNotes, percussion = false, instruments) {
@@ -128,11 +128,12 @@ export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<Son
       const start = Math.max(context.currentTime, when);
       const end = start + Math.max(0.09, Math.min(64, technique === "palm-mute" ? duration * 0.35 : expression?.articulation === "staccato" ? duration * 0.5 : duration));
       const sampleMidi = sampleFor(midi);
-      const buffer = instrument === "bass" || instrument === "piano" || instrument === "vocals" ? null : buffers.get(sampleMidi);
+      const synthesized = ["synth", "electric", "organ", "bell"].includes(track?.sound ?? "");
+      const buffer = instrument === "bass" || instrument === "piano" || instrument === "vocals" || synthesized ? null : buffers.get(sampleMidi);
       const gain = context.createGain();
       const filter = context.createBiquadFilter();
       filter.type = instrument === "vocals" ? "bandpass" : "lowpass";
-      filter.frequency.setValueAtTime(track?.sound === "warm" ? 1800 : track?.sound === "bright" ? 10000 : instrument === "bass" ? 620 : instrument === "ukulele" ? 7600 : instrument === "vocals" ? 1450 : 5400, start);
+      filter.frequency.setValueAtTime(track?.sound === "warm" ? 1800 : track?.sound === "bright" || track?.sound === "bell" ? 10000 : track?.sound === "electric" ? 3600 : instrument === "bass" ? 620 : instrument === "ukulele" ? 7600 : instrument === "vocals" ? 1450 : 5400, start);
       gain.gain.setValueAtTime(0.0001, start);
       const dynamics = { pp: .3, p: .45, mp: .6, mf: .75, f: .9, ff: 1 };
       const intensity = (expression?.velocity ?? .75) / .75 * (expression?.dynamic ? dynamics[expression.dynamic] : 1);
@@ -145,7 +146,7 @@ export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<Son
       else gain.gain.setTargetAtTime(0.0001, instrument === "piano" ? Math.min(end, start + 0.13) : Math.max(start + 0.025, end - 0.12), instrument === "piano" ? 0.22 : 0.045);
       filter.connect(gain);
       if (track) gain.connect(mixerFor(track).volume); else gain.connect(context.destination);
-      if (buffer && track?.sound !== "synth") {
+      if (buffer) {
         const source = context.createBufferSource();
         source.buffer = buffer;
         source.playbackRate.setValueAtTime(2 ** ((midi - sampleMidi) / 12), start);
@@ -157,7 +158,7 @@ export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<Son
         source.stop(end + 0.2);
       } else {
         const source = context.createOscillator();
-        source.type = instrument === "vocals" || instrument === "bass" ? "sawtooth" : instrument === "piano" ? "triangle" : "triangle";
+        source.type = track?.sound === "electric" || instrument === "vocals" || instrument === "bass" ? "sawtooth" : track?.sound === "organ" ? "square" : track?.sound === "bell" ? "sine" : "triangle";
         source.frequency.setValueAtTime(440 * 2 ** ((midi - 69) / 12), start);
         if (technique === "bend" || technique === "slide" || legato) source.frequency.exponentialRampToValueAtTime(440 * 2 ** ((midi - 69 + shift) / 12), start + Math.min(0.25, duration / 2));
         if (technique === "vibrato") { const lfo = context.createOscillator(); const depth = context.createGain(); lfo.frequency.value = 5; depth.gain.value = 18; lfo.connect(depth); depth.connect(source.detune); trackSource(lfo); lfo.start(start); lfo.stop(end); }
@@ -179,14 +180,14 @@ export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<Son
           overtone.start(start);
           overtone.stop(end + 0.03);
         }
-        if (instrument === "piano") {
+        if (instrument === "piano" || track?.sound === "bell") {
           const overtone = context.createOscillator();
           const overtoneGain = context.createGain();
           overtone.type = "triangle";
           overtone.frequency.setValueAtTime(440 * 2 ** ((midi - 69) / 12) * 2.01, start);
           overtoneGain.gain.setValueAtTime(0.0001, start);
           overtoneGain.gain.exponentialRampToValueAtTime(0.045 * intensity, start + 0.012);
-          overtoneGain.gain.exponentialRampToValueAtTime(0.0001, Math.max(start + 0.02, Math.min(end, start + 0.65)));
+          overtoneGain.gain.exponentialRampToValueAtTime(0.0001, Math.max(start + 0.02, Math.min(end, start + (track?.sound === "bell" ? .95 : .65))));
           overtone.connect(overtoneGain);
           overtoneGain.connect(track ? mixerFor(track).volume : context.destination);
           trackSource(overtone);

@@ -1,4 +1,4 @@
-import type { LibrarySong, SongSection, SongSectionBookmark } from "./songLibrary";
+import type { LibrarySong, SongCompositionMeasure, SongSection, SongSectionBookmark } from "./songLibrary";
 
 const PITCH: Record<string, number> = { C: 0, "B#": 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, Fb: 4, "E#": 5, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11, Cb: 11 };
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
@@ -90,13 +90,21 @@ export function songSecondsAtBookmark(song: LibrarySong, bookmark: SongSectionBo
 /** Deterministic content checks. These flag review items; they never rewrite a song. */
 export function auditSongArrangement(song: LibrarySong): string[] {
   const issues: string[] = [];
+  if (!song.title.trim()) issues.push("Add a song title.");
+  if (!song.artist.trim()) issues.push("Add an artist or mark it as traditional.");
+  if (!/^[A-G](?:#|b)?(?:m|min|maj|major|minor)?$/i.test(song.key.trim())) issues.push("Review the key; use a note name such as C, F#, or Am.");
+  const [meterTop, meterBottom, ...extraMeter] = song.timeSignature.split("/").map(Number);
+  if (extraMeter.length || !Number.isInteger(meterTop) || meterTop < 1 || meterTop > 16 || ![2, 4, 8, 16].includes(meterBottom)) issues.push("Review the time signature; use a valid meter such as 4/4 or 6/8.");
+  if (!Number.isFinite(song.bpm) || song.bpm < 30 || song.bpm > 240) issues.push("Review the tempo; practice tempo must be between 30 and 240 BPM.");
   const sections = song.sections ?? [];
   if (!sections.length) issues.push("Add at least one named section.");
+  else if (sections.some((section) => !section.title.trim())) issues.push("One or more sections are missing a name.");
   const ids = sections.map((section) => section.id);
   if (new Set(ids).size !== ids.length) issues.push("Section IDs repeat; bookmarks may point to the wrong section.");
   sections.forEach((section) => {
     const meaningful = section.blocks.some((block) => Boolean(block.text?.trim() || block.lines?.some((line) => line.trim()) || block.chords?.some((chord) => chord.trim())));
     if (!meaningful) issues.push(`${section.title}: section has no lyric, chord, tab, or note content.`);
+    if (section.blocks.some((block) => block.type === "tab" && (!block.lines?.length && !block.text?.trim() || (block.lines ?? [block.text ?? ""]).some((line) => line.length > 500 || /\b(?:25|[3-9]\d|\d{3,})\b/.test(line))))) issues.push(`${section.title}: review tab formatting or fret numbers; empty lines, very long lines, and frets above 24 are flagged.`);
     const chords = section.blocks.flatMap((block) => block.chords ?? (block.type === "chords" ? block.text?.split(/[\s|]+/) ?? [] : []));
     if (chords.some((chord) => !/^[A-G](?:#|b)?(?:(?:maj|min|m|dim|aug|sus|add|no|omit)?[0-9+#b°()]*)?(?:\/[A-G](?:#|b)?)?$/.test(chord.trim()))) issues.push(`${section.title}: review a chord symbol the validator could not recognize.`);
   });
@@ -107,9 +115,56 @@ export function auditSongArrangement(song: LibrarySong): string[] {
     if (!sections.some((item) => item.id === section.id)) issues.push(`${section.title}: composition section is not linked to a song section.`);
   });
   if (!song.variations.length) issues.push("Add at least one practice variation.");
+  const variationIds = song.variations.map((variation) => variation.id);
+  if (new Set(variationIds).size !== variationIds.length) issues.push("Practice variation IDs repeat; selection may open the wrong arrangement.");
+  for (const variation of song.variations) {
+    if (!/^[A-G](?:#|b)?(?:m|min|maj|major|minor)?$/i.test(variation.key.trim())) issues.push(`${variation.name}: review the variation key.`);
+    const [top, bottom, ...extra] = variation.timeSignature.split("/").map(Number);
+    if (extra.length || !Number.isInteger(top) || top < 1 || top > 16 || ![2, 4, 8, 16].includes(bottom)) issues.push(`${variation.name}: review the variation time signature.`);
+    if (!Number.isFinite(variation.bpm) || variation.bpm < 30 || variation.bpm > 240) issues.push(`${variation.name}: review the tempo; use 30–240 BPM.`);
+    if (!Number.isInteger(variation.capo) || variation.capo < 0 || variation.capo > 12) issues.push(`${variation.name}: capo must be between 0 and 12.`);
+  }
   const variationKeys = song.variations.map((variation) => `${variation.technique}:${variation.key}:${variation.timeSignature}:${variation.bpm}`);
   if (new Set(variationKeys).size < variationKeys.length) issues.push("Two variations share the same technique, key, meter, and tempo metadata.");
   return issues;
+}
+
+export type ScoreFollowerMeasure = { id: string; number: number; beats: number; chords: string[]; chordEvents: Array<{ chord: string; startBeat: number }>; lyrics: string[]; approximate: boolean };
+
+/** Build a small, bounded score-following view from composition measures or an explicitly approximate chord sequence. */
+export function buildScoreFollowerMeasures(song: LibrarySong, sectionId: string): ScoreFollowerMeasure[] {
+  const section = song.sections.find((item) => item.id === sectionId);
+  if (!section) return [];
+  const compositionSection = song.composition?.sections.find((item) => item.id === sectionId);
+  const composition = song.composition;
+  if (composition && compositionSection) {
+    const tracks = composition.tracks.filter((track) => !track.muted && track.instrument !== "vocals");
+    const measuresByTrack = compositionSection.measuresByTrack;
+    const baseCount = Math.max(0, ...tracks.map((track) => measuresByTrack[track.id]?.length ?? 0));
+    const count = Math.min(128, baseCount * Math.max(1, compositionSection.repeats || 1));
+    const beatCount = (measure: SongCompositionMeasure | undefined) => Math.max(1, Math.min(16, Math.round(measure?.beats || Number(compositionSection.timeSignature?.split("/")[0]) || Number(composition.timeSignature.split("/")[0]) || 4)));
+    return Array.from({ length: count }, (_, index) => {
+      const measureIndex = baseCount ? index % baseCount : index;
+      const measures = tracks.flatMap((track) => measuresByTrack[track.id]?.[measureIndex] ? [measuresByTrack[track.id][measureIndex]] : []);
+      const events = measures.flatMap((measure) => measure.events).sort((left, right) => left.startBeat - right.startBeat);
+      const chordEvents = [...new Map(events.flatMap((event) => event.kind === "chord" && event.chord ? [[`${event.chord}:${event.startBeat}`, { chord: event.chord, startBeat: event.startBeat }] as const] : [])).values()];
+      return {
+        id: `${sectionId}-${index + 1}`,
+        number: index + 1,
+        beats: beatCount(measures[0]),
+        chords: [...new Set(chordEvents.map((event) => event.chord))],
+        chordEvents,
+        lyrics: events.flatMap((event) => event.lyric?.trim() ? [event.lyric.trim()] : []).slice(0, 12),
+        approximate: false,
+      };
+    });
+  }
+  const chordBlock = section.blocks.find((block) => block.type === "chords");
+  const chords = (chordBlock?.chords ?? chordBlock?.text?.split(/[\s|]+/) ?? []).map((chord) => chord.trim()).filter(Boolean).slice(0, 128);
+  const lyrics = section.blocks.filter((block) => block.type === "lyrics").flatMap((block) => block.lines ?? block.text?.split(/\r?\n/) ?? []).map((line) => line.trim()).filter(Boolean);
+  const count = Math.max(chords.length, lyrics.length, 1);
+  const beatCount = Math.max(1, Math.min(16, Number(song.timeSignature.split("/")[0]) || 4));
+  return Array.from({ length: Math.min(128, count) }, (_, index) => ({ id: `${sectionId}-${index + 1}`, number: index + 1, beats: beatCount, chords: chords[index] ? [chords[index]] : [], chordEvents: chords[index] ? [{ chord: chords[index], startBeat: 0 }] : [], lyrics: lyrics[index] ? [lyrics[index]] : [], approximate: true }));
 }
 
 export type RecallPrompt = { sectionId: string; sectionTitle: string; question: string; answer: string };

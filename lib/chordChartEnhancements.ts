@@ -5,6 +5,8 @@ export type VoicingOptimization = {
   score: number;
   explanation: string;
 };
+export type VoicingPreferenceWeights = { handMovement: number; bassMotion: number; easyShape: number; openStrings: number };
+export const DEFAULT_VOICING_WEIGHTS: VoicingPreferenceWeights = { handMovement: 2, bassMotion: 0, easyShape: 0, openStrings: 0 };
 
 const fretMovement = (from: ChordLibraryItem, to: ChordLibraryItem) =>
   from.chord.frets.reduce((total, fret, index) => {
@@ -19,28 +21,51 @@ const retainedFingerBonus = (from: ChordLibraryItem, to: ChordLibraryItem) =>
     return total + (fret >= 0 && fret === next && finger && finger === to.chord.fingers?.[index] ? 2 : 0);
   }, 0);
 
+const shapeDifficulty = (entry: ChordLibraryItem) => {
+  const fretted = entry.chord.frets.filter((fret) => fret > 0);
+  const span = fretted.length ? Math.max(...fretted) - Math.min(...fretted) : 0;
+  return span * 2 + (entry.chord.barre ? 3 : 0) + (entry.difficultyTags.includes("stretch") ? 3 : 0) + (entry.difficultyTags.includes("beginner") ? -1 : 0);
+};
+const lowestSoundingMidi = (entry: ChordLibraryItem) => {
+  const standardOpenMidi = [40, 45, 50, 55, 59, 64];
+  const notes = entry.chord.frets.flatMap((fret, string) => Number.isInteger(fret) && fret >= 0 ? [standardOpenMidi[string] + fret] : []);
+  return notes.length ? Math.min(...notes) : null;
+};
+
 /** Bounded dynamic-programming optimizer. Candidates are grouped by chord identity and capped. */
 export function optimizeChordProgression(
   progression: readonly ChordLibraryItem[],
   candidatesByIdentity: ReadonlyMap<string, readonly ChordLibraryItem[]>,
   maxCandidates = 8,
+  preferences: Partial<VoicingPreferenceWeights> = {},
 ): VoicingOptimization {
+  const weights = { ...DEFAULT_VOICING_WEIGHTS, ...preferences };
+  for (const key of Object.keys(weights) as Array<keyof VoicingPreferenceWeights>) weights[key] = Math.max(0, Math.min(10, Number.isFinite(weights[key]) ? weights[key] : DEFAULT_VOICING_WEIGHTS[key]));
   if (!progression.length) return { entries: [], score: 0, explanation: "Add at least one progression chord to optimize voicings." };
   const paths: Array<{ entries: ChordLibraryItem[]; score: number }> = [{ entries: [], score: 0 }];
   progression.forEach((requested, index) => {
-    const candidates = (candidatesByIdentity.get(`${requested.root}:${requested.quality}`) ?? [requested]).slice(0, maxCandidates);
+    // Callers historically supplied letter-name keys, while the chart page's
+    // identity helper groups by normalized pitch class. Support both forms so
+    // the bounded search actually considers alternate voicings in either API.
+    const identityKey = `${requested.root}:${requested.quality}`;
+    const pitchClassKey = `${NOTE_INDEX[requested.root]}:${requested.quality}`;
+    const candidates = (candidatesByIdentity.get(identityKey) ?? candidatesByIdentity.get(pitchClassKey) ?? [requested]).slice(0, maxCandidates);
     const next: Array<{ entries: ChordLibraryItem[]; score: number }> = [];
     paths.forEach((path) => candidates.forEach((candidate) => {
       const previous = path.entries[path.entries.length - 1];
-      const transition = previous ? fretMovement(previous, candidate) * 2 - retainedFingerBonus(previous, candidate) : 0;
-      next.push({ entries: [...path.entries, candidate], score: path.score + transition });
+      const previousBass = previous ? lowestSoundingMidi(previous) : null;
+      const nextBass = lowestSoundingMidi(candidate);
+      const bassMotion = previousBass !== null && nextBass !== null ? Math.abs(previousBass - nextBass) : 0;
+      const transition = previous ? fretMovement(previous, candidate) * weights.handMovement - retainedFingerBonus(previous, candidate) + bassMotion * weights.bassMotion : 0;
+      const shapeCost = shapeDifficulty(candidate) * weights.easyShape - candidate.chord.frets.filter((fret) => fret === 0).length * weights.openStrings;
+      next.push({ entries: [...path.entries, candidate], score: path.score + transition + shapeCost });
     }));
     next.sort((a, b) => a.score - b.score || a.entries.map((item) => item.id).join().localeCompare(b.entries.map((item) => item.id).join()));
     paths.splice(0, paths.length, ...next.slice(0, maxCandidates));
     if (index === progression.length - 1 && !paths.length) return;
   });
   const best = paths[0] ?? { entries: [], score: 0 };
-  return { ...best, explanation: `Optimized ${best.entries.length} shapes by minimizing fret movement and rewarding retained fingers.` };
+  return { ...best, explanation: `Optimized ${best.entries.length} shapes using hand movement (${weights.handMovement}), bass motion (${weights.bassMotion}), shape ease (${weights.easyShape}), and open strings (${weights.openStrings}); retained fingers are rewarded.` };
 }
 
 const NOTE_INDEX: Record<string, number> = { C: 0, "B#": 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, Fb: 4, "E#": 5, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11, Cb: 11 };

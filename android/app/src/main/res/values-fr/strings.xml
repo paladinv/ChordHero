@@ -15,6 +15,7 @@
     <string name="all">Tout</string>
     <string name="anchor_from">Ancrage depuis</string>
     <string name="anchor_to">Ancrage vers</string>
+    <string name="appearance">Apparence</string>
     <string name="audio">Audio</string>
     <string name="backing_groove">Accompagnement local simple</string>
     <string name="barre_chords_only">Accords barrés uniquement</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">Programme quotidien</string>
     <string name="daily_plan_description">Planifiez accords, chansons et rythme.</string>
     <string name="daily_session_goal_label">Objectif quotidien</string>
+    <string name="dark">Sombre</string>
     <string name="day">Jour</string>
     <string name="default_tempo">Tempo par défaut</string>
     <string name="delete">Supprimer</string>
@@ -96,6 +98,7 @@
     <string name="library">Bibliothèque</string>
     <string name="library_description">Explorez les accords, enregistrez des positions et révisez.</string>
     <string name="license">Licence :</string>
+    <string name="light">Clair</string>
     <string name="listening">Écoute…</string>
     <string name="load_warmup">Charger un échauffement d’une minute</string>
     <string name="loading">Chargement…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Personnalisez Chord Hero</string>
     <string name="manual_non_timed">Manuel / sans chronomètre</string>
     <string name="mark_clean">Marquer comme réussi</string>
+    <string name="menu">Menu</string>
     <string name="micro_goal">Micro-objectif : garder un doigt commun posé 3 fois</string>
     <string name="minutes">minutes</string>
     <string name="missed">Manqué</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">Repère de grattage</string>
     <string name="strumming_description">Construisez un rythme détendu et régulier avec des coups vers le bas et le haut, des accents et des silences.</string>
     <string name="surprise_me">Surprenez-moi</string>
+    <string name="system">Système</string>
     <string name="technique">Technique</string>
     <string name="technique_click">Clic de technique</string>
     <string name="tempo">Tempo</string>
     <string name="to">À</string>
+    <string name="today">Aujourd’hui</string>
     <string name="today_practice_unfinished">La séance du jour n’est pas terminée.</string>
     <string name="too_fast">Trop rapide</string>
+    <string name="tools">Outils</string>
     <string name="trainer">Entraîneur</string>
     <string name="trainer_description">Enchaînez dix changements d’accords en temps limité.</string>
     <string name="trainer_intro">Créez une manche adaptative, évaluez honnêtement chaque changement et transformez chaque erreur en exercice utile.</string>

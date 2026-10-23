@@ -15,6 +15,7 @@
     <string name="all">Semua</string>
     <string name="anchor_from">Jangkar dari</string>
     <string name="anchor_to">Jangkar ke</string>
+    <string name="appearance">Tampilan</string>
     <string name="audio">Audio</string>
     <string name="backing_groove">Iringan lokal sederhana</string>
     <string name="barre_chords_only">Hanya akor barre</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">Rencana harian</string>
     <string name="daily_plan_description">Rencanakan latihan akor, lagu, dan ritme.</string>
     <string name="daily_session_goal_label">Target sesi harian</string>
+    <string name="dark">Gelap</string>
     <string name="day">Hari</string>
     <string name="default_tempo">Tempo default</string>
     <string name="delete">Hapus</string>
@@ -96,6 +98,7 @@
     <string name="library">Pustaka</string>
     <string name="library_description">Jelajahi akor, simpan bentuk, dan ulangi.</string>
     <string name="license">Lisensi:</string>
+    <string name="light">Terang</string>
     <string name="listening">Mendengarkan…</string>
     <string name="load_warmup">Muat pemanasan 1 menit</string>
     <string name="loading">Memuat…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Sesuaikan Chord Hero</string>
     <string name="manual_non_timed">Manual / tanpa batas waktu</string>
     <string name="mark_clean">Tandai bersih</string>
+    <string name="menu">Menu</string>
     <string name="micro_goal">Target mikro: tahan satu jari bersama 3 kali</string>
     <string name="minutes">menit</string>
     <string name="missed">Terlewat</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">Petunjuk genjrengan</string>
     <string name="strumming_description">Bangun groove santai dan merata dengan genjrengan turun-naik, aksen, dan mute.</string>
     <string name="surprise_me">Beri saya kejutan</string>
+    <string name="system">Sistem</string>
     <string name="technique">Teknik</string>
     <string name="technique_click">Klik teknik</string>
     <string name="tempo">Tempo</string>
     <string name="to">Ke</string>
+    <string name="today">Hari ini</string>
     <string name="today_practice_unfinished">Latihan hari ini belum selesai.</string>
     <string name="too_fast">Terlalu cepat</string>
+    <string name="tools">Alat</string>
     <string name="trainer">Pelatih</string>
     <string name="trainer_description">Latih sepuluh perpindahan akor dalam ronde berwaktu.</string>
     <string name="trainer_intro">Buat ronde adaptif, nilai setiap perpindahan dengan jujur, dan jadikan setiap kesalahan sebagai latihan berguna berikutnya.</string>

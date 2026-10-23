@@ -86,12 +86,17 @@ export function mergeDuplicateSongs(state: SongLibraryState, keep: LibrarySong, 
   if (next.resumePoint) next.resumePoint = { ...next.resumePoint, songId: id(next.resumePoint.songId) };
   next.appliedTranspositions = { ...next.appliedTranspositions }; delete next.appliedTranspositions[remove.id];
   next.adaptiveOverrides = { ...next.adaptiveOverrides }; delete next.adaptiveOverrides[remove.id];
+  next.songAliases = { ...(state.songAliases ?? {}), [keep.id]: [...new Set([...(state.songAliases?.[keep.id] ?? []), ...(state.songAliases?.[remove.id] ?? [])])].slice(0, 32) };
+  delete next.songAliases[remove.id];
+  const movedProvenance = Object.fromEntries(Object.entries(state.sectionProvenance ?? {}).flatMap(([key, value]) => key.startsWith(`${remove.id}:`) ? [[`${keep.id}:${key.slice(remove.id.length + 1)}`, value]] : []));
+  next.sectionProvenance = { ...movedProvenance, ...(state.sectionProvenance ?? {}) };
+  for (const key of Object.keys(next.sectionProvenance)) if (key.startsWith(`${remove.id}:`)) delete next.sectionProvenance[key];
   return next;
 }
 export function inspectBackup(input: unknown): string[] {
   if (!input || typeof input !== "object") return ["Backup must be an object."];
   const b = input as Partial<SongLibraryState>; const issues: string[] = [];
-  if (!Number.isInteger(b.version) || Number(b.version) < 1 || Number(b.version) > 11) issues.push("Unsupported backup version.");
+  if (!Number.isInteger(b.version) || Number(b.version) < 1 || Number(b.version) > 13) issues.push("Unsupported backup version.");
   if (!Array.isArray(b.songs) || !Array.isArray(b.collections)) return [...issues, "Missing songs or collections."];
   const ids = new Set(b.songs.map(s => s.id)); if (ids.size !== b.songs.length) issues.push("Duplicate song IDs.");
   if (b.songs.some(s => !s.id || !s.title || !Array.isArray(s.sections) || !Array.isArray(s.variations))) issues.push("Incomplete song records.");
@@ -99,7 +104,7 @@ export function inspectBackup(input: unknown): string[] {
   return issues;
 }
 
-const BACKUP_FIELDS = new Set(["version", "libraryCare", "collections", "songs", "archivedSongIds", "favorites", "recentSongIds", "practiceProgress", "practiceQueues", "preferences", "queueHistory", "resumePoint", "weeklyGoal", "recordings", "sourceHealth", "accountSync", "sharedAccess", "resourceAccess", "practiceSessions", "annotations", "setlists", "comments", "appliedTranspositions", "adaptiveOverrides", "videoReferences", "practicePaths", "scheduledItems", "pendingSyncOps", "readinessHistory", "drafts", "journalEntries", "assignments", "assignmentComments", "tempoRamps", "rehearsalChecklists", "checklistProgress", "transitionGoals", "songFamilies", "sectionBookmarks", "recallAttempts", "backingTracks", "voicingPreferences", "equipmentNotes", "recordingTargets", "auditionSessions", "rehearsalRoles", "rehearsalAssignments", "rehearsalEvents", "arrangementSnapshots", "stageCues", "referenceLinks", "concertOverrides", "practicePresets"]);
+const BACKUP_FIELDS = new Set(["version", "libraryCare", "collections", "songs", "archivedSongIds", "favorites", "recentSongIds", "practiceProgress", "practiceQueues", "preferences", "queueHistory", "resumePoint", "weeklyGoal", "recordings", "sourceHealth", "accountSync", "sharedAccess", "resourceAccess", "practiceSessions", "annotations", "setlists", "comments", "appliedTranspositions", "adaptiveOverrides", "videoReferences", "practicePaths", "scheduledItems", "pendingSyncOps", "readinessHistory", "drafts", "journalEntries", "assignments", "assignmentComments", "tempoRamps", "rehearsalChecklists", "checklistProgress", "transitionGoals", "songFamilies", "sectionBookmarks", "recallAttempts", "backingTracks", "voicingPreferences", "equipmentNotes", "recordingTargets", "auditionSessions", "rehearsalRoles", "rehearsalAssignments", "rehearsalEvents", "arrangementSnapshots", "stageCues", "referenceLinks", "concertOverrides", "practicePresets", "savedSearches", "songAliases", "sectionProvenance"]);
 const PREFERENCE_FIELDS = new Set(["largePrint", "handsFree", "simplifyMode", "benchmarkOptIn", "localRole", "stage", "playabilityProfile", "chordSpelling", "previewMuted", "voiceCommandsEnabled", "learningToolsTourCompleted", "songDisplays", "familiarChords", "dashboardCards", "onboarding"]);
 
 /** Return a bounded compatibility summary before a backup is normalized or merged. */
@@ -175,6 +180,8 @@ export function mergeRestoredLibrary(current: SongLibraryState, restored: SongLi
   result.recentSongIds = [...new Set([...current.recentSongIds, ...restored.recentSongIds])].slice(0, 12);
   result.appliedTranspositions = { ...restored.appliedTranspositions, ...current.appliedTranspositions };
   result.adaptiveOverrides = { ...restored.adaptiveOverrides, ...current.adaptiveOverrides };
+  result.songAliases = Object.fromEntries([...new Set([...Object.keys(restored.songAliases ?? {}), ...Object.keys(current.songAliases ?? {})])].map((songId) => [songId, [...new Set([...(restored.songAliases?.[songId] ?? []), ...(current.songAliases?.[songId] ?? [])])].slice(0, 32)]));
+  result.sectionProvenance = { ...(restored.sectionProvenance ?? {}), ...(current.sectionProvenance ?? {}) };
   const currentCare = normalizeLibraryCare(current.libraryCare); const restoredCare = normalizeLibraryCare(restored.libraryCare);
   const mergeCareList = <T,>(left:T[],right:T[],keyOf:(item:T)=>string) => { const values=new Map<string,T>();for(const item of left)values.set(keyOf(item),item);for(const item of right)values.set(keyOf(item),item);return [...values.values()]; };
   result.libraryCare = normalizeLibraryCare({
@@ -187,7 +194,12 @@ export function mergeRestoredLibrary(current: SongLibraryState, restored: SongLi
   return result;
 }
 export function libraryHealth(songs: LibrarySong[], knownChords: Set<string>, now = Date.now()) {
-  return songs.map(s => ({ songId: s.id, title: s.title, issues: [s.origin === "imported" && !s.sourceUrl ? "Missing source link" : "", !s.sections.some(sec => sec.blocks.some(b => b.type === "lyrics" && b.text?.trim())) ? "No lyrics" : "", s.sections.some(sec => sec.blocks.some(b => b.chords?.some(c => !knownChords.has(c)))) ? "Unresolved chord" : "", s.updatedAt && now - Date.parse(s.updatedAt) > 180 * 86400000 ? "Arrangement needs review" : ""].filter(Boolean) })).filter(s => s.issues.length);
+  return songs.map(s => {
+    const chordBlocks = s.sections.flatMap((section) => section.blocks.flatMap((block) => block.chords ?? (block.type === "chords" ? block.text?.split(/[\s|]+/) ?? [] : [])));
+    const compositionChords = s.composition?.sections.flatMap((section) => Object.values(section.measuresByTrack).flatMap((measures) => measures.flatMap((measure) => measure.events.flatMap((event) => event.kind === "chord" && event.chord ? [event.chord] : [])))) ?? [];
+    const chords = [...chordBlocks, ...compositionChords].map((chord) => chord.trim()).filter(Boolean);
+    return { songId: s.id, title: s.title, issues: [s.origin === "imported" && !s.sourceUrl ? "Missing source link" : "", !s.sections.some(sec => sec.blocks.some(b => b.type === "lyrics" && Boolean(b.text?.trim() || b.lines?.some((line) => line.trim())))) ? "No lyrics" : "", chords.some((chord) => !knownChords.has(chord)) ? "Unresolved chord" : "", s.updatedAt && now - Date.parse(s.updatedAt) > 180 * 86400000 ? "Arrangement needs review" : ""].filter(Boolean) };
+  }).filter(s => s.issues.length);
 }
 const KEYS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 export function recommendKey(song: LibrarySong, neighbor?: LibrarySong) { const target = neighbor?.key ?? song.key; const original = KEYS.indexOf(song.key); const dest = KEYS.indexOf(target); const capo = original < 0 || dest < 0 ? song.variations[0]?.capo ?? 0 : (dest - original + 12) % 12; return { key: target, capo, semitones: original < 0 || dest < 0 ? 0 : dest - original }; }

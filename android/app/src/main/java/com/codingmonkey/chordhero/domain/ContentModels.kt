@@ -147,11 +147,23 @@ data class SongDefinition(
     val tags: List<String>,
     val sections: List<SongSection>,
     val variations: List<SongVariation>,
+    val rights: SongRightsMetadata? = null,
+    val origin: String? = null,
+    val sourceUrl: String? = null,
+    val notes: String? = null,
 ) {
     val chords: List<String> get() = sections.flatMap { section -> section.blocks.filter { it.type == SongBlockType.CHORDS }.flatMap { it.chords.orEmpty() } }
     val strumPattern: String get() = variations.firstOrNull()?.pattern ?: "D - D -"
     val strumFeel: String get() = variations.firstOrNull()?.feel ?: "Practice the changes slowly."
 }
+
+@Serializable
+data class SongRightsMetadata(
+    val status: String = "unknown",
+    val evidence: String? = null,
+    val provider: String? = null,
+    val verifiedAt: String? = null,
+)
 
 @Serializable
 data class SongSection(val id: String, val title: String, val blocks: List<SongBlock>)

@@ -15,6 +15,7 @@
     <string name="all">سب</string>
     <string name="anchor_from">اینکر از</string>
     <string name="anchor_to">اینکر تک</string>
+    <string name="appearance">ظاہری شکل</string>
     <string name="audio">آڈیو</string>
     <string name="backing_groove">سادہ مقامی ساتھ</string>
     <string name="barre_chords_only">صرف بیری کورڈز</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">روزانہ منصوبہ</string>
     <string name="daily_plan_description">کورڈ، گانوں اور ردھم کی مشق کا منصوبہ بنائیں۔</string>
     <string name="daily_session_goal_label">روزانہ سیشن کا ہدف</string>
+    <string name="dark">گہرا</string>
     <string name="day">دن</string>
     <string name="default_tempo">طے شدہ رفتار</string>
     <string name="delete">حذف کریں</string>
@@ -96,6 +98,7 @@
     <string name="library">لائبریری</string>
     <string name="library_description">کورڈ دیکھیں، شکلیں محفوظ کریں اور دہرائیں۔</string>
     <string name="license">لائسنس:</string>
+    <string name="light">ہلکا</string>
     <string name="listening">سن رہا ہے…</string>
     <string name="load_warmup">ایک منٹ کا وارم اپ لوڈ کریں</string>
     <string name="loading">لوڈ ہو رہا ہے…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Chord Hero کو اپنی مرضی کا بنائیں</string>
     <string name="manual_non_timed">دستی / بغیر وقت</string>
     <string name="mark_clean">صاف نشان لگائیں</string>
+    <string name="menu">مینو</string>
     <string name="micro_goal">چھوٹا ہدف: مشترک انگلی کو 3 بار دبائے رکھیں</string>
     <string name="minutes">منٹ</string>
     <string name="missed">رہ گیا</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">اسٹرمنگ اشارہ</string>
     <string name="strumming_description">نیچے اور اوپر کی اسٹرمنگ، زور اور تاروں کو خاموش کر کے پُرسکون، یکساں ردھم بنائیں۔</string>
     <string name="surprise_me">مجھے حیران کریں</string>
+    <string name="system">سسٹم</string>
     <string name="technique">تکنیک</string>
     <string name="technique_click">تکنیک کلک</string>
     <string name="tempo">رفتار</string>
     <string name="to">تک</string>
+    <string name="today">آج</string>
     <string name="today_practice_unfinished">آج کی مشق مکمل نہیں ہوئی۔</string>
     <string name="too_fast">بہت تیز</string>
+    <string name="tools">اوزار</string>
     <string name="trainer">مشق</string>
     <string name="trainer_description">وقت والی مشقوں میں دس کورڈ تبدیلیاں کریں۔</string>
     <string name="trainer_intro">مطابقت پذیر راؤنڈ بنائیں، ہر تبدیلی کو دیانت داری سے جانچیں اور ہر غلطی کو اگلی مفید مشق میں بدلیں۔</string>

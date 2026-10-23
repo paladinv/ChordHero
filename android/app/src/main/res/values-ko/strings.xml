@@ -15,6 +15,7 @@
     <string name="all">전체</string>
     <string name="anchor_from">기준 시작</string>
     <string name="anchor_to">기준 끝</string>
+    <string name="appearance">모양</string>
     <string name="audio">오디오</string>
     <string name="backing_groove">간단한 로컬 반주</string>
     <string name="barre_chords_only">바레 코드만</string>
@@ -48,6 +49,7 @@
     <string name="daily_plan">일일 계획</string>
     <string name="daily_plan_description">코드, 곡, 리듬 연습을 계획하세요.</string>
     <string name="daily_session_goal_label">일일 세션 목표</string>
+    <string name="dark">다크</string>
     <string name="day">요일</string>
     <string name="default_tempo">기본 템포</string>
     <string name="delete">삭제</string>
@@ -96,6 +98,7 @@
     <string name="library">라이브러리</string>
     <string name="library_description">코드를 살펴보고 운지를 저장해 복습하세요.</string>
     <string name="license">라이선스:</string>
+    <string name="light">라이트</string>
     <string name="listening">듣는 중…</string>
     <string name="load_warmup">1분 워밍업 불러오기</string>
     <string name="loading">불러오는 중…</string>
@@ -105,6 +108,7 @@
     <string name="make_yours">Chord Hero 맞춤 설정</string>
     <string name="manual_non_timed">수동 / 시간 제한 없음</string>
     <string name="mark_clean">성공으로 표시</string>
+    <string name="menu">메뉴</string>
     <string name="micro_goal">작은 목표: 공통 손가락을 3번 누른 채 유지</string>
     <string name="minutes">분</string>
     <string name="missed">놓침</string>
@@ -189,12 +193,15 @@
     <string name="strumming_cue">스트로밍 신호</string>
     <string name="strumming_description">다운·업 스트로크, 악센트, 뮤트를 사용해 편안하고 고른 그루브를 만드세요.</string>
     <string name="surprise_me">깜짝 선택</string>
+    <string name="system">시스템</string>
     <string name="technique">기술</string>
     <string name="technique_click">기술 클릭</string>
     <string name="tempo">템포</string>
     <string name="to">끝</string>
+    <string name="today">오늘</string>
     <string name="today_practice_unfinished">오늘 연습이 아직 끝나지 않았습니다.</string>
     <string name="too_fast">너무 빠름</string>
+    <string name="tools">도구</string>
     <string name="trainer">트레이너</string>
     <string name="trainer_description">시간제 라운드에서 코드 전환 열 번을 연습하세요.</string>
     <string name="trainer_intro">적응형 라운드를 만들고 각 전환을 솔직하게 평가해 모든 실수를 다음 유용한 연습으로 바꾸세요.</string>

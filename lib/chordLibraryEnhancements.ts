@@ -2,6 +2,8 @@ import { CHORD_LIBRARY, type ChordLibraryItem } from "./chords";
 import { chordQuality, CHORD_QUALITIES } from "./chordQualities";
 import { validateSoundingHarmony } from "./chordLibraryWorkflow";
 import type { ChordLabTuning } from "./chordLab";
+import { scoreTransition } from "./harmony";
+import type { PersonalShapeRatings } from "./chordLibraryInsights";
 const LIBRARY_ID_SET = new Set(CHORD_LIBRARY.map(entry => entry.id));
 export type ChordCollection = { id: string; name: string; chordIds: string[]; updatedAt: string };
 
@@ -63,8 +65,42 @@ export function scoreVoicing(entry: ChordLibraryItem, handSpanCm: number, scaleL
   return { score, completeness, fingering, fretSpan, muting, transition, setup, span, reasons };
 }
 
+export type VoicingRankingPreference = "default" | "easier" | "coverage" | "lower" | "transition" | "personal";
+export type VoicingRankingContext = {
+  handSpanCm: number;
+  scaleLengthInches: number;
+  action: "low" | "medium" | "high";
+  tuningOffsets: readonly number[];
+  capo: number;
+  selected?: ChordLibraryItem | null;
+  personalRatings?: PersonalShapeRatings;
+};
+
+/** The default path intentionally returns the original array to preserve catalog order and avoid work. */
+export function rankVoicings(entries: readonly ChordLibraryItem[], preference: VoicingRankingPreference, context: VoicingRankingContext): readonly ChordLibraryItem[] {
+  if (preference === "default" || entries.length < 2) return entries;
+  const bounded = entries.slice(0, 1000).map((entry, index) => {
+    const transitionCost = context.selected && context.selected.id !== entry.id ? scoreTransition(context.selected.chord, entry.chord).score : 0;
+    const score = preference === "easier" || preference === "coverage"
+      ? scoreVoicing(entry, context.handSpanCm, context.scaleLengthInches, context.action, undefined, context.tuningOffsets, context.capo)
+      : null;
+    const positiveFrets = entry.chord.frets.filter(fret => fret > 0);
+    const lowerFret = positiveFrets.length ? Math.max(...positiveFrets) : 0;
+    const personalFit = context.personalRatings?.[entry.id];
+    const value = preference === "easier" ? score?.score ?? 0
+      : preference === "coverage" ? score?.completeness ?? -1
+        : preference === "lower" ? -lowerFret
+          : preference === "transition" ? -transitionCost
+            : personalFit === "comfortable" ? 3 : personalFit === "instrument-specific" ? 2 : personalFit === "awkward" ? 0 : 1;
+    return { entry, index, value };
+  }).sort((left, right) => right.value - left.value || left.index - right.index).map(row => row.entry);
+  return entries.length > bounded.length ? [...bounded, ...entries.slice(bounded.length)] : bounded;
+}
+
 const QUALITY_ROOTS = ["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"] as const;
 const INVERSION_DEGREES = ["root position","3rd in bass","5th in bass","7th in bass","other / slash bass"] as const;
+type CoverageValidationCounts = { pass: number; invalid: number; unverified: number };
+type CoverageDegreeCounts = CoverageValidationCounts & { total: number; validated: number };
 export function chordLibraryCoverage(entries: ChordLibraryItem[], tuning: ChordLabTuning, capo = 0) {
   const rows = entries.slice(0, 2000);
   const qualities = CHORD_QUALITIES.map(quality => quality.id);
@@ -73,16 +109,31 @@ export function chordLibraryCoverage(entries: ChordLibraryItem[], tuning: ChordL
     const rootPitch = pitchClassByRoot[root];
     const matches = rows.filter(entry => pitchClassByRoot[entry.root] === rootPitch && entry.quality === quality);
     const byDegree: Record<string, number> = Object.fromEntries(INVERSION_DEGREES.map(degree => [degree, 0]));
+    const validation: CoverageValidationCounts = { pass: 0, invalid: 0, unverified: 0 };
+    const byDegreeValidation: Record<string, CoverageDegreeCounts> = Object.fromEntries(INVERSION_DEGREES.map(degree => [degree, { total: 0, validated: 0, pass: 0, invalid: 0, unverified: 0 }]));
     for (const entry of matches) {
-      const validation = validateSoundingHarmony(entry, tuning, capo);
-      const bass = validation.bassPitch;
-      const interval = bass === null || bass === undefined ? -1 : (bass - rootPitch + 12) % 12;
+      const result = validateSoundingHarmony(entry, tuning, capo);
+      validation[result.status] += 1;
+      const bass = "bassPitch" in result ? result.bassPitch : entry.chord.frets.length === 6 && tuning.semitoneOffsets.length === 6
+        ? entry.chord.frets.reduce<number | null>((lowest, fret, string) => {
+            if (!Number.isInteger(fret) || fret < 0 || fret > 24) return lowest;
+            const midi = [40,45,50,55,59,64][string] + tuning.semitoneOffsets[string] + fret + capo;
+            return lowest === null || midi < lowest ? midi : lowest;
+          }, null)
+        : null;
+      const bassPitch = bass !== null && bass !== undefined && bass > 11 ? ((bass % 12) + 12) % 12 : bass;
+      const soundedRootPitch = ((rootPitch + capo) % 12 + 12) % 12;
+      const interval = bassPitch === null || bassPitch === undefined ? -1 : (bassPitch - soundedRootPitch + 12) % 12;
       const degree = interval === 0 ? "root position" : [3,4].includes(interval) ? "3rd in bass" : [6,7,8].includes(interval) ? "5th in bass" : [10,11].includes(interval) ? "7th in bass" : "other / slash bass";
       byDegree[degree] += 1;
+      byDegreeValidation[degree].total += 1;
+      byDegreeValidation[degree][result.status] += 1;
+      if (result.status === "pass") byDegreeValidation[degree].validated += 1;
     }
-    return { root, quality, count: matches.length, byDegree };
+    return { root, quality, count: matches.length, validation, byDegree, byDegreeValidation };
   }));
-  return { scanned: rows.length, roots: QUALITY_ROOTS.length, qualities, cells };
+  const qualityLabels = Object.fromEntries(CHORD_QUALITIES.map(quality => [quality.id, quality.label]));
+  return { scanned: rows.length, roots: QUALITY_ROOTS.length, qualities, qualityLabels, cells };
 }
 
 export function buildChordQualityReport(entries: ChordLibraryItem[], tuning: ChordLabTuning, capo = 0) {
