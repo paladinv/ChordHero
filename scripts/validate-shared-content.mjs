@@ -45,6 +45,8 @@ if (chords.levels.length !== 4) fail("Expected four trainer levels");
 if (chords.progressionPacks.length !== 4) fail("Expected four built-in progression packs");
 
 const exerciseIDs = new Set(rightHand.exercises.map((exercise) => exercise.id));
+if (!rightHand.contentProvenance?.source || !rightHand.contentProvenance?.attribution || !rightHand.contentProvenance?.licenseScope) fail("Right-hand content needs source, attribution, and license scope metadata");
+for (const difficulty of ["beginner", "intermediate", "expert"]) if (!rightHand.difficultyEntryCriteria?.[difficulty]) fail(`Right-hand ${difficulty} needs explicit entry criteria`);
 if (exerciseIDs.size !== 36) fail(`Expected 36 unique right-hand exercises, found ${exerciseIDs.size}`);
 for (const exercise of rightHand.exercises) {
   if (!["strumming", "plectrum", "fingerpicking"].includes(exercise.technique)) fail(`Unsupported right-hand technique ${exercise.technique}`);

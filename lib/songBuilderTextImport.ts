@@ -7,11 +7,13 @@ export type ChordChartImport = { title: string; artist: string; composition: Son
 const sectionKind = (title: string): SongSectionKind => {
   const value = title.toLowerCase();
   if (/intro|opening/.test(value)) return "intro";
+  if (/pre[- ]?chorus/.test(value)) return "pre-chorus";
   if (/chorus|refrain|hook/.test(value)) return "chorus";
   if (/bridge|middle 8/.test(value)) return "bridge";
   if (/solo|instrumental|break/.test(value)) return "solo";
-  if (/ending|outro|coda|tag/.test(value)) return "ending";
-  if (/verse|pre-chorus/.test(value)) return "verse";
+  if (/coda/.test(value)) return "coda";
+  if (/ending|outro|tag/.test(value)) return "ending";
+  if (/verse/.test(value)) return "verse";
   return "other";
 };
 

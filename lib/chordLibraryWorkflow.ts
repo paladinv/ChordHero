@@ -8,7 +8,11 @@ export const TRANSITION_LOG_KEY = "chord-hero-transition-log-v1";
 export const PENDING_SHAPE_REVIEWS_KEY = "chord-hero-pending-shape-reviews-v1";
 export const LIBRARY_BACKUP_VERSION = 1;
 export const MAX_BACKUP_BYTES = 256_000;
+export const MAX_PERSONAL_CHORD_ALIASES = 500;
 export type LocalChordShape = { id: string; chord: Chord; root: string; quality: string; inversion: "standard" | "inverted"; provenance: "generated" | "manual"; reviewStatus?: "unreviewed" | "user-verified"; reviewedAt?: string; createdAt: string };
+/** Local display aliases are keyed by canonical library id and never alter
+ * chart selection, backup, search, or export semantics. */
+export type PersonalChordAliases = Record<string, string>;
 export type TransitionEvent = { id: string; fromId: string; toId: string; outcome: "clean" | "missed"; tempo: number; timestamp: string };
 export type HumanReviewDecision = "approved" | "changes-requested" | "rejected";
 export type HumanReviewRecord = { reviewer: string; decision: HumanReviewDecision; note: string; timestamp: string; source: "human" };
@@ -19,6 +23,39 @@ const ROOT_PC: Record<string, number> = Object.fromEntries(ROOTS.map((n, i) => [
 const FORMULAS = Object.fromEntries(CHORD_QUALITIES.map((quality) => [quality.id, [...quality.intervals]])) as Record<string, number[]>;
 const OPEN_MIDI = [40, 45, 50, 55, 59, 64];
 const normalizeRoot = (root: string) => ({ Cb: "B", Db: "C#", "D#": "Eb", "E#": "F", Fb: "E", Gb: "F#", "G#": "Ab", "A#": "Bb", "B#": "C" } as Record<string, string>)[root] ?? root;
+const cleanPersonalAlias = (value: unknown) => typeof value === "string" ? value.trim().replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 80) : "";
+
+export function normalizePersonalChordAliases(value: unknown, knownIds: ReadonlySet<string>): PersonalChordAliases {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.entries(value as Record<string, unknown>)
+    .filter(([id, alias]) => knownIds.has(id) && cleanPersonalAlias(alias).length > 0)
+    .slice(0, MAX_PERSONAL_CHORD_ALIASES)
+    .reduce<PersonalChordAliases>((result, [id, alias]) => { result[id] = cleanPersonalAlias(alias); return result; }, {});
+}
+
+export function setPersonalChordAlias(value: unknown, canonicalId: string, alias: unknown, knownIds: ReadonlySet<string>): PersonalChordAliases {
+  const current = normalizePersonalChordAliases(value, knownIds);
+  if (!knownIds.has(canonicalId)) return current;
+  const clean = cleanPersonalAlias(alias);
+  if (!clean) { delete current[canonicalId]; return current; }
+  current[canonicalId] = clean;
+  const entries = Object.entries(current);
+  return Object.fromEntries(entries.slice(Math.max(0, entries.length - MAX_PERSONAL_CHORD_ALIASES)));
+}
+
+export function personalChordLabel(canonicalName: string, canonicalId: string, aliases: unknown, knownIds: ReadonlySet<string>) {
+  const alias = normalizePersonalChordAliases(aliases, knownIds)[canonicalId];
+  return alias ? `${alias} · ${canonicalName}` : canonicalName;
+}
+
+/** Resolve a local alias to its canonical id. The alias is display-only and
+ * should never be written into exported chart symbols. */
+export function resolvePersonalChordAlias(alias: unknown, aliases: unknown, knownIds: ReadonlySet<string>) {
+  const query = cleanPersonalAlias(alias).toLocaleLowerCase();
+  if (!query) return null;
+  const normalized = normalizePersonalChordAliases(aliases, knownIds);
+  return Object.entries(normalized).find(([, value]) => value.toLocaleLowerCase() === query)?.[0] ?? null;
+}
 
 export function parseChordIdentity(text: string) {
   if (typeof text !== "string" || text.length > 48) return null;
@@ -39,16 +76,31 @@ export function parseChordIdentity(text: string) {
 /** Bounded six-string search; returns at most six playable shapes in frets 0-7. */
 export function generatePlayableVoicings(identity: NonNullable<ReturnType<typeof parseChordIdentity>>, tuning: ChordLabTuning, capo = 0): LocalChordShape[] {
   if (tuning.semitoneOffsets.length !== 6 || tuning.semitoneOffsets.some(n => !Number.isInteger(n) || n < -24 || n > 24)) return [];
-  const target = new Set(FORMULAS[identity.quality].map(i => (ROOT_PC[identity.root] + i) % 12));
-  const bassPc = identity.bass ? ROOT_PC[identity.bass] : null;
+  const quality = chordQuality(identity.quality);
+  if (!quality || !Number.isInteger(capo) || capo < 0 || capo > 24) return [];
+  const soundedRoot = (ROOT_PC[identity.root] + capo) % 12;
+  const target = new Set(quality.intervals.map(interval => (soundedRoot + interval) % 12));
+  const essential = new Set(quality.essential.map(interval => (soundedRoot + interval) % 12));
+  const bassPc = identity.bass ? (ROOT_PC[identity.bass] + capo) % 12 : null;
   const choices = OPEN_MIDI.map((open, string) => {
     const frets = Array.from({ length: 8 }, (_, fret) => fret).filter(fret => {
       const pitch = ((open + tuning.semitoneOffsets[string] + capo + fret) % 12 + 12) % 12;
-      return string === 0 && bassPc !== null ? pitch === bassPc : target.has(pitch);
+      return target.has(pitch) || (bassPc !== null && pitch === bassPc);
     });
-    return string === 0 && bassPc !== null ? frets : [-1, ...frets];
+    return [-1, ...frets];
   });
-  let beam: Array<{ frets: number[]; notes: Array<number | null>; coverage: number; minFret: number; maxFret: number }> = [{ frets: [], notes: [], coverage: 0, minFret: 99, maxFret: 0 }];
+  const futureLowestBassMidi = Array<number>(7).fill(Number.POSITIVE_INFINITY);
+  if (bassPc !== null) {
+    for (let string = 5; string >= 0; string--) {
+      const lowestOnString = choices[string].reduce((lowest, fret) => {
+        if (fret < 0) return lowest;
+        const midi = OPEN_MIDI[string] + tuning.semitoneOffsets[string] + capo + fret;
+        return ((midi % 12) + 12) % 12 === bassPc ? Math.min(lowest, midi) : lowest;
+      }, Number.POSITIVE_INFINITY);
+      futureLowestBassMidi[string] = Math.min(lowestOnString, futureLowestBassMidi[string + 1]);
+    }
+  }
+  let beam: Array<{ frets: number[]; notes: Array<number | null>; coverage: number; minFret: number; maxFret: number; lowestMidi: number; lowestPitch: number | null }> = [{ frets: [], notes: [], coverage: 0, minFret: 99, maxFret: 0, lowestMidi: Number.POSITIVE_INFINITY, lowestPitch: null }];
   const BEAM_WIDTH = 256;
   for (let string = 0; string < 6; string++) {
     const next = beam.flatMap(state => choices[string].flatMap(fret => {
@@ -57,23 +109,25 @@ export function generatePlayableVoicings(identity: NonNullable<ReturnType<typeof
       const notes = [...state.notes, note], coverage = new Set(notes.filter((n): n is number => n !== null)).size;
       const minFret = fret > 0 ? Math.min(state.minFret, fret) : state.minFret;
       const maxFret = fret > 0 ? Math.max(state.maxFret, fret) : state.maxFret;
-      return [{ frets: [...state.frets, fret], notes, coverage, minFret, maxFret }];
+      const midi = fret < 0 ? Number.POSITIVE_INFINITY : OPEN_MIDI[string] + tuning.semitoneOffsets[string] + capo + fret;
+      const isNewLowest = midi < state.lowestMidi;
+      return [{ frets: [...state.frets, fret], notes, coverage, minFret, maxFret, lowestMidi: isNewLowest ? midi : state.lowestMidi, lowestPitch: isNewLowest ? note : state.lowestPitch }];
     }));
-    beam = next.sort((a, b) => b.coverage - a.coverage || a.frets.filter(f => f < 0).length - b.frets.filter(f => f < 0).length || a.frets.reduce((sum, f) => sum + Math.max(0, f), 0) - b.frets.reduce((sum, f) => sum + Math.max(0, f), 0)).slice(0, BEAM_WIDTH);
+    const bassRank = (state: (typeof next)[number]) => bassPc === null || state.lowestPitch === null || state.lowestPitch === bassPc || futureLowestBassMidi[string + 1] < state.lowestMidi ? 0 : 1;
+    beam = next.sort((a, b) => bassRank(a) - bassRank(b) || b.coverage - a.coverage || a.frets.filter(f => f < 0).length - b.frets.filter(f => f < 0).length || a.frets.reduce((sum, f) => sum + Math.max(0, f), 0) - b.frets.reduce((sum, f) => sum + Math.max(0, f), 0)).slice(0, BEAM_WIDTH);
   }
   const candidates = beam.flatMap(state => {
     const notes = state.notes.filter((note): note is number => note !== null);
-    const bass = state.frets.flatMap((fret, string) => fret < 0 ? [] : [{ midi: OPEN_MIDI[string] + tuning.semitoneOffsets[string] + capo + fret, pitch: ((OPEN_MIDI[string] + tuning.semitoneOffsets[string] + capo + fret) % 12 + 12) % 12 }]).reduce<{ midi: number; pitch: number } | null>((lowest, note) => !lowest || note.midi < lowest.midi ? note : lowest, null)?.pitch ?? null;
-      if (notes.length < 3 || (bassPc !== null && bass !== bassPc) || state.notes.some((note, string) => note !== null && !target.has(note) && !(string === 0 && bassPc !== null && note === bassPc)) || state.coverage < Math.min(3, target.size)) return [];
-    return [{ frets: state.frets, coverage: state.coverage, span: state.minFret === 99 ? 0 : state.maxFret - state.minFret }];
+    const bass = state.lowestPitch;
+    if (notes.length < 3 || (bassPc !== null && bass !== bassPc) || state.notes.some(note => note !== null && !target.has(note) && !(bassPc !== null && note === bassPc)) || [...essential].some(note => !notes.includes(note))) return [];
+    return [{ frets: state.frets, coverage: state.coverage, span: state.minFret === 99 ? 0 : state.maxFret - state.minFret, bass }];
   });
   const seen = new Set<string>();
   return candidates.sort((a, b) => b.coverage - a.coverage || a.span - b.span || a.frets.reduce((s, n) => s + Math.max(0, n), 0) - b.frets.reduce((s, n) => s + Math.max(0, n), 0))
     .filter(item => { const key = item.frets.join(","); if (seen.has(key)) return false; seen.add(key); return true; }).slice(0, 6)
     .map((item, index) => {
-      const bassIndex = item.frets.findIndex(f => f >= 0);
-      const bassPcActual = bassIndex < 0 ? -1 : ((OPEN_MIDI[bassIndex] + tuning.semitoneOffsets[bassIndex] + capo + item.frets[bassIndex]) % 12 + 12) % 12;
-      const isChordInversion = bassPcActual !== ROOT_PC[identity.root] && target.has(bassPcActual);
+      const bassPcActual = item.bass ?? -1;
+      const isChordInversion = bassPcActual !== soundedRoot && target.has(bassPcActual);
       return { id: `local-generated-${identity.root}-${identity.quality}-${identity.bass ?? "root"}-${item.frets.join("")}`, root: identity.root, quality: identity.quality, inversion: isChordInversion ? "inverted" as const : "standard" as const, provenance: "generated" as const, createdAt: new Date(0).toISOString(), chord: { name: `${identity.name} · generated ${index + 1}`, frets: item.frets, fingers: Array(6).fill(null) } };
     });
 }

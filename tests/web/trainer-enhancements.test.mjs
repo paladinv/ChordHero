@@ -12,6 +12,8 @@ try {
   const enhancementSource = readFileSync(path.join(root, "lib/trainerEnhancements.ts"), "utf8");
   const pitchSource = readFileSync(path.join(root, "lib/trainerPitchInterpretation.ts"), "utf8");
   const panelSource = readFileSync(path.join(root, "components/TrainerEnhancementPanel.tsx"), "utf8");
+  const ratingSource = readFileSync(path.join(root, "components/TrainerRatingControls.tsx"), "utf8");
+  const queueSource = readFileSync(path.join(root, "components/TrainerRetentionQueue.tsx"), "utf8");
   const trainerPageSource = readFileSync(path.join(root, "app/trainer/page.tsx"), "utf8");
   assert.doesNotMatch(enhancementSource, /from ["']\.\/chordLab["']/);
   assert.doesNotMatch(enhancementSource, /from ["']\.\/chordQualities["']/);
@@ -24,7 +26,7 @@ try {
   const require = createRequire(import.meta.url);
   const compile = spawnSync(process.execPath, [require.resolve("typescript/bin/tsc"), "--outDir", output, "--rootDir", ".", "--noEmit", "false", "--module", "commonjs", "--target", "es2022", "--jsx", "react-jsx", "--resolveJsonModule", "--esModuleInterop", "lib/trainerEnhancements.ts", "lib/trainerPitchInterpretation.ts"], { cwd: root, encoding: "utf8" });
   assert.equal(compile.status, 0, compile.stdout + compile.stderr);
-  const { tuningChoice, trainerSetupPreflight, validateTrainerBackup } = require(path.join(output, "lib/trainerEnhancements.js"));
+  const { prioritizeRetentionQueue, trainerCalibrationChoice, trainerDrillGuidance, tuningChoice, trainerSetupPreflight, updateRetentionQueue, validateTrainerBackup } = require(path.join(output, "lib/trainerEnhancements.js"));
   const { interpretCatalogShape } = require(path.join(output, "lib/trainerPitchInterpretation.js"));
   const item = (frets) => ({ id: "test-c", root: "C", quality: "major", chord: { name: "C", frets }, position: "open" });
   const standard = tuningChoice("standard");
@@ -48,6 +50,26 @@ try {
   assert.equal(validateTrainerBackup({ version: 10, instrumentProfile: "acoustic", unrelated: true }).rejected, 1);
   assert.equal(validateTrainerBackup({ version: 99, history: [{ date: "2026-01-01", rounds: 1 }] }).compatible, false);
   assert.equal(validateTrainerBackup({ version: 10, history: [{ date: "2026-01-01", rounds: 1 }] }).compatible, true);
+  assert.deepEqual(trainerCalibrationChoice({ drill: "random", length: 20, pace: 3, warmUp: false }, "G", "C"), { drill: "pair", pairFrom: "G", pairTo: "C", length: 5, pace: 8, warmUp: true });
+  assert.match(trainerDrillGuidance("pair", true).why, /lowest-rated tracked transition/);
+  assert.match(trainerDrillGuidance("pair", false).mastery, /three clean/);
+  assert.match(ratingSource, /Not learned yet · open shape help/);
+  assert.match(ratingSource, /Learning pause — no rating recorded/);
+  assert.match(ratingSource, /Player-rated feedback only/);
+  assert.match(panelSource, /Calibrate this pair/);
+  const queue = Array.from({ length: 21 }, (_, index) => ({ id: `q${index}`, due: "2026-10-23", pinned: index === 20 }));
+  assert.equal(prioritizeRetentionQueue(queue).length, 20);
+  assert.equal(prioritizeRetentionQueue(queue)[0].id, "q20");
+  const deduped = prioritizeRetentionQueue([{ id: "same", due: "2026-10-23", label: "first" }, { id: "other", due: "2026-10-23", label: "other" }, { id: "same", due: "2026-10-24", label: "pinned winner", pinned: true }]);
+  assert.equal(deduped.filter((item) => item.id === "same").length, 1);
+  assert.equal(deduped[0].label, "pinned winner");
+  assert.equal(deduped[1].id, "other");
+  assert.equal(updateRetentionQueue(queue, "q0", "skip").some((item) => item.id === "q0"), false);
+  assert.equal(updateRetentionQueue([{ id: "q", due: "2026-12-31" }], "q", "postpone")[0].due, "2027-01-01");
+  assert.equal(updateRetentionQueue([{ id: "q", due: "2026-10-23" }], "q", "pin")[0].pinned, true);
+  assert.match(queueSource, /None of these actions changes ratings or adaptive scores/);
+  assert.match(queueSource, /due\.map/);
+  assert.match(trainerPageSource, /preview selected pair/);
   console.log("Trainer tuning, preflight, and backup validation passed.");
 } finally {
   rmSync(output, { recursive: true, force: true });

@@ -1,11 +1,16 @@
 import { emptyPracticePlatformState, mergePracticePlatformStates, normalizePracticePlatformState, type PracticePlatformState } from "./practicePlatform";
 import { DEFAULT_LEARNING_STATE, normalizeLearningState, type HandPreference, type LearningState, type PracticeGoal } from "./chordLearning";
 import type { HarmonicRole } from "./harmony";
+import { normalizeEarEvidence, type EarEvidence } from "./chordLibraryExperience";
 
 export type PracticeStat = {
   seconds: number;
   reps: number;
   misses?: number;
+  /** Attempts recorded after clean/missed evidence became explicit. */
+  trackedAttempts?: number;
+  /** Clean outcomes within trackedAttempts; legacy reps are never inferred clean. */
+  cleanReps?: number;
   nextReviewAt?: string;
   strength?: number;
 };
@@ -49,6 +54,7 @@ export type StudentProfile = {
   favorites: string[];
   recents: string[];
   practiceStats: PracticeStats;
+  earEvidence: EarEvidence;
   userNotes: Record<string, string>;
   stringMistakes: Record<string, number[]>;
   instrumentProfile: InstrumentProfile;
@@ -83,6 +89,7 @@ export const createStudentProfile = (id: string, name: string, now = new Date().
   favorites: [],
   recents: [],
   practiceStats: {},
+  earEvidence: {},
   userNotes: {},
   stringMistakes: {},
   instrumentProfile: { ...DEFAULT_INSTRUMENT_PROFILE, updatedAt: now },
@@ -117,6 +124,7 @@ const mergeProfile = (local: StudentProfile, remote: StudentProfile): StudentPro
     favorites: [...new Set([...local.favorites, ...remote.favorites])],
     recents: [...new Set([...local.recents, ...remote.recents])].slice(0, 12),
     practiceStats: newest.practiceStats,
+    earEvidence: newest.earEvidence,
     userNotes: newest.userNotes,
     stringMistakes: newest.stringMistakes,
     instrumentProfile: newest.instrumentProfile,
@@ -203,7 +211,8 @@ export function normalizeStudentProfile(value: Partial<StudentProfile> & Pick<St
     ...value,
     favorites: Array.isArray(value.favorites) ? value.favorites : [],
     recents: Array.isArray(value.recents) ? value.recents : [],
-    practiceStats: value.practiceStats ?? {},
+    practiceStats: normalizePracticeStats(value.practiceStats),
+    earEvidence: normalizeEarEvidence(value.earEvidence),
     userNotes: value.userNotes ?? {},
     stringMistakes: value.stringMistakes ?? {},
     instrumentProfile: { ...DEFAULT_INSTRUMENT_PROFILE, ...(value.instrumentProfile ?? {}), updatedAt: value.instrumentProfile?.updatedAt ?? now },
@@ -220,4 +229,26 @@ export function normalizeStudentProfile(value: Partial<StudentProfile> & Pick<St
     learningComposerRoles: normalizeLearningState(value.learningState ?? { composerRoles: value.learningComposerRoles }).composerRoles,
     updatedAt: value.updatedAt ?? now
   };
+}
+
+const boundedNumber = (value: unknown, maximum: number) => typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(maximum, Math.floor(value))) : 0;
+
+export function normalizePracticeStats(value: unknown): PracticeStats {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.entries(value as Record<string, unknown>).slice(0, 1000).reduce<PracticeStats>((result, [id, raw]) => {
+    if (!id || id.length > 180 || !raw || typeof raw !== "object" || Array.isArray(raw)) return result;
+    const source = raw as Partial<PracticeStat>;
+    const reps = boundedNumber(source.reps, 1_000_000);
+    const trackedAttempts = Math.min(reps, boundedNumber(source.trackedAttempts, 1_000_000));
+    result[id] = {
+      seconds: boundedNumber(source.seconds, 100_000_000),
+      reps,
+      misses: boundedNumber(source.misses, 1_000_000),
+      trackedAttempts,
+      cleanReps: Math.min(trackedAttempts, boundedNumber(source.cleanReps, 1_000_000)),
+      nextReviewAt: normalizeTimestamp(source.nextReviewAt),
+      strength: source.strength === undefined ? undefined : Math.max(0, Math.min(100, Number(source.strength) || 0))
+    };
+    return result;
+  }, {});
 }

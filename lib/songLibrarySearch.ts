@@ -1,4 +1,5 @@
 import { songChords, songText, type LibrarySong } from "./songLibrary";
+export { findCanonicalTitleMatch } from "./songLibraryIdentity";
 
 export type SongSearchEntry = {
   id: string;
@@ -7,6 +8,7 @@ export type SongSearchEntry = {
   artist: string;
   tags: string[];
   content: string;
+  arrangements: string[];
   terms: string[];
   chords: string[];
   chordProgression: string[];
@@ -37,6 +39,12 @@ function parseProgression(query: string): string[] | undefined {
   return chords.length >= 2 && chords.length <= 32 && chords.every((chord) => chordShape(chord)) ? chords : [];
 }
 
+function parseArrangementQuery(query: string): string[] | undefined {
+  const match = query.trim().match(/^(?:groove|feel|arrangement)\s*:\s*(.+)$/i);
+  if (!match) return undefined;
+  return tokens(match[1]);
+}
+
 /** Compare ordered chord windows by interval and quality, ignoring the absolute key. */
 export function matchesTransposedProgression(songChords: string[], requestedChords: string[]): boolean {
   const requested = requestedChords.map(chordShape);
@@ -65,17 +73,20 @@ export function buildSongSearchIndex(songs: LibrarySong[], aliasesBySongId: Reco
     const content = normalize([song.source, song.license, song.key, song.timeSignature, ...song.tags, songText(song)].join(" "));
     const chordProgression = songChords(song).map((chord) => chord.trim()).filter(Boolean);
     const chordSet = [...new Set(chordProgression.map(chordToken).filter(Boolean))];
-    return [song.id, { id: song.id, title, aliases, artist, tags, content, terms: [...new Set(tokens(`${title} ${aliases.join(" ")} ${artist} ${tags.join(" ")} ${content}`))], chords: chordSet, chordProgression }];
+    const arrangements = song.variations.slice(0, 16).map((variation) => normalize([
+      variation.name,
+      variation.arrangementKind,
+      variation.technique,
+      variation.instrument,
+      variation.tuningId,
+      variation.tuningLabel,
+      variation.key,
+      variation.timeSignature,
+      variation.pattern,
+      variation.feel,
+    ].filter(Boolean).join(" ")));
+    return [song.id, { id: song.id, title, aliases, artist, tags, content, arrangements, terms: [...new Set(tokens(`${title} ${aliases.join(" ")} ${artist} ${tags.join(" ")} ${content} ${arrangements.join(" ")}`))], chords: chordSet, chordProgression }];
   }));
-}
-
-export function findCanonicalTitleMatch(songs: LibrarySong[], title: string, artist: string, aliasesBySongId: Record<string, string[]> = {}): LibrarySong | undefined {
-  const normalizeTitle = (value: string) => normalize(value).replace(/[^a-z0-9]+/g, " ").trim();
-  const targetTitle = normalizeTitle(title);
-  const targetArtist = normalizeTitle(artist);
-  if (!targetTitle || !targetArtist) return undefined;
-  return songs.find((song) => normalizeTitle(song.artist) === targetArtist
-    && [song.title, ...(aliasesBySongId[song.id] ?? [])].some((candidate) => normalizeTitle(candidate) === targetTitle));
 }
 
 function editDistanceAtMostOne(left: string, right: string): boolean {
@@ -99,6 +110,11 @@ function rankSingleSongSearch(index: SongSearchIndex, query: string): Map<string
   if (progressionQuery) {
     if (!progressionQuery.length) return new Map();
     return new Map([...index.values()].flatMap((entry) => matchesTransposedProgression(entry.chordProgression, progressionQuery) ? [[entry.id, 240 + progressionQuery.length] as const] : []));
+  }
+  const arrangementQuery = parseArrangementQuery(query);
+  if (arrangementQuery) {
+    if (!arrangementQuery.length) return new Map();
+    return new Map([...index.values()].flatMap((entry) => entry.arrangements.some((arrangement) => arrangementQuery.every((term) => arrangement.includes(term))) ? [[entry.id, 180 + arrangementQuery.length] as const] : []));
   }
   const queryTerms = [...new Set(tokens(normalized))];
   if (!queryTerms.length) return new Map();

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { EvidenceRound, reverseTransition, setupContexts, stableTempoRange, transitionEvidence } from "../lib/trainerEvidence";
+import { trainerEvidenceStrength } from "../lib/trainerRoundQuality";
 
 export default function TrainerEvidenceComparisons({ rounds, transitions }: { rounds: EvidenceRound[]; transitions: Record<string, { clean: number; missed: number; needsWork: number; score: number }> }) {
   const [key, setKey] = useState("");
@@ -18,7 +19,7 @@ export default function TrainerEvidenceComparisons({ rounds, transitions }: { ro
     <h3>Transition evidence</h3>
     <label>Directed change <select value={selected} onChange={(event) => setKey(event.target.value)}>{keys.map((item) => <option key={item}>{item}</option>)}</select></label>
     {current ? <div className="trainer-evidence-grid">
-      <article><strong>{selected}</strong><p>{current.attempts} self-rated changes · {current.rate === null ? "No round-level sample" : `${Math.round(current.rate * 100)}% clean`}</p><small>{current.provisional ? "Provisional: fewer than 5 self-ratings" : "Self-reported estimate"}{current.interval ? ` · 95% interval ${Math.round(current.interval.low * 100)}–${Math.round(current.interval.high * 100)}%` : ""}</small></article>
+      <article><strong>{selected}</strong><p>{current.attempts} self-rated changes · {current.rate === null ? "No round-level sample" : `${Math.round(current.rate * 100)}% clean`}</p><small>{trainerEvidenceStrength(current.attempts)} · self-reported, not sensor-measured{current.interval ? ` · 95% interval ${Math.round(current.interval.low * 100)}–${Math.round(current.interval.high * 100)}%` : ""}</small></article>
       <article><strong>{reverseKey} (reverse)</strong><p>{reverse?.attempts ?? 0} self-rated changes · {reverse?.rate === null || !reverse ? "No round-level sample" : `${Math.round(reverse.rate * 100)}% clean`}</p><small>Directions remain separate; no pooling.</small></article>
     </div> : <p>Rate changes in completed rounds to build a comparison.</p>}
     <p><strong>Stable tempo:</strong> {tempo.paces ? `${tempo.paces[0]}–${tempo.paces[1]} seconds per change across ${tempo.count} qualifying exact-route rounds.` : `Provisional: ${tempo.count}/3 matching, adequately rated rounds. Mixed or unknown setup contexts are excluded.`}</p>

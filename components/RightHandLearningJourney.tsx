@@ -7,6 +7,7 @@ import { readPracticeAudioPreferences, rightHandSubdivisionsPerBeat } from "../l
 import { PRACTICE_STATE_EVENT, readPracticePlatformState } from "../lib/practicePlatform";
 import { memoryCallPattern, phrasingBars, rightHandReviewQueue } from "../lib/rightHandLearning";
 import { PICK_ROUTES, stringCrossings } from "../lib/rightHandPracticeRefinement";
+import { openRightHandRecordingReference, type RightHandRecordingReferenceDetail } from "../lib/rightHandRecordingReference";
 
 const RightHandLocalTools = dynamic(() => import("./RightHandLocalTools"), { ssr: false });
 const RightHandTransferCheck = dynamic(() => import("./RightHandTransferCheck"), { ssr: false });
@@ -31,6 +32,8 @@ export default function RightHandLearningJourney(props: Props) {
   const timersRef = useRef<number[]>([]);
   const generationRef = useRef(0);
   const tapsRef = useRef<number[]>([]);
+  const referenceActions = useRef({ onSelectExercise: props.onSelectExercise, onRecord: props.onRecord });
+  referenceActions.current = { onSelectExercise: props.onSelectExercise, onRecord: props.onRecord };
   const progressionKey = props.chordProgression.join("|");
   const phrasePreview = phrasingBars(4, props.chordProgression).map((bar) => bar.chord).join("–");
   const stop = () => {
@@ -49,6 +52,20 @@ export default function RightHandLearningJourney(props: Props) {
     window.addEventListener("chord-hero:right-hand-capture", silence);
     window.addEventListener("chord-hero:right-hand-live-mic", silence);
     return () => { window.removeEventListener(PRACTICE_STATE_EVENT, refresh); window.removeEventListener("chord-hero:right-hand-storage", refresh); window.removeEventListener("chord-hero:right-hand-capture", silence); window.removeEventListener("chord-hero:right-hand-live-mic", silence); stopRef.current(); };
+  }, []);
+  useEffect(() => {
+    const openLocalRecording = (event: Event) => {
+      const detail = (event as CustomEvent<RightHandRecordingReferenceDetail>).detail;
+      if (!detail?.recordingId || detail.forwarded) return;
+      try {
+        openRightHandRecordingReference(detail, {
+          onSelectExercise: (exercise) => referenceActions.current.onSelectExercise(exercise),
+          onOpenRecording: () => referenceActions.current.onRecord(),
+        });
+      } catch { referenceActions.current.onRecord(); }
+    };
+    window.addEventListener("chord-hero:right-hand-recording-reference", openLocalRecording);
+    return () => window.removeEventListener("chord-hero:right-hand-recording-reference", openLocalRecording);
   }, []);
   useEffect(() => { stopRef.current(); }, [props.exercise.id]);
   useEffect(() => { stopRef.current(); }, [props.bpm, progressionKey]);

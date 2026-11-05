@@ -1,0 +1,257 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import ChordDiagram, { type Chord } from "./ChordDiagram";
+import { CHORD_LIBRARY } from "../lib/chords";
+import { scoreVoicing } from "../lib/chordLibraryEnhancements";
+import { estimateTrainerTransitionMovement, normalizeTrainerCustomGrooves, type TrainerCustomGroove, type TrainerGrooveStep } from "../lib/trainerFurtherPractice";
+import styles from "./TrainerFurtherPractice.module.css";
+
+const HAND_SPAN_KEY = "chord-hero.trainer.hand-span.v1";
+const GROOVES_KEY = "chord-hero.trainer.custom-grooves.v1";
+const STRING_MIDI = [40, 45, 50, 55, 59, 64];
+const TUNINGS: Record<string, number[]> = {
+  standard: [0, 0, 0, 0, 0, 0],
+  dropD: [-2, 0, 0, 0, 0, 0],
+  dadgad: [-2, 0, 0, 0, -2, -2],
+  openG: [-2, -2, 0, 0, 0, -2],
+};
+const DEFAULT_STEPS: TrainerGrooveStep[] = Array.from({ length: 8 }, (_, index) => ({ direction: index % 2 ? "up" : "down", accent: index === 0 || index === 4 }));
+type Setup = { tuning?: unknown; capo?: unknown; bpm?: unknown };
+type Transition = { from: Chord; to: Chord; index: number };
+
+function boundedBpm(value: unknown) {
+  const bpm = Number(value);
+  return Number.isFinite(bpm) ? Math.max(40, Math.min(180, Math.round(bpm))) : 60;
+}
+
+function makeChoices(answer: string) {
+  const alternatives = [...new Set(CHORD_LIBRARY.slice(0, 2000).map((item) => item.chord.name).filter((name) => name && name !== answer))];
+  for (let index = alternatives.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(Math.random() * (index + 1));
+    [alternatives[index], alternatives[swap]] = [alternatives[swap], alternatives[index]];
+  }
+  const distractors = alternatives.slice(0, 3);
+  return [answer, ...distractors].sort(() => Math.random() - 0.5);
+}
+
+export default function TrainerFurtherPractice({ route, setup }: { route: Chord[]; setup: object }) {
+  const trainerSetup = setup as Setup;
+  const tuningName = String(trainerSetup.tuning ?? "standard");
+  const tuningOffsets = TUNINGS[tuningName];
+  const capo = Math.max(0, Math.min(12, Number(trainerSetup.capo) || 0));
+  const bpm = boundedBpm(trainerSetup.bpm);
+  const [handSpan, setHandSpan] = useState(19);
+  const [grooves, setGrooves] = useState<TrainerCustomGroove[]>([]);
+  const [grooveName, setGrooveName] = useState("");
+  const [selectedGroove, setSelectedGroove] = useState("");
+  const [message, setMessage] = useState("");
+  const [transitionIndex, setTransitionIndex] = useState(0);
+  const [holdBeats, setHoldBeats] = useState(2);
+  const [holdRunning, setHoldRunning] = useState(false);
+  const [holdBeat, setHoldBeat] = useState(0);
+  const [earQuestion, setEarQuestion] = useState<{ chord: Chord; choices: string[] } | null>(null);
+  const [earAnswer, setEarAnswer] = useState<string | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const audioTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    try {
+      const span = Number(localStorage.getItem(HAND_SPAN_KEY));
+      if ([15, 19, 23].includes(span)) setHandSpan(span);
+      const savedGrooves = localStorage.getItem(GROOVES_KEY) || "[]";
+      if (savedGrooves.length > 50_000) throw new Error("Local groove data is larger than the supported limit.");
+      setGrooves(normalizeTrainerCustomGrooves(JSON.parse(savedGrooves)));
+    } catch {
+      setMessage("Local practice preferences could not be read. This does not affect Trainer rounds.");
+    }
+    return () => {
+      if (audioTimeoutRef.current) clearTimeout(audioTimeoutRef.current);
+      if (audioContextRef.current) void audioContextRef.current.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!holdRunning) return;
+    let elapsedBeats = 1;
+    setHoldBeat(1);
+    const timer = setInterval(() => {
+      elapsedBeats += 1;
+      if (elapsedBeats > holdBeats) {
+        clearInterval(timer);
+        setHoldRunning(false);
+        setHoldBeat(0);
+        setMessage(`Finished a ${holdBeats}-beat landing hold at ${bpm} BPM. Self-check: relaxed, or repeat more slowly.`);
+      } else setHoldBeat(elapsedBeats);
+    }, 60_000 / bpm);
+    return () => clearInterval(timer);
+  }, [bpm, holdBeats, holdRunning]);
+
+  const transitions = useMemo<Transition[]>(() => route.slice(0, 101).slice(1).map((to, index) => ({ from: route[index], to, index })), [route]);
+  const safeTransitionIndex = Math.min(transitionIndex, Math.max(0, transitions.length - 1));
+  const transition = transitions[safeTransitionIndex];
+  const movement = useMemo(() => transition ? estimateTrainerTransitionMovement(transition.from, transition.to) : null, [transition]);
+  const alternatives = useMemo(() => {
+    if (!transition || !tuningOffsets) return [];
+    const matches = CHORD_LIBRARY.slice(0, 1000).filter((entry) => entry.chord.name.toLowerCase() === transition.to.name.toLowerCase()).slice(0, 40);
+    return matches.map((entry) => {
+      const move = estimateTrainerTransitionMovement(transition.from, entry.chord).estimatedCost;
+      const fit = scoreVoicing(entry, handSpan, 25.5, "medium", undefined, tuningOffsets, capo);
+      return { entry, move, fit, value: fit.score - move * 2 };
+    }).sort((left, right) => right.value - left.value).slice(0, 3);
+  }, [capo, handSpan, transition, tuningOffsets]);
+  const activeGroove = grooves.find((item) => item.id === selectedGroove) ?? grooves[0];
+
+  const persistGrooves = (next: TrainerCustomGroove[]) => {
+    const valid = normalizeTrainerCustomGrooves(next);
+    setGrooves(valid);
+    try { localStorage.setItem(GROOVES_KEY, JSON.stringify(valid)); }
+    catch { setMessage("Could not save that groove locally; existing rounds are unchanged."); }
+  };
+
+  const saveGroove = () => {
+    if (grooves.length >= 12) { setMessage("The local groove shelf is full (12). Remove one before saving another."); return; }
+    const name = grooveName.trim().slice(0, 40) || `Groove ${grooves.length + 1}`;
+    const entry = { id: `groove-${Date.now()}`, name, steps: DEFAULT_STEPS };
+    persistGrooves([...grooves, entry]);
+    setSelectedGroove(entry.id);
+    setGrooveName("");
+    setMessage(`Saved “${name}” on this device.`);
+  };
+
+  const updateGrooveStep = (index: number, direction: TrainerGrooveStep["direction"]) => {
+    if (!activeGroove) return;
+    const steps = activeGroove.steps.map((step, stepIndex) => stepIndex === index ? { direction, accent: direction !== "rest" && step.accent } : step);
+    persistGrooves(grooves.map((groove) => groove.id === activeGroove.id ? { ...groove, steps } : groove));
+  };
+
+  const toggleGrooveAccent = (index: number) => {
+    if (!activeGroove || activeGroove.steps[index]?.direction === "rest") return;
+    const steps = activeGroove.steps.map((step, stepIndex) => stepIndex === index ? { ...step, accent: !step.accent } : step);
+    persistGrooves(grooves.map((groove) => groove.id === activeGroove.id ? { ...groove, steps } : groove));
+  };
+
+  const previewClicks = async (steps: TrainerGrooveStep[]) => {
+    try {
+      if (audioTimeoutRef.current) clearTimeout(audioTimeoutRef.current);
+      if (audioContextRef.current) await audioContextRef.current.close();
+      const context = new AudioContext();
+      audioContextRef.current = context;
+      await context.resume();
+      const start = context.currentTime + 0.04;
+      const interval = 30 / bpm;
+      steps.forEach((step, index) => {
+        if (step.direction === "rest") return;
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        oscillator.type = "sine";
+        oscillator.frequency.value = step.accent ? 1000 : step.direction === "down" ? 680 : 780;
+        const at = start + index * interval;
+        gain.gain.setValueAtTime(step.accent ? 0.12 : 0.07, at);
+        gain.gain.exponentialRampToValueAtTime(0.001, at + 0.045);
+        oscillator.connect(gain); gain.connect(context.destination);
+        oscillator.start(at); oscillator.stop(at + 0.05);
+      });
+      audioTimeoutRef.current = setTimeout(() => {
+        void context.close();
+        if (audioContextRef.current === context) audioContextRef.current = null;
+        audioTimeoutRef.current = null;
+      }, interval * steps.length * 1000 + 150);
+    } catch {
+      setMessage("Audio preview is unavailable in this browser. Your saved groove is unchanged.");
+    }
+  };
+
+  const playChord = async (chord: Chord) => {
+    if (!tuningOffsets) { setMessage("Sound preview is unavailable for this custom tuning because its string offsets are not defined here."); return; }
+    try {
+      if (audioTimeoutRef.current) clearTimeout(audioTimeoutRef.current);
+      if (audioContextRef.current) await audioContextRef.current.close();
+      const context = new AudioContext();
+      audioContextRef.current = context;
+      await context.resume();
+      const start = context.currentTime + 0.05;
+      chord.frets.slice(0, 6).forEach((fret, string) => {
+        if (!Number.isInteger(fret) || fret < 0) return;
+        const frequency = 440 * (2 ** ((STRING_MIDI[string] + tuningOffsets[string] + fret + capo - 69) / 12));
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        oscillator.type = "triangle";
+        oscillator.frequency.value = frequency;
+        const at = start + string * 0.065;
+        gain.gain.setValueAtTime(0.0001, at);
+        gain.gain.linearRampToValueAtTime(0.045, at + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.45);
+        oscillator.connect(gain); gain.connect(context.destination);
+        oscillator.start(at); oscillator.stop(at + 0.46);
+      });
+      audioTimeoutRef.current = setTimeout(() => {
+        void context.close();
+        if (audioContextRef.current === context) audioContextRef.current = null;
+        audioTimeoutRef.current = null;
+      }, 1100);
+    } catch {
+      setMessage("Audio preview is unavailable in this browser. Chord selection and progress remain unchanged.");
+    }
+  };
+
+  const startEarQuestion = () => {
+    if (!tuningOffsets) { setMessage("Ear practice is disabled for custom tuning until string offsets are configured."); return; }
+    const candidates = route.filter((chord) => chord.frets.length === 6 && chord.name.trim());
+    if (!candidates.length) { setMessage("Choose a route with at least one named six-string chord to start the ear round."); return; }
+    const chord = candidates[Math.floor(Math.random() * candidates.length)];
+    setEarQuestion({ chord, choices: makeChoices(chord.name) });
+    setEarAnswer(null);
+    setMessage("Listen to the locally synthesized shape, then identify its chord name.");
+    void playChord(chord);
+  };
+
+  const chooseEarAnswer = (answer: string) => {
+    if (!earQuestion || earAnswer) return;
+    setEarAnswer(answer);
+    setMessage(answer === earQuestion.chord.name ? "Correct. The chord matches the heard shape." : `Not quite — it was ${earQuestion.chord.name}. Replay and try again when ready.`);
+  };
+
+  return <div className={styles.root}>
+    <section aria-labelledby="trainer-transition-effort-title">
+      <h3 id="trainer-transition-effort-title">Transition effort &amp; alternate voicings</h3>
+      {transitions.length ? <>
+        <label>Route change <select value={safeTransitionIndex} onChange={(event) => setTransitionIndex(Number(event.target.value))}>{transitions.map((item) => <option key={`${item.index}-${item.from.name}-${item.to.name}`} value={item.index}>{item.from.name} → {item.to.name}</option>)}</select></label>
+        {transition && movement && <div className={styles.transition}>
+          <div><ChordDiagram chord={transition.from} /><strong>{transition.from.name}</strong></div><span aria-hidden="true">→</span><div><ChordDiagram chord={transition.to} /><strong>{transition.to.name}</strong></div>
+          <p><strong>Shape estimate:</strong> {movement.changedStrings} strings change, {movement.heldFrettedStrings} fretted contacts stay, {movement.fretTravel} total fret steps, {movement.fingerReassignments} finger labels reassigned. This compares stored diagrams only; it does not measure your hand or actual effort.</p>
+        </div>}
+        <label>Comfortable hand span<select value={handSpan} onChange={(event) => { const value = Number(event.target.value); setHandSpan(value); try { localStorage.setItem(HAND_SPAN_KEY, String(value)); } catch { setMessage("This visit uses the selected span, but it could not be saved locally."); } }}><option value={15}>Compact · 15 cm</option><option value={19}>Typical · 19 cm</option><option value={23}>Wide · 23 cm</option></select></label>
+        {tuningOffsets ? alternatives.length ? <div className={styles.voicings}><p>Same-name library voicings, ranked by a rough hand-span fit and movement from the previous shape:</p>{alternatives.map(({ entry, move, fit }) => <article key={entry.id}><ChordDiagram chord={entry.chord} /><strong>{entry.position}</strong><small>{move} estimated movement points · {fit.score}/100 fit estimate</small></article>)}</div> : <p>No exact same-name alternative voicings are in the current library for this route shape.</p> : <p>Alternative fit ranking is paused for custom tuning; no standard-tuning assumption is applied.</p>}
+      </> : <p>Add at least two chords to the current route to see adjacent transition estimates.</p>}
+    </section>
+
+    <section aria-labelledby="trainer-landing-hold-title">
+      <h3 id="trainer-landing-hold-title">Landing hold</h3>
+      <p>After placing a chord, hold the shape through a short count. This is a self-paced settling drill, not a speed or accuracy test.</p>
+      <label>Hold length<select value={holdBeats} disabled={holdRunning} onChange={(event) => setHoldBeats(Number(event.target.value))}>{[1, 2, 3, 4].map((beats) => <option key={beats} value={beats}>{beats} {beats === 1 ? "beat" : "beats"}</option>)}</select></label>
+      <button type="button" className="btn" onClick={() => { setMessage(""); setHoldRunning(true); }} disabled={holdRunning}>{holdRunning ? `Beat ${holdBeat} of ${holdBeats} · ${bpm} BPM` : `Start ${holdBeats}-beat hold`}</button>
+      {holdRunning && <button type="button" className="btn ghost" onClick={() => { setHoldRunning(false); setHoldBeat(0); setMessage("Landing hold cancelled."); }}>Cancel</button>}
+      {holdRunning && <span className={styles.beat} aria-label={`Beat ${holdBeat}`}>{holdBeat}</span>}
+    </section>
+
+    <section aria-labelledby="trainer-grooves-title">
+      <h3 id="trainer-grooves-title">Custom groove shelf</h3>
+      <p>Save up to 12 local eight-step patterns. The preview is a quiet click cue, not recorded guitar audio. Current tempo: {bpm} BPM.</p>
+      {activeGroove ? <>
+        <label>Choose groove<select value={activeGroove.id} onChange={(event) => setSelectedGroove(event.target.value)}>{grooves.map((groove) => <option key={groove.id} value={groove.id}>{groove.name}</option>)}</select></label>
+        <div className={styles.grooveSteps} role="group" aria-label={`${activeGroove.name} eight-step groove`}>{activeGroove.steps.map((step, index) => <label key={index}><span>{index + 1}</span><select aria-label={`Step ${index + 1}`} value={step.direction} onChange={(event) => updateGrooveStep(index, event.target.value as TrainerGrooveStep["direction"])}><option value="down">Down</option><option value="up">Up</option><option value="rest">Rest</option></select><button type="button" className="btn ghost" aria-label={`Step ${index + 1} accent ${step.accent ? "on" : "off"}`} aria-pressed={step.accent} disabled={step.direction === "rest"} onClick={() => toggleGrooveAccent(index)}>{step.accent ? "Accent" : "Accentuate"}</button></label>)}</div>
+        <button type="button" className="btn" onClick={() => { void previewClicks(activeGroove.steps); }}>Preview clicks</button> <button type="button" className="btn ghost" onClick={() => { persistGrooves(grooves.filter((groove) => groove.id !== activeGroove.id)); setSelectedGroove(""); }}>Remove groove</button>
+      </> : <p>No saved groove yet. Create one from the standard down/up starter pattern below.</p>}
+      <div className={styles.saveGroove}><label>New groove name<input value={grooveName} maxLength={40} onChange={(event) => setGrooveName(event.target.value)} /></label><button type="button" className="btn" onClick={saveGroove} disabled={grooves.length >= 12}>Save starter groove ({grooves.length}/12)</button></div>
+    </section>
+
+    <section aria-labelledby="trainer-ear-title">
+      <h3 id="trainer-ear-title">Listen-first chord check</h3>
+      <p>Hear a synthesized arpeggio from a chord in the current route, then pick its displayed name. Audio is generated in this tab; no microphone is used.</p>
+      <button type="button" className="btn" onClick={startEarQuestion} disabled={!route.length || !tuningOffsets}>{tuningOffsets ? "Play a chord" : "Audio unavailable for custom tuning"}</button>
+      {earQuestion && <div className={styles.earQuestion}><button type="button" className="btn ghost" onClick={() => void playChord(earQuestion.chord)}>Replay sound</button><div role="group" aria-label="Choose the heard chord name">{earQuestion.choices.map((choice) => <button key={choice} type="button" className="btn" onClick={() => chooseEarAnswer(choice)} disabled={Boolean(earAnswer)} aria-pressed={earAnswer === choice}>{choice}</button>)}</div>{earAnswer && <small>{earAnswer === earQuestion.chord.name ? "Correct" : `Answer: ${earQuestion.chord.name}`}</small>}</div>}
+    </section>
+    {message && <p role="status" className={styles.status}>{message}</p>}
+  </div>;
+}

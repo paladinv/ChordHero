@@ -36,7 +36,17 @@ export const SONG_BUILDER_DRUMS = [
   { pitch: 45, label: "Low tom", shortLabel: "Low tom" }, { pitch: 46, label: "Open hi-hat", shortLabel: "Open hat" },
   { pitch: 47, label: "Low-mid tom", shortLabel: "Mid tom" }, { pitch: 48, label: "High-mid tom", shortLabel: "Mid tom" },
   { pitch: 49, label: "Crash cymbal", shortLabel: "Crash" }, { pitch: 50, label: "High tom", shortLabel: "High tom" },
-  { pitch: 51, label: "Ride cymbal", shortLabel: "Ride" }, { pitch: 53, label: "Ride bell", shortLabel: "Ride bell" },
+  { pitch: 51, label: "Ride cymbal", shortLabel: "Ride" }, { pitch: 52, label: "Chinese cymbal", shortLabel: "China" }, { pitch: 53, label: "Ride bell", shortLabel: "Ride bell" },
+  { pitch: 54, label: "Tambourine", shortLabel: "Tambourine" }, { pitch: 55, label: "Splash cymbal", shortLabel: "Splash" }, { pitch: 56, label: "Cowbell", shortLabel: "Cowbell" },
+  { pitch: 57, label: "Crash cymbal 2", shortLabel: "Crash 2" }, { pitch: 58, label: "Vibraslap", shortLabel: "Vibraslap" }, { pitch: 59, label: "Ride cymbal 2", shortLabel: "Ride 2" },
+  { pitch: 60, label: "High bongo", shortLabel: "Bongo" }, { pitch: 61, label: "Low bongo", shortLabel: "Bongo low" }, { pitch: 62, label: "Mute high conga", shortLabel: "Conga" },
+  { pitch: 63, label: "Open high conga", shortLabel: "Conga open" }, { pitch: 64, label: "Low conga", shortLabel: "Conga low" }, { pitch: 65, label: "High timbale", shortLabel: "Timbale" },
+  { pitch: 66, label: "Low timbale", shortLabel: "Timbale low" }, { pitch: 67, label: "High agogo", shortLabel: "Agogo" }, { pitch: 68, label: "Low agogo", shortLabel: "Agogo low" },
+  { pitch: 69, label: "Cabasa", shortLabel: "Cabasa" }, { pitch: 70, label: "Maracas", shortLabel: "Maracas" }, { pitch: 71, label: "Short whistle", shortLabel: "Whistle" },
+  { pitch: 72, label: "Long whistle", shortLabel: "Whistle long" }, { pitch: 73, label: "Short guiro", shortLabel: "Guiro" }, { pitch: 74, label: "Long guiro", shortLabel: "Guiro long" },
+  { pitch: 75, label: "Claves", shortLabel: "Claves" }, { pitch: 76, label: "High wood block", shortLabel: "Wood block" }, { pitch: 77, label: "Low wood block", shortLabel: "Wood block low" },
+  { pitch: 78, label: "Mute cuica", shortLabel: "Cuica" }, { pitch: 79, label: "Open cuica", shortLabel: "Cuica open" }, { pitch: 80, label: "Mute triangle", shortLabel: "Triangle" },
+  { pitch: 81, label: "Open triangle", shortLabel: "Triangle open" },
 ] as const;
 export const songBuilderDrumName = (pitch: number) => SONG_BUILDER_DRUMS.find((drum) => drum.pitch === pitch)?.shortLabel ?? `Drum ${pitch}`;
 
@@ -248,7 +258,8 @@ export function buildSongTimeline(song: LibrarySong, sectionId?: string, tempoSc
     for (let repeat = 1; repeat <= section.repeats; repeat += 1) {
       let runningBpm = bpm;
       for (let measureIndex = 0; measureIndex < measureCount(section); measureIndex += 1) {
-        const timing = Object.values(section.measuresByTrack).find((measures) => measures[measureIndex]?.beats || measures[measureIndex]?.tempoChanges?.length)?.[measureIndex];
+        const timing = Object.values(section.measuresByTrack).find((measures) => measures[measureIndex]?.beats || measures[measureIndex]?.tempoChanges?.length || measures[measureIndex]?.endingPasses?.length)?.[measureIndex];
+        if (timing?.endingPasses?.length && !timing.endingPasses.includes(repeat)) continue;
         const measureBeats = timing?.beats ?? beats;
         const tempoChanges = timing?.tempoChanges?.map((mark) => ({ beat: mark.beat, bpm: mark.bpm * tempoScale })).filter((mark) => mark.beat < measureBeats).sort((a,b)=>a.beat-b.beat);
         const startingBpm=tempoChanges?.find(mark=>mark.beat===0)?.bpm??runningBpm;

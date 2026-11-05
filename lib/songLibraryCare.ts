@@ -1,6 +1,6 @@
 import type { LibrarySong, SongLibraryState } from "./songLibrary";
 
-export type SongCare = { songId: string; fields: Record<string, string>; locked: boolean; vocalLow?: number; vocalHigh?: number; privateNote: string; sharedNote: string; updatedAt: string };
+export type SongCare = { songId: string; fields: Record<string, string>; tags: string[]; locked: boolean; vocalLow?: number; vocalHigh?: number; privateNote: string; sharedNote: string; updatedAt: string; recommendationFeedback?: "more" | "too-easy" | "not-relevant" };
 export type LibraryCareEvent = { id: string; kind: "rehearsal" | "gig"; date: string; title: string; note?: string };
 export type LibraryHealthAcknowledgement = { songId: string; issue: string; note: string; acknowledgedAt: string };
 export type LibraryCare = { songs: SongCare[]; attendance: { id: string; date: string; name: string; present: boolean }[]; changes: { id: string; songId: string; date: string; summary: string }[]; events: LibraryCareEvent[]; healthAcknowledgements: LibraryHealthAcknowledgement[] };
@@ -9,7 +9,7 @@ const text = (value: unknown, max = 800) => typeof value === "string" ? value.sl
 export function normalizeLibraryCare(value: unknown): LibraryCare {
   const raw = (value && typeof value === "object" ? value : {}) as Partial<LibraryCare>;
   return {
-    songs: (Array.isArray(raw.songs) ? raw.songs : []).filter(Boolean).slice(0, 500).map(s => ({ songId: text(s.songId, 160), fields: Object.fromEntries(Object.entries(s.fields ?? {}).slice(0, 20).map(([k,v]) => [k.slice(0, 60), text(v, 240)])), locked: s.locked === true, vocalLow: Number.isFinite(s.vocalLow) ? s.vocalLow : undefined, vocalHigh: Number.isFinite(s.vocalHigh) ? s.vocalHigh : undefined, privateNote: text(s.privateNote), sharedNote: text(s.sharedNote), updatedAt: text(s.updatedAt, 40) })),
+    songs: (Array.isArray(raw.songs) ? raw.songs : []).filter(Boolean).slice(0, 500).map(s => ({ songId: text(s.songId, 160), fields: Object.fromEntries(Object.entries(s.fields ?? {}).slice(0, 20).map(([k,v]) => [k.slice(0, 60), text(v, 240)])), tags: [...new Set((Array.isArray(s.tags) ? s.tags : []).map((tag: unknown) => text(tag, 40).trim()).filter(Boolean))].slice(0, 20), locked: s.locked === true, vocalLow: Number.isFinite(s.vocalLow) ? s.vocalLow : undefined, vocalHigh: Number.isFinite(s.vocalHigh) ? s.vocalHigh : undefined, privateNote: text(s.privateNote), sharedNote: text(s.sharedNote), updatedAt: text(s.updatedAt, 40), recommendationFeedback: ["more", "too-easy", "not-relevant"].includes(s.recommendationFeedback ?? "") ? s.recommendationFeedback : undefined })),
     attendance: (Array.isArray(raw.attendance) ? raw.attendance : []).filter(Boolean).slice(0, 500).map(a => ({ id: text(a.id, 100), date: text(a.date, 40), name: text(a.name, 100), present: a.present === true })),
     changes: (Array.isArray(raw.changes) ? raw.changes : []).filter(Boolean).slice(0, 300).map(c => ({ id: text(c.id,100), songId: text(c.songId,160), date: text(c.date,40), summary: text(c.summary,400) })),
     events: (Array.isArray(raw.events) ? raw.events : []).filter(Boolean).slice(0, 200).flatMap(event => ["rehearsal", "gig"].includes(event.kind) && !Number.isNaN(Date.parse(event.date)) ? [{ id: text(event.id,100), kind: event.kind as LibraryCareEvent["kind"], date: text(event.date,40), title: text(event.title,160), note: text(event.note,240) }] : []),
@@ -18,8 +18,80 @@ export function normalizeLibraryCare(value: unknown): LibraryCare {
 }
 export function updateSongCare(state: SongLibraryState, songId: string, patch: Partial<SongCare>, summary: string): SongLibraryState {
   const care = normalizeLibraryCare(state.libraryCare); const now = new Date().toISOString();
-  const old = care.songs.find(s => s.songId === songId) ?? { songId, fields: {}, locked: false, privateNote: "", sharedNote: "", updatedAt: now };
+  const old = care.songs.find(s => s.songId === songId) ?? { songId, fields: {}, tags: [], locked: false, privateNote: "", sharedNote: "", updatedAt: now };
   return { ...state, libraryCare: normalizeLibraryCare({ ...care, songs: [{ ...old, ...patch, songId, updatedAt: now }, ...care.songs.filter(s => s.songId !== songId)], changes: [{ id: crypto.randomUUID(), songId, date: now, summary }, ...care.changes] }) };
+}
+
+export function parseSongLibraryTags(value: string): string[] {
+  const tags = new Map<string, string>();
+  for (const rawTag of value.split(/[,;\n]/)) {
+    const tag = rawTag.trim().replace(/\s+/g, " ").slice(0, 40);
+    const key = tag.toLocaleLowerCase();
+    if (tag && !tags.has(key)) tags.set(key, tag);
+    if (tags.size >= 20) break;
+  }
+  return [...tags.values()];
+}
+
+/** Suggest a stored spelling for a tag as the user types, including punctuation-only variants. */
+export function suggestSongLibraryTags(existingTags: string[], input: string, limit = 8): string[] {
+  const query = input.trim().toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const unique = new Map<string, string>();
+  for (const raw of existingTags.slice(0, 500)) {
+    const label = raw.trim().replace(/\s+/g, " ").slice(0, 40);
+    const identity = label.toLocaleLowerCase();
+    if (label && !unique.has(identity)) unique.set(identity, label);
+  }
+  return [...unique.values()]
+    .map((label) => {
+      const compact = label.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+      const exact = query && compact === query;
+      const starts = query && compact.startsWith(query);
+      const contains = query && compact.includes(query);
+      return { label, rank: !query ? 4 : exact ? 0 : starts ? 1 : contains ? 2 : 3 };
+    })
+    .filter((item) => !query || item.rank < 3 && item.label.toLocaleLowerCase() !== input.trim().replace(/\s+/g, " ").toLocaleLowerCase())
+    .sort((left, right) => left.rank - right.rank || left.label.localeCompare(right.label))
+    .slice(0, Math.max(0, Math.min(12, Math.round(limit))))
+    .map((item) => item.label);
+}
+
+/** Apply bounded personal tags in one local transaction; callers can snapshot the prior state for undo. */
+export function applyBulkSongTags(state: SongLibraryState, songIds: string[], input: string, mode: "add" | "remove"): SongLibraryState {
+  const tags = parseSongLibraryTags(input);
+  const ids = [...new Set(songIds)].slice(0, 500);
+  if (!tags.length || !ids.length) return state;
+  const care = normalizeLibraryCare(state.libraryCare);
+  const byId = new Map(care.songs.map(song => [song.songId, song]));
+  const now = new Date().toISOString();
+  const changed: SongCare[] = [];
+  for (const songId of ids) {
+    const existing = byId.get(songId) ?? { songId, fields: {}, tags: [], locked: false, privateNote: "", sharedNote: "", updatedAt: now };
+    const nextTags = mode === "add"
+      ? parseSongLibraryTags([...existing.tags, ...tags].join(","))
+      : existing.tags.filter(tag => !tags.some(remove => remove.toLocaleLowerCase() === tag.toLocaleLowerCase()));
+    if (JSON.stringify(nextTags) !== JSON.stringify(existing.tags)) changed.push({ ...existing, tags: nextTags, updatedAt: now });
+  }
+  if (!changed.length) return state;
+  const changedIds = new Set(changed.map(song => song.songId));
+  const summaries = changed.map(song => ({ id: crypto.randomUUID(), songId: song.songId, date: now, summary: `${mode === "add" ? "Added" : "Removed"} personal tags: ${tags.join(", ")}` }));
+  const libraryCare = normalizeLibraryCare({ ...care, songs: [...changed, ...care.songs.filter(song => !changedIds.has(song.songId))], changes: [...summaries, ...care.changes].slice(0, 300) });
+  return { ...state, libraryCare };
+}
+
+export function previewBulkSongTags(state: Pick<SongLibraryState, "libraryCare">, songs: LibrarySong[], songIds: string[], input: string, mode: "add" | "remove") {
+  const tags = parseSongLibraryTags(input);
+  const songsById = new Map(songs.map((song) => [song.id, song]));
+  const careById = new Map(normalizeLibraryCare(state.libraryCare).songs.map((song) => [song.songId, song]));
+  const ids = [...new Set(songIds)].slice(0, 500).filter((id) => songsById.has(id));
+  const changed = ids.flatMap((songId) => {
+    const existing = careById.get(songId)?.tags ?? [];
+    const next = mode === "add"
+      ? parseSongLibraryTags([...existing, ...tags].join(","))
+      : existing.filter((tag) => !tags.some((remove) => remove.toLocaleLowerCase() === tag.toLocaleLowerCase()));
+    return JSON.stringify(existing) === JSON.stringify(next) ? [] : [{ songId, title: songsById.get(songId)!.title, before: existing, after: next }];
+  });
+  return { tags, selectedCount: ids.length, changedCount: changed.length, unchangedCount: ids.length - changed.length, examples: changed.slice(0, 6) };
 }
 export function duplicatePairs(songs: LibrarySong[]): [LibrarySong, LibrarySong][] {
   const seen = new Map<string, LibrarySong>(); const pairs: [LibrarySong, LibrarySong][] = [];
@@ -28,7 +100,8 @@ export function duplicatePairs(songs: LibrarySong[]): [LibrarySong, LibrarySong]
 export function duplicateMergeCarryover(keep: LibrarySong, remove: LibrarySong, state: SongLibraryState) {
   const sections = remove.sections.filter(section => !keep.sections.some(existing => existing.id === section.id));
   const variations = remove.variations.filter(variation => !keep.variations.some(existing => existing.id === variation.id));
-  const retainedCare=state.libraryCare?.songs.find(item=>item.songId===keep.id);const removedCare=state.libraryCare?.songs.find(item=>item.songId===remove.id);
+  const care = normalizeLibraryCare(state.libraryCare);
+  const retainedCare=care.songs.find(item=>item.songId===keep.id);const removedCare=care.songs.find(item=>item.songId===remove.id);
   const addedFields=Object.entries(removedCare?.fields??{}).filter(([key])=>!Object.prototype.hasOwnProperty.call(retainedCare?.fields??{},key)).map(([key,value])=>key+": "+value);
   const records = [
     ["Recordings", state.recordings.filter(item => item.songId === remove.id).length],
@@ -42,12 +115,13 @@ export function duplicateMergeCarryover(keep: LibrarySong, remove: LibrarySong, 
     ["Schedule items", state.scheduledItems.filter(item => item.kind === "song" && item.resourceId === remove.id).length],
     ["Setlist entries", state.setlists.reduce((count, setlist) => count + setlist.entries.filter(entry => entry.songId === remove.id).length, 0)],
     ["Queue memberships", state.practiceQueues.reduce((count, queue) => count + queue.songIds.filter(id => id === remove.id).length, 0)],
-    ["Intentional health acknowledgements", state.libraryCare?.healthAcknowledgements.filter(item=>item.songId===remove.id).length??0],
+    ["Intentional health acknowledgements", care.healthAcknowledgements.filter(item=>item.songId===remove.id).length],
   ] as const;
   return {
     sections,
     variations,
     addedTags: remove.tags.filter(tag => !keep.tags.includes(tag)),
+    addedPersonalTags: (removedCare?.tags ?? []).filter(tag => !(retainedCare?.tags ?? []).some(existing => existing.toLocaleLowerCase() === tag.toLocaleLowerCase())),
     records,
     practiceCount: state.practiceProgress.filter(progress => progress.songId === remove.id).reduce((total, progress) => total + progress.practiceCount, 0),
     importedNotes: Boolean(remove.notes?.trim()),
@@ -61,6 +135,7 @@ export function duplicateMergeCarryover(keep: LibrarySong, remove: LibrarySong, 
 /** Keep media IDs intact; redirect references to the retained song. */
 export function mergeDuplicateSongs(state: SongLibraryState, keep: LibrarySong, remove: LibrarySong): SongLibraryState {
   if (keep.id === remove.id) return state;
+  if (!state.songs.some(song => song.id === keep.id) || !state.songs.some(song => song.id === remove.id)) throw new Error("Bundled catalogue songs cannot be merged: their source records are read-only. Export or edit a local copy instead.");
   if (state.libraryCare?.songs.some(s => s.locked && [keep.id, remove.id].includes(s.songId))) throw new Error("Unlock both arrangements before merging.");
   for (const section of remove.sections) { const existing = keep.sections.find(s => s.id === section.id); if (existing && JSON.stringify(existing) !== JSON.stringify(section)) throw new Error("Section IDs overlap with different content. Rename the conflicting section before merging."); }
   for (const variation of remove.variations) { const existing = keep.variations.find(v => v.id === variation.id); if (existing && JSON.stringify(existing) !== JSON.stringify(variation)) throw new Error("Arrangement IDs overlap with different content. Save a separately named arrangement before merging."); }
@@ -76,8 +151,9 @@ export function mergeDuplicateSongs(state: SongLibraryState, keep: LibrarySong, 
   for (const [key, value] of Object.entries(next)) if (Array.isArray(value) && key !== "songs") (next as unknown as Record<string, unknown>)[key] = value.map(item => item && typeof item === "object" ? { ...item, ...("songId" in item ? { songId: id(item.songId) } : {}), ...("songIds" in item ? { songIds: ids(item.songIds) } : {}), ...("entries" in item ? { entries: item.entries.map((e: {songId: string}) => ({...e, songId: id(e.songId)})) } : {}) } : typeof item === "string" ? id(item) : item);
   const progress = next.practiceProgress.filter(p => p.songId === keep.id);
   next.practiceProgress = [...next.practiceProgress.filter(p => p.songId !== keep.id), ...(progress.length ? [{ ...progress[0], practiceCount: progress.reduce((n,p) => n + p.practiceCount,0), sectionsCompleted: [...new Set(progress.flatMap(p => p.sectionsCompleted))], sectionMastery: Object.assign({}, ...progress.map(p => p.sectionMastery)), sectionReviews: Object.assign({}, ...progress.map(p => p.sectionReviews)) }] : [])];
-  const retainedCare = state.libraryCare?.songs.find(s => s.songId === keep.id); const removedCare = state.libraryCare?.songs.find(s => s.songId === remove.id);
-  next.libraryCare = normalizeLibraryCare({ ...state.libraryCare, songs: [...(state.libraryCare?.songs.filter(s => ![keep.id,remove.id].includes(s.songId)) ?? []), ...([retainedCare ?? removedCare].filter(Boolean).map(s => ({ ...s!, songId: keep.id, fields: {...removedCare?.fields,...retainedCare?.fields}, privateNote: [retainedCare?.privateNote,removedCare?.privateNote].filter(Boolean).join("\n"), sharedNote: [retainedCare?.sharedNote,removedCare?.sharedNote].filter(Boolean).join("\n") })))], changes: state.libraryCare?.changes.map(c => ({...c, songId: id(c.songId)})), healthAcknowledgements: state.libraryCare?.healthAcknowledgements.map(item => ({ ...item, songId: id(item.songId) })) });
+  const normalizedCare = normalizeLibraryCare(state.libraryCare);
+  const retainedCare = normalizedCare.songs.find(s => s.songId === keep.id); const removedCare = normalizedCare.songs.find(s => s.songId === remove.id);
+  next.libraryCare = normalizeLibraryCare({ ...normalizedCare, songs: [...normalizedCare.songs.filter(s => ![keep.id,remove.id].includes(s.songId)), ...([retainedCare ?? removedCare].filter(Boolean).map(s => ({ ...s!, songId: keep.id, recommendationFeedback: retainedCare?.recommendationFeedback ?? removedCare?.recommendationFeedback, fields: {...removedCare?.fields,...retainedCare?.fields}, tags: [...new Map([...(removedCare?.tags ?? []), ...(retainedCare?.tags ?? [])].map(tag => [tag.toLocaleLowerCase(), tag])).values()].slice(0, 20), privateNote: [retainedCare?.privateNote,removedCare?.privateNote].filter(Boolean).join("\n"), sharedNote: [retainedCare?.sharedNote,removedCare?.sharedNote].filter(Boolean).join("\n") })))], changes: normalizedCare.changes.map(c => ({...c, songId: id(c.songId)})), healthAcknowledgements: normalizedCare.healthAcknowledgements.map(item => ({ ...item, songId: id(item.songId) })) });
   next.rehearsalAssignments = next.rehearsalAssignments.map(a => a.resourceType === "song" ? {...a,resourceId:id(a.resourceId)} : a);
   next.resourceAccess = next.resourceAccess.map(a => a.resourceType === "song" ? {...a,resourceId:id(a.resourceId)} : a);
   next.scheduledItems = next.scheduledItems.map(a => a.kind === "song" ? {...a,resourceId:id(a.resourceId)} : a);
@@ -96,7 +172,7 @@ export function mergeDuplicateSongs(state: SongLibraryState, keep: LibrarySong, 
 export function inspectBackup(input: unknown): string[] {
   if (!input || typeof input !== "object") return ["Backup must be an object."];
   const b = input as Partial<SongLibraryState>; const issues: string[] = [];
-  if (!Number.isInteger(b.version) || Number(b.version) < 1 || Number(b.version) > 13) issues.push("Unsupported backup version.");
+  if (!Number.isInteger(b.version) || Number(b.version) < 1 || Number(b.version) > 15) issues.push("Unsupported backup version.");
   if (!Array.isArray(b.songs) || !Array.isArray(b.collections)) return [...issues, "Missing songs or collections."];
   const ids = new Set(b.songs.map(s => s.id)); if (ids.size !== b.songs.length) issues.push("Duplicate song IDs.");
   if (b.songs.some(s => !s.id || !s.title || !Array.isArray(s.sections) || !Array.isArray(s.variations))) issues.push("Incomplete song records.");
@@ -193,13 +269,10 @@ export function mergeRestoredLibrary(current: SongLibraryState, restored: SongLi
   });
   return result;
 }
-export function libraryHealth(songs: LibrarySong[], knownChords: Set<string>, now = Date.now()) {
-  return songs.map(s => {
-    const chordBlocks = s.sections.flatMap((section) => section.blocks.flatMap((block) => block.chords ?? (block.type === "chords" ? block.text?.split(/[\s|]+/) ?? [] : [])));
-    const compositionChords = s.composition?.sections.flatMap((section) => Object.values(section.measuresByTrack).flatMap((measures) => measures.flatMap((measure) => measure.events.flatMap((event) => event.kind === "chord" && event.chord ? [event.chord] : [])))) ?? [];
-    const chords = [...chordBlocks, ...compositionChords].map((chord) => chord.trim()).filter(Boolean);
-    return { songId: s.id, title: s.title, issues: [s.origin === "imported" && !s.sourceUrl ? "Missing source link" : "", !s.sections.some(sec => sec.blocks.some(b => b.type === "lyrics" && Boolean(b.text?.trim() || b.lines?.some((line) => line.trim())))) ? "No lyrics" : "", chords.some((chord) => !knownChords.has(chord)) ? "Unresolved chord" : "", s.updatedAt && now - Date.parse(s.updatedAt) > 180 * 86400000 ? "Arrangement needs review" : ""].filter(Boolean) };
-  }).filter(s => s.issues.length);
+export { libraryHealth } from "./songLibraryHealth";
+export function unresolvedLibraryHealth<T extends { songId: string; issues: string[] }>(findings: T[], acknowledgements: LibraryHealthAcknowledgement[]): T[] {
+  const acknowledged = new Set(acknowledgements.map((item) => `${item.songId}\u0000${item.issue}`));
+  return findings.map((finding) => ({ ...finding, issues: finding.issues.filter((issue) => !acknowledged.has(`${finding.songId}\u0000${issue}`)) })).filter((finding) => finding.issues.length > 0);
 }
 const KEYS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 export function recommendKey(song: LibrarySong, neighbor?: LibrarySong) { const target = neighbor?.key ?? song.key; const original = KEYS.indexOf(song.key); const dest = KEYS.indexOf(target); const capo = original < 0 || dest < 0 ? song.variations[0]?.capo ?? 0 : (dest - original + 12) % 12; return { key: target, capo, semitones: original < 0 || dest < 0 ? 0 : dest - original }; }

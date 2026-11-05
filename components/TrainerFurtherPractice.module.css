@@ -1,0 +1,151 @@
+.root {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.root > section {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--line, rgba(148, 163, 184, .28));
+  border-radius: 14px;
+  background: var(--surface-soft, rgba(148, 163, 184, .06));
+}
+
+.root h3 {
+  margin: 0 0 .4rem;
+}
+
+.root p {
+  line-height: 1.5;
+}
+
+.root label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+  margin: .35rem .7rem .35rem 0;
+}
+
+.root select,
+.root input {
+  max-width: 100%;
+}
+
+.transition {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) auto minmax(90px, 1fr);
+  align-items: center;
+  gap: .75rem;
+  max-width: 620px;
+  margin: .75rem 0;
+}
+
+.transition > div {
+  min-width: 0;
+  text-align: center;
+}
+
+.transition > div :global(svg) {
+  display: block;
+  width: min(100%, 150px);
+  height: auto;
+  margin: 0 auto .25rem;
+}
+
+.transition > p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.voicings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: .65rem;
+  margin-top: .75rem;
+}
+
+.voicings > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.voicings article {
+  display: grid;
+  justify-items: center;
+  gap: .2rem;
+  width: min(160px, 100%);
+  padding: .55rem;
+  border: 1px solid var(--line, rgba(148, 163, 184, .28));
+  border-radius: 10px;
+}
+
+.voicings article :global(svg) {
+  width: 100%;
+  height: auto;
+}
+
+.voicings small {
+  text-align: center;
+}
+
+.beat {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  margin-left: .65rem;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  font-weight: 700;
+}
+
+.grooveSteps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(95px, 1fr));
+  gap: .45rem;
+  margin: .7rem 0;
+}
+
+.grooveSteps label {
+  display: grid;
+  justify-items: start;
+  gap: .15rem;
+  margin: 0;
+  padding: .4rem;
+  border: 1px solid var(--line, rgba(148, 163, 184, .28));
+  border-radius: 9px;
+}
+
+.grooveSteps select {
+  width: 100%;
+}
+
+.saveGroove,
+.earQuestion {
+  margin-top: .6rem;
+}
+
+.earQuestion > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin: .55rem 0;
+}
+
+.status {
+  margin: 0;
+  font-weight: 600;
+}
+
+@media (max-width: 560px) {
+  .grooveSteps {
+    grid-template-columns: repeat(2, minmax(95px, 1fr));
+  }
+
+  .transition {
+    gap: .35rem;
+  }
+}

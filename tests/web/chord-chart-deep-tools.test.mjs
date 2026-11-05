@@ -10,9 +10,11 @@ import {
   chartShapeEvidence,
   chordFamilyDifferential,
   compareChartVersions,
+  summarizeChartHistoryChange,
   explainVoicingChoice,
   explainOpenStringResonance,
   fingeringReviewHints,
+  estimateFrettingEffort,
   formatLocalVoicingReviewReport,
   generateInstrumentVoicings,
   generateSyntheticPluckSamples,
@@ -38,6 +40,24 @@ test("alternate-instrument generator returns only complete chord-formula voicing
       assert.deepEqual(result.coverage, ["R", "3", "5"]);
     }
   }
+});
+
+test("voicing constraints can target a top melody note and avoid likely barre shapes", () => {
+  const topG = generateInstrumentVoicings("C", "major", "guitar", 5, { targetTopPitchClass: pitch.G });
+  assert(topG.length > 0);
+  assert(topG.every((voicing) => voicing.topNote === "G"));
+  assert(topG.every((voicing) => Number.isFinite(voicing.effort)));
+  const noLikelyBarres = generateInstrumentVoicings("C", "major", "guitar", 5, { avoidLikelyBarre: true });
+  assert(noLikelyBarres.every((voicing) => !voicing.likelyBarre));
+});
+
+test("fingering effort stays an observable ergonomic hint, not a hand-size verdict", () => {
+  const easy = estimateFrettingEffort([-1, 0, 0, 0, 1, 0]);
+  const barre = estimateFrettingEffort([3, 3, 3, 3, -1, -1]);
+  assert.equal(easy.label, "easier");
+  assert.equal(barre.likelyBarre, true);
+  assert(barre.score > easy.score);
+  assert(barre.hints.some((hint) => hint.includes("barre may be involved")));
 });
 
 test("synthetic strum plan applies direction, articulation, alternating strokes, and tone", () => {
@@ -217,4 +237,15 @@ test("visual version diff reports cards, order, settings, tags, and notes", () =
     { selectedIds: ["c"], settings: { capo: 2, tuning: "drop-d", layout: "compact" } },
   );
   assert.deepEqual(settingsDiff.changedSettings.map((item) => item.key), ["capo", "tuning", "layout"]);
+});
+
+test("history summary includes arrangement changes before restore", () => {
+  const diff = summarizeChartHistoryChange(
+    { selectedIds: ["c"], arrangement: { sections: [{ id: "verse", title: "Verse", chords: ["C", "G"] }] } },
+    { selectedIds: ["c", "am"], arrangement: { sections: [{ id: "verse", title: "Verse", chords: ["C", "Am", "G"] }, { id: "chorus", title: "Chorus", chords: ["F"] }] } },
+  );
+  assert.deepEqual(diff.sectionsAdded, ["chorus"]);
+  assert.deepEqual(diff.sectionsChanged, ["verse"]);
+  assert.equal(diff.occurrenceDelta, 2);
+  assert.ok(diff.summary.some((line) => /Added sections: chorus/.test(line)));
 });

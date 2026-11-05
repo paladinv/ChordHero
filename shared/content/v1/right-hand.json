@@ -1,5 +1,10 @@
 {
   "schemaVersion": 1,
+  "contentProvenance": {
+    "source": "Bundled Chord Hero right-hand exercise curriculum",
+    "attribution": "Chord Hero exercise library",
+    "licenseScope": "Consult the repository license for the bundled exercise text and pattern data. This statement grants no rights to external demonstrations, user recordings, teacher media, or imported material."
+  },
   "techniques": {
     "strumming": {
       "label": "Strumming",
@@ -33,6 +38,11 @@
       "label": "Expert",
       "description": "Speed, accents, and independence"
     }
+  },
+  "difficultyEntryCriteria": {
+    "beginner": "Start here if you are new to this technique or cannot yet keep its basic motion relaxed for 30 seconds; no clean-take prerequisite.",
+    "intermediate": "Choose this level after you can hold an even eighth-note pulse near 70 BPM for 30 seconds while following written rests or string changes.",
+    "expert": "Choose this level after you can sustain the technique near 90 BPM for 30 seconds and keep deliberate accents or crossings controlled without excess tension."
   },
   "exercises": [
     {

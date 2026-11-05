@@ -33,6 +33,7 @@ import { useRightHandQuickSession } from "../../lib/useRightHandQuickSession";
 import { useRightHandLearningPreferences } from "../../lib/useRightHandLearningPreferences";
 import { useRightHandSessionContinuity, type ActiveRightHandRoutine, type RightHandSession } from "../../lib/rightHandSessionContinuity";
 import { useRightHandPageHydration } from "../../lib/useRightHandPageHydration";
+import { filterRightHandExercises, type RightHandExerciseFilter } from "../../lib/rightHandExerciseDiscovery";
 const RightHandRoutineBuilder = dynamic(() => import("../../components/RightHandRoutineBuilder"), { ssr: false });
 const RightHandResumeCard = dynamic(() => import("../../components/RightHandResumeCard"), { ssr: false });
 const RightHandSetupControls = dynamic(() => import("../../components/RightHandSetupControls"), { ssr: false, loading: () => <p className="recording-coach-loading">Loading round settings…</p> });
@@ -89,6 +90,8 @@ export default function RightHandPage() {
   const [notationGuideRequested, setNotationGuideRequested] = useState(false);
   const [showAdvancedTools, setShowAdvancedTools] = useState(false);
   const [showLearning, setShowLearning] = useState(false);
+  const [exerciseSearch, setExerciseSearch] = useState("");
+  const [exerciseFilter, setExerciseFilter] = useState<RightHandExerciseFilter>("all");
   const [challengeMode, setChallengeMode] = useState<RightHandChallengeMode>("standard");
   const [modes, setModes] = useState<PracticeModeSettings>(DEFAULT_RIGHT_HAND_MODE_SETTINGS);
   const [latestRecordedResult, setLatestRecordedResult] = useState<{ exerciseId: string; analysis: RecordingAnalysis } | null>(null);
@@ -130,6 +133,10 @@ export default function RightHandPage() {
   const exercises = useMemo(
     () => RIGHT_HAND_EXERCISES.filter((exercise) => exercise.technique === technique && exercise.difficulty === difficulty),
     [difficulty, technique]
+  );
+  const visibleExercises = useMemo(
+    () => filterRightHandExercises(exercises, exerciseSearch, exerciseFilter, progress),
+    [exerciseFilter, exerciseSearch, exercises, progress]
   );
   const baseExercise = exerciseById(selectedId) ?? exercises[0];
   const selectedExercise = useMemo(() => {
@@ -438,11 +445,11 @@ export default function RightHandPage() {
     if (!selectedExercise) return;
     setLatestRecordedResult({ exerciseId: selectedExercise.id, analysis });
     if (activeRoutine) {
-      setStatusMessage("Custom routine take kept for listening; authored exercise history was unchanged.");
+      setStatusMessage("Custom take saved; progress unchanged.");
       return;
     }
     if (analysis.scoreReliability !== "reliable" || analysis.reviewAccepted === false) {
-      setStatusMessage("Take kept for listening, but weak signal was excluded from progress and goal scoring.");
+      setStatusMessage("Weak signal saved; excluded from progress.");
       return;
     }
     setProgress((previous) => {
@@ -653,12 +660,16 @@ export default function RightHandPage() {
               </button>
             ))}
           </div>
+          <div className="exercise-discovery-controls">
+            <label htmlFor="right-hand-exercise-search">Find a drill<input id="right-hand-exercise-search" type="search" value={exerciseSearch} onChange={(event) => setExerciseSearch(event.target.value)} placeholder="Skill, drill, coaching cue, token…" /></label>
+            <label htmlFor="right-hand-exercise-filter">Practice status<select id="right-hand-exercise-filter" value={exerciseFilter} onChange={(event) => setExerciseFilter(event.target.value as RightHandExerciseFilter)}><option value="all">All drills</option><option value="new">Not started</option><option value="practiced">Practiced</option><option value="clean">Marked clean</option></select></label>
+          </div>
           <div className="exercise-browser-heading">
             <div><span className="label">{t(difficulty === "expert" ? "expert" : difficulty)}</span><p>{t(DIFFICULTY_DESCRIPTION_KEYS[difficulty])}</p></div>
-            <span>{exercises.length} drills</span>
+            <span>{visibleExercises.length} of {exercises.length} drills</span>
           </div>
           <div className="exercise-list scroll-hint">
-            {exercises.map((exercise, index) => {
+            {visibleExercises.map((exercise, index) => {
               const itemProgress = progress[exercise.id];
               return (
                 <button
@@ -666,6 +677,8 @@ export default function RightHandPage() {
                   type="button"
                   className={exercise.id === selectedExercise.id ? "active" : ""}
                   onClick={() => selectExercise(exercise)}
+                  aria-pressed={exercise.id === selectedExercise.id}
+                  title={itemProgress?.cleanSessions ? "Marked clean in a self-rated round" : undefined}
                 >
                   <span className="exercise-number">{itemProgress?.cleanSessions ? "✓" : String(index + 1).padStart(2, "0")}</span>
                   <span><strong>{exercise.title}</strong><small>{exercise.focus}{itemProgress?.bestBpm ? ` · ${itemProgress.bestBpm} BPM` : ""}</small></span>
@@ -673,6 +686,7 @@ export default function RightHandPage() {
                 </button>
               );
             })}
+            {!visibleExercises.length ? <div className="exercise-discovery-empty"><strong>No drills match these filters.</strong><p>Your selected drill remains loaded in the player.</p><button type="button" onClick={() => { setExerciseSearch(""); setExerciseFilter("all"); }}>Clear search &amp; filters</button></div> : null}
           </div>
         </aside>
         <div className="practice-player">
@@ -751,8 +765,8 @@ export default function RightHandPage() {
             <div><span className="label">Coach&apos;s cue</span><p>{selectedExercise.coaching}</p></div>
           </div>
           <details className="technique-clinic" onToggle={(event) => { if (event.currentTarget.open) setTechniqueClinicRequested(true); }}>
-            <summary>Close-up motion lesson</summary>
-            {techniqueClinicRequested ? <RightHandTechniqueClinic technique={selectedExercise.technique} /> : null}
+            <summary>Level fit, source &amp; motion</summary>
+            {techniqueClinicRequested ? <RightHandTechniqueClinic exercise={selectedExercise} /> : null}
           </details>
           <RightHandRoutineBuilder exercise={baseExercise} bpm={bpm} activeRoutineId={activeRoutine?.routineId} onApplyRoutine={applyRoutine} />
           <details className="notation-guide" onToggle={(event) => { if (event.currentTarget.open) setNotationGuideRequested(true); }}>

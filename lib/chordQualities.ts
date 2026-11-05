@@ -1,4 +1,4 @@
-import qualityCatalog from "../shared/content/v1/chord-qualities.json";
+import qualityCatalog from "../shared/content/v1/chord-qualities.json" with { type: "json" };
 
 export type ChordQualityDefinition = {
   id: string;

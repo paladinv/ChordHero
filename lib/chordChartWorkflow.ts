@@ -119,6 +119,236 @@ export function summarizeChordProConcerns(document: Pick<ChordProDocument, "occu
   };
 }
 
+export type ChordProAlignmentIssue = {
+  kind: "orphaned-lyric" | "invalid-position" | "out-of-order";
+  line: number;
+  occurrence?: number;
+  message: string;
+};
+
+/**
+ * Find source-position problems without changing the imported document. This
+ * is intentionally a small, user-actionable diagnostic: callers can link to
+ * `line` and `occurrence` in their own preview without doing work in render
+ * loops or silently rewriting source text.
+ */
+export function summarizeChordProAlignment(document: Pick<ChordProDocument, "lines" | "occurrences">) {
+  const issues: ChordProAlignmentIssue[] = [];
+  document.lines.slice(0, MAX_CHORDPRO_LINES).forEach((line) => {
+    if (!line.occurrences.length && line.lyrics.trim()) {
+      issues.push({ kind: "orphaned-lyric", line: line.line, message: `Line ${line.line} has lyric text but no chord occurrence.` });
+    }
+    let previousColumn = 0;
+    line.occurrences.slice(0, MAX_CHORDPRO_OCCURRENCES).forEach((occurrence) => {
+      if (!Number.isInteger(occurrence.column) || occurrence.column < 1) {
+        issues.push({ kind: "invalid-position", line: line.line, occurrence: occurrence.occurrence, message: `${occurrence.symbol} has no valid source column.` });
+      } else if (occurrence.column <= previousColumn) {
+        issues.push({ kind: "out-of-order", line: line.line, occurrence: occurrence.occurrence, message: `${occurrence.symbol} is out of source-column order on line ${line.line}.` });
+      }
+      previousColumn = Math.max(previousColumn, Number(occurrence.column) || 0);
+    });
+  });
+  return {
+    issues: issues.slice(0, 160),
+    orphanedLyrics: issues.filter((issue) => issue.kind === "orphaned-lyric").length,
+    invalidPositions: issues.filter((issue) => issue.kind === "invalid-position").length,
+    outOfOrder: issues.filter((issue) => issue.kind === "out-of-order").length,
+    lines: Array.from(new Set(issues.map((issue) => issue.line))).slice(0, 80),
+  };
+}
+
+/**
+ * Rebuild one ChordPro source line after explicit position corrections. Tags
+ * are moved relative to the lyric-only stream, so `[C]hello` nudged later
+ * becomes `h[C]ello`; lyric characters and tag order are never discarded.
+ */
+export function correctChordProSourceLine(raw: string, occurrences: readonly Pick<ChordProOccurrence, "symbol" | "column" | "occurrence">[], offsets: Record<number, number> = {}) {
+  const source = typeof raw === "string" ? raw : "";
+  const tags = occurrences.slice(0, MAX_CHORDPRO_OCCURRENCES).map((occurrence, index) => {
+    const start = Math.max(0, Math.min(source.length, Math.round(Number(occurrence.column) || 1) - 1));
+    const lyricIndex = source.slice(0, start).replace(/\[[^\]]*\]/g, "").length;
+    const offset = Math.max(-MAX_TEXT, Math.min(MAX_TEXT, Math.round(Number(offsets[occurrence.occurrence]) || 0)));
+    return { symbol: occurrence.symbol, occurrence: occurrence.occurrence, lyricIndex: Math.max(0, lyricIndex + offset), index };
+  });
+  if (!tags.length) return source;
+  const lyrics = source.replace(/\[[^\]]*\]/g, "");
+  const ordered = [...tags].sort((left, right) => left.lyricIndex - right.lyricIndex || left.index - right.index);
+  let output = "";
+  let lyricIndex = 0;
+  ordered.forEach((tag) => {
+    const target = Math.min(lyrics.length, Math.max(0, tag.lyricIndex));
+    output += lyrics.slice(lyricIndex, target);
+    output += `[${tag.symbol}]`;
+    lyricIndex = target;
+  });
+  return output + lyrics.slice(lyricIndex);
+}
+
+export type ChartAnchorValidationIssue = {
+  kind: "invalid" | "duplicate" | "out-of-order";
+  index: number;
+  sectionId?: string;
+  message: string;
+};
+
+/** Validate raw anchors before normalizeChartAnchors sorts/deduplicates them. */
+export function validateChartAnchors(value: unknown) {
+  const source = Array.isArray(value) ? value.slice(0, MAX_CHART_ANCHORS) : [];
+  const issues: ChartAnchorValidationIssue[] = [];
+  const seen = new Set<string>();
+  let previousAudio = -Infinity;
+  let previousSection = "";
+  let previousBar = 0;
+  let previousOccurrence = 0;
+  source.forEach((raw, index) => {
+    if (!raw || typeof raw !== "object") {
+      issues.push({ kind: "invalid", index, message: "Anchor is not an object." });
+      return;
+    }
+    const item = raw as Partial<ChartTimeAnchor>;
+    const sectionId = cleanText(item.sectionId, 80).trim();
+    const bar = Number(item.bar);
+    const occurrence = Number(item.occurrence);
+    const audioSeconds = Number(item.audioSeconds);
+    if (!sectionId || !Number.isFinite(bar) || !Number.isFinite(occurrence) || !Number.isFinite(audioSeconds) || bar < 1 || occurrence < 1 || audioSeconds < 0 || audioSeconds > 86_400) {
+      issues.push({ kind: "invalid", index, sectionId: sectionId || undefined, message: `Anchor ${index + 1} needs a section, positive bar/occurrence, and time from 0 to 24 hours.` });
+      return;
+    }
+    const key = `${sectionId}:${Math.round(bar)}:${Math.round(occurrence)}`;
+    if (seen.has(key)) issues.push({ kind: "duplicate", index, sectionId, message: `Anchor ${key} is duplicated.` });
+    seen.add(key);
+    if (audioSeconds < previousAudio) issues.push({ kind: "out-of-order", index, sectionId, message: `Anchor ${key} moves backward in audio time.` });
+    const roundedBar = Math.round(bar);
+    const roundedOccurrence = Math.round(occurrence);
+    if (previousSection === sectionId && (roundedBar < previousBar || (roundedBar === previousBar && roundedOccurrence < previousOccurrence))) issues.push({ kind: "out-of-order", index, sectionId, message: `Anchor ${key} is out of chart order within this section.` });
+    previousAudio = audioSeconds;
+    previousSection = sectionId;
+    previousBar = roundedBar;
+    previousOccurrence = roundedOccurrence;
+  });
+  return { valid: issues.length === 0, issues: issues.slice(0, 160), invalid: issues.filter((issue) => issue.kind === "invalid").length, duplicates: issues.filter((issue) => issue.kind === "duplicate").length, outOfOrder: issues.filter((issue) => issue.kind === "out-of-order").length };
+}
+
+export type ChartExportFormat = "json" | "chordpro" | "musicxml";
+export type ChartExportFidelity = { format: ChartExportFormat; label: string; preserves: string[]; omits: string[] };
+
+/** Keep export promises explicit and comparable in the UI. */
+export function chartExportFidelity(format: ChartExportFormat, context: boolean | { hasArrangement?: boolean; hasLyrics?: boolean; hasSourcePositions?: boolean } = true): ChartExportFidelity {
+  const details = typeof context === "boolean" ? { hasArrangement: context, hasLyrics: context, hasSourcePositions: context } : context;
+  if (format === "chordpro") return { format, label: "ChordPro", preserves: ["chord symbols", ...(details.hasLyrics ? ["lyrics"] : []), ...(details.hasArrangement ? ["line spacing"] : []), ...(details.hasSourcePositions ? ["corrected source chord positions"] : []), "title and key metadata"], omits: [details.hasLyrics ? "" : "lyrics", details.hasSourcePositions ? "" : "source chord positions", "voicing diagrams", "practice history and comfort ratings", "audio anchors and session media", "per-occurrence durations outside ChordPro source"].filter(Boolean) };
+  if (format === "musicxml") return { format, label: "MusicXML", preserves: ["chord roots and harmony metadata", "basic measure container"], omits: ["lyrics and ChordPro source spacing", "voicing diagrams and local shape choices", "practice settings/history", "audio anchors and session media"] };
+  return { format, label: "Chart JSON", preserves: ["saved chart settings and selected shapes", "arrangement, lyrics, cues, durations, anchors, and bounded history"], omits: ["local player profiles", "session-only audio/video and raw backing audio", "browser-only UI state"] };
+}
+
+export type ChartFilterSnapshot = {
+  root: string; difficulty: string; quality: string; position: string; characteristic: string;
+  functionKey: string; functionRole: string; search: string; melodyFilter: string;
+  melodyNote: string; bassFilter: string; comfortFilter: string; essentialOnly: boolean;
+};
+export type SavedChartFilterView = { id: string; name: string; updatedAt: string; filters: ChartFilterSnapshot };
+export const MAX_SAVED_CHART_FILTER_VIEWS = 8;
+
+/** Small, device-local library queries; intentionally separate from saved chart content. */
+export function normalizeSavedChartFilterViews(value: unknown): SavedChartFilterView[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, MAX_SAVED_CHART_FILTER_VIEWS).flatMap((raw, index) => {
+    if (!raw || typeof raw !== "object") return [];
+    const item = raw as Partial<SavedChartFilterView>;
+    const filters = item.filters && typeof item.filters === "object" ? item.filters as Partial<ChartFilterSnapshot> : {};
+    const updatedAt = typeof item.updatedAt === "string" && Number.isFinite(Date.parse(item.updatedAt)) ? new Date(item.updatedAt).toISOString() : "";
+    const id = cleanText(item.id, 80).trim() || `chart-filter-view-${index + 1}`;
+    const name = cleanText(item.name, 60).trim() || `Filter view ${index + 1}`;
+    return [{ id, name, updatedAt, filters: {
+      root: cleanText(filters.root, 40) || "all", difficulty: cleanText(filters.difficulty, 40) || "all",
+      quality: cleanText(filters.quality, 80) || "all", position: cleanText(filters.position, 40) || "all",
+      characteristic: cleanText(filters.characteristic, 40) || "all", functionKey: cleanText(filters.functionKey, 40) || "G",
+      functionRole: cleanText(filters.functionRole, 40) || "all", search: cleanText(filters.search, 60).trim(),
+      melodyFilter: cleanText(filters.melodyFilter, 24) || "all", melodyNote: cleanText(filters.melodyNote, 8),
+      bassFilter: cleanText(filters.bassFilter, 8) || "all", comfortFilter: cleanText(filters.comfortFilter, 24) || "all",
+      essentialOnly: filters.essentialOnly !== false,
+    } }];
+  });
+}
+
+export function upsertSavedChartFilterView(views: readonly SavedChartFilterView[], view: SavedChartFilterView) {
+  const normalized = normalizeSavedChartFilterViews([view])[0];
+  if (!normalized) return normalizeSavedChartFilterViews(views);
+  return [normalized, ...normalizeSavedChartFilterViews(views).filter((item) => item.id !== normalized.id)].slice(0, MAX_SAVED_CHART_FILTER_VIEWS);
+}
+
+export type MergeableChartContent = {
+  selectedIds: string[];
+  annotations: Record<string, unknown>;
+  cardAnnotations: Record<string, unknown>;
+  sectionCues?: Record<string, unknown>;
+  tags?: string[];
+  recognitionMisses?: Record<string, number>;
+  arrangement?: { sections?: Array<{ id?: string; title: string; chords: string[]; [key: string]: unknown }>; [key: string]: unknown } | null;
+};
+
+/**
+ * Non-destructive import merge: existing values win on collisions, while new
+ * card ids, tags, missing annotations, cues, and uniquely named sections are
+ * added. Arrangement metadata/settings are retained from the existing chart.
+ */
+export function mergeImportedChartContent<T extends MergeableChartContent>(existing: T, incoming: T): T {
+  const existingSections = existing.arrangement?.sections ?? [];
+  const incomingSections = incoming.arrangement?.sections ?? [];
+  const sectionKey = (section: { id?: string; title: string }) => (section.id || section.title).trim().toLocaleLowerCase();
+  const existingKeys = new Set(existingSections.map(sectionKey));
+  const addedSections = incomingSections.filter((section) => {
+    const key = sectionKey(section);
+    if (existingKeys.has(key)) return false;
+    existingKeys.add(key);
+    return true;
+  });
+  const arrangement = existing.arrangement
+    ? { ...incoming.arrangement, ...existing.arrangement, sections: [...existingSections, ...addedSections].slice(0, 80) }
+    : incoming.arrangement ?? null;
+  const annotations = { ...incoming.annotations, ...existing.annotations };
+  for (const [key, value] of Object.entries(incoming.annotations)) if (annotations[key] === "" || annotations[key] === null || annotations[key] === undefined) annotations[key] = value;
+  const cardAnnotations = { ...(incoming.cardAnnotations ?? {}), ...(existing.cardAnnotations ?? {}) };
+  const sectionCues = { ...(incoming.sectionCues ?? {}), ...(existing.sectionCues ?? {}) };
+  const recognitionMisses = { ...(incoming.recognitionMisses ?? {}), ...(existing.recognitionMisses ?? {}) };
+  for (const [key, count] of Object.entries(incoming.recognitionMisses ?? {})) recognitionMisses[key] = Math.max(Number(recognitionMisses[key]) || 0, Number(count) || 0);
+  return {
+    ...incoming,
+    ...existing,
+    selectedIds: Array.from(new Set([...existing.selectedIds, ...incoming.selectedIds])).slice(0, 240),
+    annotations,
+    cardAnnotations,
+    sectionCues,
+    tags: Array.from(new Set([...(existing.tags ?? []), ...(incoming.tags ?? [])])).slice(0, 80),
+    recognitionMisses,
+    arrangement,
+  } as T;
+}
+
+export type ShapeRankingFactorInput = { preferred?: boolean; avoided?: boolean; transitionScore?: number | null; comfortRating?: number | null; comfortScore?: number | null; skillScore?: number | null };
+export function explainShapeRankingFactors(input: ShapeRankingFactorInput) {
+  const factors: Array<{ label: string; detail: string }> = [];
+  if (input.preferred) factors.push({ label: "Preferred", detail: "−100 ranking bonus" });
+  if (input.avoided) factors.push({ label: "Avoided", detail: "+100 penalty; shape remains visible" });
+  if (input.transitionScore !== undefined && input.transitionScore !== null) factors.push({ label: "Transition", detail: `${Math.round(input.transitionScore)}/100 movement cost` });
+  if (input.comfortRating !== undefined && input.comfortRating !== null) factors.push({ label: "Comfort", detail: `${Math.round(input.comfortRating)}/5 rating → ${Math.round(-input.comfortRating * 10)} ranking points` });
+  else if (input.comfortScore !== undefined && input.comfortScore !== null) factors.push({ label: "Comfort", detail: `${Math.round(input.comfortScore)} ranking points` });
+  if (input.skillScore !== undefined && input.skillScore !== null) factors.push({ label: "Skill", detail: `${Math.round(input.skillScore)} skill-fit score` });
+  return factors;
+}
+
+export const CHART_BACKUP_SCHEMA = "chord-hero.chart-backup.v1";
+export const MAX_CHART_BACKUP_CHARTS = 20;
+export function buildChartBackup(charts: unknown, exportedAt = new Date().toISOString()) {
+  const safeCharts = Array.isArray(charts) ? charts.slice(0, MAX_CHART_BACKUP_CHARTS) : [];
+  return { schema: CHART_BACKUP_SCHEMA, exportedAt: cleanText(exportedAt, 40), scope: "charts-only" as const, charts: safeCharts, exclusions: ["local player profiles", "session-only audio/video", "raw backing audio"] as const };
+}
+export function inspectChartBackup(value: unknown) {
+  const item = value && typeof value === "object" ? value as { schema?: unknown; charts?: unknown } : {};
+  const charts = Array.isArray(item.charts) ? item.charts.slice(0, MAX_CHART_BACKUP_CHARTS) : [];
+  const compatible = item.schema === CHART_BACKUP_SCHEMA || item.schema === "chord-hero.local-chart-package.v1";
+  return { compatible, charts, chartCount: charts.length, invalidEnvelope: !compatible || !Array.isArray(item.charts), hasProfiles: false, hasAudio: false };
+}
+
 export type ChartAnchorKey = { sectionId: string; bar: number; occurrence: number };
 export type ChartTimeAnchor = ChartAnchorKey & { audioSeconds: number; label?: string };
 
@@ -250,14 +480,14 @@ export function summarizeTransitionTrend(value: unknown) {
 }
 
 export type LocalChartComfort = { maxFretSpan: number; maxFretPosition: number; avoidBarre: boolean; avoidPinky: boolean };
-export type LocalChartProfile = { id: string; name: string; instrument: string; tuning: string; capo: number; handedness: "right" | "left"; comfort: LocalChartComfort; display: { textScale: "normal" | "large" | "xlarge"; highContrast: boolean; layout: "compact" | "full" } };
+export type LocalChartProfile = { id: string; name: string; instrument: string; tuning: string; capo: number; handedness: "right" | "left"; comfort: LocalChartComfort; display: { textScale: "normal" | "large" | "xlarge"; highContrast: boolean; layout: "compact" | "full" }; presentation: { spellingPreference: "key-aware" | "sharp" | "flat" | "both"; paperSize: "letter" | "a4"; printMargin: "narrow" | "normal" | "wide"; columns: 2 | 3; nashville: boolean; printLayout: "compact" | "full"; exportFormat: "json" | "chordpro" | "musicxml" } };
 export const MAX_LOCAL_CHART_PROFILES = 8;
 
 export function normalizeChartProfiles(value: unknown): LocalChartProfile[] {
   if (!Array.isArray(value)) return [];
   return value.slice(0, MAX_LOCAL_CHART_PROFILES).flatMap((raw, index) => {
     if (!raw || typeof raw !== "object") return [];
-    const item = raw as Partial<LocalChartProfile> & { display?: Partial<LocalChartProfile["display"]> };
+    const item = raw as Partial<LocalChartProfile> & { display?: Partial<LocalChartProfile["display"]>; presentation?: Partial<LocalChartProfile["presentation"]> };
     const id = cleanText(item.id, 80) || `profile-${index + 1}`;
     const name = cleanText(item.name, 60) || `Profile ${index + 1}`;
     const textScale = ["normal", "large", "xlarge"].includes(String(item.display?.textScale)) ? item.display?.textScale as LocalChartProfile["display"]["textScale"] : "normal";
@@ -265,7 +495,8 @@ export function normalizeChartProfiles(value: unknown): LocalChartProfile[] {
     const rawComfort = item.comfort && typeof item.comfort === "object" ? item.comfort as Partial<LocalChartComfort> : {};
     const legacyComfort = Number(item.comfort);
     const comfort = { maxFretSpan: Math.max(1, Math.min(7, Math.round(Number(rawComfort.maxFretSpan) || (Number.isFinite(legacyComfort) ? legacyComfort : 7)))), maxFretPosition: Math.max(1, Math.min(24, Math.round(Number(rawComfort.maxFretPosition) || 12))), avoidBarre: rawComfort.avoidBarre === true, avoidPinky: rawComfort.avoidPinky === true };
-    return [{ id, name, instrument: cleanText(item.instrument, 60) || "guitar", tuning: cleanText(item.tuning, 80) || "standard", capo: Math.max(0, Math.min(24, Math.round(Number(item.capo) || 0))), handedness, comfort, display: { textScale, highContrast: item.display?.highContrast === true, layout: item.display?.layout === "compact" ? "compact" : "full" } }];
+    const presentation: Partial<LocalChartProfile["presentation"]> = item.presentation ?? {};
+    return [{ id, name, instrument: cleanText(item.instrument, 60) || "guitar", tuning: cleanText(item.tuning, 80) || "standard", capo: Math.max(0, Math.min(24, Math.round(Number(item.capo) || 0))), handedness, comfort, display: { textScale, highContrast: item.display?.highContrast === true, layout: item.display?.layout === "compact" ? "compact" : "full" }, presentation: { spellingPreference: ["key-aware", "sharp", "flat", "both"].includes(String(presentation.spellingPreference)) ? presentation.spellingPreference as LocalChartProfile["presentation"]["spellingPreference"] : "key-aware", paperSize: presentation.paperSize === "a4" ? "a4" : "letter", printMargin: ["narrow", "normal", "wide"].includes(String(presentation.printMargin)) ? presentation.printMargin as LocalChartProfile["presentation"]["printMargin"] : "normal", columns: Number(presentation.columns) === 2 ? 2 : 3, nashville: presentation.nashville === true, printLayout: presentation.printLayout === "compact" ? "compact" : (item.display?.layout === "compact" ? "compact" : "full"), exportFormat: ["json", "chordpro", "musicxml"].includes(String(presentation.exportFormat)) ? presentation.exportFormat as LocalChartProfile["presentation"]["exportFormat"] : "json" } }];
   });
 }
 

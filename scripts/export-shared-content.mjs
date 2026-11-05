@@ -31,6 +31,7 @@ function loadTypeScriptModule(relativePath) {
 
 const chords = loadTypeScriptModule("lib/chords.ts");
 const rightHand = loadTypeScriptModule("lib/rightHandExercises.ts");
+const rightHandDocument = JSON.parse(fs.readFileSync(path.join(root, "shared/content/v1/right-hand.json"), "utf8"));
 const songs = JSON.parse(fs.readFileSync(path.join(root, "shared/content/v1/songs.json"), "utf8"));
 const settingsDocument = JSON.parse(fs.readFileSync(path.join(root, "shared/content/v1/settings.json"), "utf8"));
 const settings = {
@@ -56,8 +57,10 @@ const files = {
   },
   "right-hand.json": {
     schemaVersion: 1,
+    contentProvenance: rightHandDocument.contentProvenance,
     techniques: rightHand.TECHNIQUE_DETAILS,
     difficulties: rightHand.DIFFICULTY_DETAILS,
+    difficultyEntryCriteria: rightHandDocument.difficultyEntryCriteria,
     exercises: rightHand.RIGHT_HAND_EXERCISES
   },
   "songs.json": {

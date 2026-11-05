@@ -192,9 +192,23 @@ function drawNotationSystem(song: LibrarySong, bars: TimelineBar[], view: Notati
         context.textAlign = "right"; context.fillText(bar.meter, x2 - 9, top + 42); context.textAlign = "left";
         const accidentalState=new Map<string,number>();
         const partEvents=bar.events.filter(item=>item.track.id===track.id);
-        const beamGroups=new Map<number,typeof partEvents>();const groupSize=/^(6|9|12)\/8$/.test(bar.meter)?1.5:1;
-        for(const cue of partEvents)if(cue.event.kind!=="rest"&&!cue.event.grace&&cue.event.durationBeats<1){const group=Math.floor(cue.event.startBeat/groupSize);beamGroups.set(group,[...(beamGroups.get(group)??[]),cue]);}
-        const beamed=new Set([...beamGroups.values()].filter(group=>group.length>1).flatMap(group=>group.map(cue=>cue.event.id)));
+        const groupSize=/^(6|9|12)\/8$/.test(bar.meter)?1.5:1;
+        const beamGroups: typeof partEvents[] = [];
+        let beamRun: typeof partEvents = [];
+        let beamGroup = -1;
+        let beamRunEnd = -1;
+        const finishBeamRun = () => { if (beamRun.length > 1) beamGroups.push(beamRun); beamRun = []; beamGroup = -1; beamRunEnd = -1; };
+        for (const cue of partEvents.slice().sort((a, b) => a.event.startBeat - b.event.startBeat)) {
+          const { startBeat, durationBeats } = cue.event;
+          if (cue.event.kind === "rest" || cue.event.grace || durationBeats >= 1) { finishBeamRun(); continue; }
+          const nextGroup = Math.floor((startBeat + 0.0001) / groupSize);
+          if (beamRun.length && (nextGroup !== beamGroup || Math.abs(startBeat - beamRunEnd) > 0.01)) finishBeamRun();
+          if (!beamRun.length) beamGroup = nextGroup;
+          beamRun.push(cue);
+          beamRunEnd = startBeat + durationBeats;
+        }
+        finishBeamRun();
+        const beamed=new Set(beamGroups.flatMap(group=>group.map(cue=>cue.event.id)));
         const occupied=partEvents.filter(cue=>!cue.event.grace).slice().sort((a,b)=>a.event.startBeat-b.event.startBeat);let restAt=0;
         for(const cue of occupied){if(cue.event.startBeat>restAt+.01)restSymbol(context,x1+15+(restAt/bar.measureBeats)*(barWidth-30),staffTop+18,cue.event.startBeat-restAt,(barWidth-30)/bar.measureBeats);restAt=Math.max(restAt,cue.event.startBeat+cue.event.durationBeats);}
         if(restAt<bar.measureBeats-.01)restSymbol(context,occupied.length?x1+15+(restAt/bar.measureBeats)*(barWidth-30):x1+barWidth/2,staffTop+18,occupied.length?bar.measureBeats-restAt:bar.measureBeats===measureQuarterBeats(bar.meter)?4:bar.measureBeats,(barWidth-30)/bar.measureBeats);
@@ -267,11 +281,13 @@ function drawNotationSystem(song: LibrarySong, bars: TimelineBar[], view: Notati
             }
           });
         }
-        for(const group of beamGroups.values())if(group.length>1){
+        for(const group of beamGroups){
           const points=group.map(cue=>({cue,x:x1+15+(cue.event.startBeat/bar.measureBeats)*(barWidth-30),y:staffBottom-(staffStep((cue.pitches[0]??64)+(track.instrument==="guitar"?12:0),song.composition?.key??song.key)-baseStep)*lineGap/2}));
           const up=Math.min(...points.map(point=>point.y))-25>top+48;const beamY=up?Math.min(...points.map(point=>point.y))-25:Math.max(...points.map(point=>point.y))+25;
           context.strokeStyle=ink;context.lineWidth=4;context.beginPath();context.moveTo(points[0].x+(up?6:-6),beamY);context.lineTo(points.at(-1)!.x+(up?6:-6),beamY);context.stroke();
-          for(const point of points){context.lineWidth=1.4;context.beginPath();context.moveTo(point.x+(up?6:-6),point.y);context.lineTo(point.x+(up?6:-6),beamY);context.stroke();if(point.cue.event.durationBeats<=.25){context.lineWidth=3;context.beginPath();context.moveTo(point.x+(up?6:-6),beamY+(up?7:-7));context.lineTo(point.x+(up?17:5),beamY+(up?7:-7));context.stroke();}}
+          for(const point of points){context.lineWidth=1.4;context.beginPath();context.moveTo(point.x+(up?6:-6),point.y);context.lineTo(point.x+(up?6:-6),beamY);context.stroke();}
+          const sixteenthPoints=points.filter(point=>point.cue.event.durationBeats<=.25+0.001);
+          if(sixteenthPoints.length){context.lineWidth=2.5;context.beginPath();for(let index=0;index<sixteenthPoints.length;index+=1){const point=sixteenthPoints[index];const next=sixteenthPoints[index+1];const y=beamY+(up?7:-7);if(next&&next.cue.event.startBeat-point.cue.event.startBeat<=point.cue.event.durationBeats+.01){context.moveTo(point.x+(up?6:-6),y);context.lineTo(next.x+(up?6:-6),y);index+=1;}else{context.moveTo(point.x+(up?6:-6),y);context.lineTo(point.x+(up?16:-16),y);}}context.stroke();}
         }
         context.textAlign = "left";
         if (localIndex === pageBars.length - 1) { context.beginPath(); context.moveTo(x2, staffTop - 5); context.lineTo(x2, staffBottom + 7); context.stroke(); }
@@ -343,7 +359,9 @@ export function notationPageGroups(song: LibrarySong, bars: TimelineBar[], view:
     const previous = row.at(-1);
     const section = song.composition?.sections.find((item) => item.id === bar.sectionId);
     const startsSection = bar.measureIndex === 0 && bar.repeat === 1;
+    const systemBreakBefore = song.composition?.tracks.some((track) => section?.measuresByTrack[track.id]?.[bar.measureIndex]?.systemBreakBefore) ?? false;
     if (startsSection && (layout.sectionBreaks || section?.pageBreak)) { appendRow(); flush(); }
+    else if (systemBreakBefore) appendRow();
     else if (previous && previous.sectionId !== bar.sectionId) appendRow();
     const density = Math.max(0,...tracks.map(track=>new Set(bar.events.filter(cue=>cue.track.id===track.id).map(cue=>cue.event.startBeat)).size));
     const limit = density>8?1:density>4?Math.min(2,barsPerLine):barsPerLine;

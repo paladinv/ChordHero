@@ -31,6 +31,11 @@ const literalOrSong = { ...catalog[0], id: "literal-or", title: "Love or Let Her
 assert.ok(rankSongSearch(buildSongSearchIndex([literalOrSong]), '"Love or Let Her"').has(literalOrSong.id), "OR inside a quoted phrase is not treated as a boolean operator");
 assert.equal(rankSongSearch(index, Array.from({ length: 9 }, (_, i) => `phrase${i}`).join(" OR ")).size, 0, "boolean alternatives are bounded");
 assert.ok(rankSongSearch(buildSongSearchIndex([progressionSong]), "prog:C G Am F").has(progressionSong.id), "explicit progression search finds a transposed ordered progression");
+const grooveSong = { ...progressionSong, id: "groove-test", variations: [{ ...progressionSong.variations[0], name: "Fingerstyle shuffle", arrangementKind: "fingerstyle", technique: "fingerpicking", feel: "shuffle blues", pattern: "alternating bass", timeSignature: "6/8" }] };
+const grooveIndex = buildSongSearchIndex([grooveSong]);
+assert.ok(rankSongSearch(grooveIndex, "groove:shuffle fingerpicking 6/8").has(grooveSong.id), "groove query combines feel, technique, and meter from one variation");
+assert.ok(rankSongSearch(grooveIndex, "arrangement:fingerstyle").has(grooveSong.id), "arrangement query locates a named variation under its canonical song");
+assert.ok(rankSongSearch(grooveIndex, "fingerstyle shuffle").has(grooveSong.id), "ordinary search also indexes variation names and feel metadata");
 assert.equal(findCanonicalTitleMatch([progressionSong], "Campfire Changes", "Practice", { [progressionSong.id]: ["Campfire Changes"] }).id, progressionSong.id, "alias match resolves to the canonical song record");
 assert.equal(rankSongSearch(buildSongSearchIndex([progressionSong]), "prog:G D").has(progressionSong.id), true, "progression search accepts a shorter ordered phrase");
 

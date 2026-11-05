@@ -2,6 +2,16 @@ import type { PracticeAssignment, PracticeFeedbackAttachment, PracticeResult } f
 
 export type TeacherExportOptions = { redactIdentity?: boolean; includeSharedAttachments?: boolean };
 
+/** Add a standard media seek fragment without exposing any local recording bytes. */
+export function timestampedTeacherMediaURL(url: string, timestampSeconds: number): string | null {
+  if (!/^https:\/\//i.test(url.trim()) || !Number.isFinite(timestampSeconds) || timestampSeconds < 0 || timestampSeconds > 86_400) return null;
+  try {
+    const parsed = new URL(url.trim().slice(0, 2000));
+    parsed.hash = `t=${Math.round(timestampSeconds * 100) / 100}`;
+    return parsed.toString();
+  } catch { return null; }
+}
+
 /** A safe, portable teacher packet. Audio/video bytes are never included. */
 export function rightHandTeacherExport(assignments: readonly PracticeAssignment[], events: readonly PracticeResult[], options: TeacherExportOptions = {}) {
   const redactIdentity = options.redactIdentity !== false;
@@ -42,5 +52,8 @@ export function feedbackAttachmentFromInput(input: { kind: PracticeFeedbackAttac
   const label = input.label.trim();
   if (!label || !Number.isFinite(input.timestampSeconds ?? 0) || (input.timestampSeconds ?? 0) < 0 || (input.timestampSeconds ?? 0) > 86_400) return null;
   if (input.kind === "recordingReference" ? !input.recordingId?.trim() : !/^https:\/\//i.test(input.url?.trim() ?? "")) return null;
-  return { id: globalThis.crypto?.randomUUID?.() ?? `attachment-${Date.now()}`, kind: input.kind, label: label.slice(0, 160), url: input.kind === "recordingReference" ? undefined : input.url!.trim().slice(0, 2000), recordingId: input.kind === "recordingReference" ? input.recordingId!.trim().slice(0, 160) : undefined, createdAt: new Date().toISOString(), timestampSeconds: input.timestampSeconds ?? 0, consentNote: input.consentNote?.trim().slice(0, 300) ?? "", consent: input.consent };
+  const timestampSeconds = input.timestampSeconds ?? 0;
+  const url = input.kind === "recordingReference" ? undefined : timestampedTeacherMediaURL(input.url!.trim(), timestampSeconds);
+  if (input.kind !== "recordingReference" && !url) return null;
+  return { id: globalThis.crypto?.randomUUID?.() ?? `attachment-${Date.now()}`, kind: input.kind, label: label.slice(0, 160), url: url ?? undefined, recordingId: input.kind === "recordingReference" ? input.recordingId!.trim().slice(0, 160) : undefined, createdAt: new Date().toISOString(), timestampSeconds, consentNote: input.consentNote?.trim().slice(0, 300) ?? "", consent: input.consent };
 }

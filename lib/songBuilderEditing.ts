@@ -11,7 +11,7 @@ export function resolveSection(composition: SongComposition, section: SongCompos
   if (!source) return section;
   const mixByTrack = { ...(source.mixByTrack ?? {}) };
   Object.entries(section.mixByTrack ?? {}).forEach(([trackId, mix]) => { mixByTrack[trackId] = { ...mixByTrack[trackId], ...mix }; });
-  return { ...source, id: section.id, title: section.title, repeats: section.repeats, linkedTo: source.id, pageBreak: section.pageBreak, mixByTrack: Object.keys(mixByTrack).length ? mixByTrack : undefined };
+  return { ...source, id: section.id, title: section.title, repeats: section.repeats, linkedTo: source.id, pageBreak: section.pageBreak, mixByTrack: Object.keys(mixByTrack).length ? mixByTrack : undefined, reviewThreads: section.reviewThreads ?? source.reviewThreads };
 }
 
 export function syncLinkedSections(composition: SongComposition): SongComposition {
@@ -41,7 +41,7 @@ export function pasteMeasures(composition: SongComposition, sectionId: string, t
     const measuresByTrack = Object.fromEntries(composition.tracks.map((track) => {
       const measures = [...(section.measuresByTrack[track.id] ?? [])];
       while (measures.length < count) measures.push({ id: uid(), events: [] });
-      if (track.id === trackId) clipboard.forEach((measure, offset) => { measures[start + offset] = { id: uid(), events: measure.events.map((event) => {
+      if (track.id === trackId) clipboard.forEach((measure, offset) => { measures[start + offset] = { ...measure, id: uid(), events: measure.events.map((event) => {
         const copied = { ...transposeEvent(event, transpose), id:copiedIds.get(event.id)!, connectedTo:event.connectedTo?copiedIds.get(event.connectedTo):undefined, splitGroup:event.splitGroup?copiedIds.get(event.splitGroup):undefined, startBeat: event.startBeat + shift };
         if (copied.midiPitches?.length) {
           const occupied = new Set<number>();
@@ -188,25 +188,61 @@ const SCALE_NOTES: Record<string, string[]> = {
   Am: ["A", "B", "C", "D", "E", "F", "G"], Em: ["E", "F#", "G", "A", "B", "C", "D"], Bm: ["B", "C#", "D", "E", "F#", "G", "A"], "F#m": ["F#", "G#", "A", "B", "C#", "D", "E"], "C#m": ["C#", "D#", "E", "F#", "G#", "A", "B"], "G#m": ["G#", "A#", "B", "C#", "D#", "E", "F#"], Dm: ["D", "E", "F", "G", "A", "Bb", "C"], Gm: ["G", "A", "Bb", "C", "D", "Eb", "F"], Cm: ["C", "D", "Eb", "F", "G", "Ab", "Bb"], Fm: ["F", "G", "Ab", "Bb", "C", "Db", "Eb"], Bbm: ["Bb", "C", "Db", "Eb", "F", "Gb", "Ab"], Ebm: ["Eb", "F", "Gb", "Ab", "Bb", "Cb", "Db"],
 };
 
-/** Diatonic triads that fit the song key, suitable for reharmonizing a selected chord. */
-export function suggestHarmonicChords(key: string, current = "") {
+/** Common diatonic, borrowed, and secondary-dominant colors ranked by bass-root distance. */
+export function suggestHarmonicChords(key: string, current = "", previousChord = current) {
   const minor = /m$/.test(key);
   const scaleNotes = SCALE_NOTES[key];
   if (!scaleNotes) return [];
   const scale = scaleNotes.map((note) => CHORD_ROOTS[note]);
-  return scale.map((degree, index) => {
+  const namesSharp = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  const namesFlat = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+  const spell = (pitch: number) => (/[b]/.test(key) ? namesFlat : namesSharp)[((pitch % 12) + 12) % 12];
+  const romanNumerals = ["I", "II", "III", "IV", "V", "VI", "VII"];
+  const describeRole = (index: number, quality: string) => {
+    const role = index === 0 || index === 2 || minor && index === 5 ? "Tonic" : index === 1 || index === 3 ? "Predominant" : index === 4 ? "Dominant" : "Color";
+    const numeral = romanNumerals[index];
+    const roman = quality.includes("dim") ? `${numeral.toLowerCase()}°` : quality.startsWith("m") ? numeral.toLowerCase() : numeral;
+    return { role, roman };
+  };
+  const options: Array<{ chord: string; roman: string; role: string; kind: string; explanation: string; root: number }> = [];
+  const rootOf = (chord: string) => { const root = chord.match(/^([A-G](?:#|b)?)/)?.[1]; return root ? CHORD_ROOTS[root] : undefined; };
+  const add = (chord: string, roman: string, role: string, kind: string, explanation: string, root: number) => {
+    if (chord === current || options.some((item) => item.chord === chord)) return;
+    options.push({ chord, roman, role, kind, explanation, root });
+  };
+  scale.forEach((degree, index) => {
     const third = (scale[(index + 2) % 7] + (index + 2 >= 7 ? 12 : 0)) - degree;
     const fifth = (scale[(index + 4) % 7] + (index + 4 >= 7 ? 12 : 0)) - degree;
+    const seventh = (scale[(index + 6) % 7] + (index + 6 >= 7 ? 12 : 0)) - degree;
     const quality = third === 3 && fifth === 6 ? "dim" : third === 3 ? "m" : "";
-    const chord = `${scaleNotes[index]}${quality}`;
-    const majorRoman = ["I", "II", "III", "IV", "V", "VI", "VII"];
-    const minorRoman = ["I", "II", "III", "IV", "V", "VI", "VII"];
-    const numeral = (minor ? minorRoman : majorRoman)[index];
-    const roman = quality === "m" ? numeral.toLowerCase() : quality === "dim" ? `${numeral.toLowerCase()}°` : numeral;
-    const role = index === 0 || index === 2 || minor && index === 5 ? "Tonic" : index === 1 || index === 3 ? "Predominant" : index === 4 ? "Dominant" : "Color";
-    const explanation = role === "Tonic" ? "A stable home or resting color." : role === "Predominant" ? "Moves away from home and sets up a cadence." : role === "Dominant" ? minor ? "Natural-minor v has a softer pull; raising its third creates a stronger major V resolution." : "Builds tension that commonly resolves to the tonic." : "A neighboring scale chord for a less settled phrase.";
-    return { chord, roman, role, explanation };
-  }).filter((item) => item.chord !== current);
+    const triad = `${scaleNotes[index]}${quality}`;
+    const { role, roman } = describeRole(index, quality);
+    const explanation = role === "Tonic" ? "A stable home or resting color." : role === "Predominant" ? "Moves away from home and sets up a cadence." : role === "Dominant" ? minor ? "Natural-minor v is soft; raising its third to V7 creates a stronger pull to the tonic." : "Builds tension that commonly resolves to the tonic." : "A neighboring scale chord for a less settled phrase.";
+    add(triad, roman, role, "Diatonic", explanation, degree);
+    const seventhQuality = third === 4 ? seventh === 11 ? "maj7" : "7" : third === 3 ? fifth === 6 ? "m7b5" : "m7" : "";
+    if (seventhQuality) add(`${scaleNotes[index]}${seventhQuality}`, `${roman}7`, role, "Diatonic 7th", "Adds a seventh for a smoother, more colored harmony.", degree);
+  });
+  const currentRoot = rootOf(previousChord);
+  const borrowed = minor
+    ? [{ pitch: scale[3], suffix: "", roman: "IV", role: "Predominant", why: "A brighter major subdominant that opens the minor-key phrase." }, { pitch: scale[4], suffix: "", roman: "V", role: "Dominant", why: "Raises the leading tone for a stronger cadence to the minor tonic." }, { pitch: (scale[1] + 11) % 12, suffix: "", roman: "♭II", role: "Predominant", why: "A borrowed Neapolitan color that can lead strongly to V." }]
+    : [{ pitch: (scale[2] + 11) % 12, suffix: "", roman: "♭III", role: "Color", why: "Borrowed from the parallel minor for a darker lift." }, { pitch: scale[3], suffix: "m", roman: "iv", role: "Predominant", why: "The minor subdominant is a familiar borrowed cadence color." }, { pitch: (scale[5] + 11) % 12, suffix: "", roman: "♭VI", role: "Color", why: "Borrowed from the parallel minor for a wide, cinematic shift." }, { pitch: (scale[6] + 11) % 12, suffix: "", roman: "♭VII", role: "Color", why: "A relaxed borrowed chord that works well in repeated rock and folk loops." }];
+  for (const item of borrowed) {
+    const pitch = ((item.pitch % 12) + 12) % 12;
+    const chord = `${spell(pitch)}${item.suffix}`;
+    const motion = currentRoot === undefined ? "" : ` Bass root moves ${Math.min((pitch - currentRoot + 12) % 12, (currentRoot - pitch + 12) % 12)} semitone(s) from the previous chord.`;
+    add(chord, item.roman, item.role, "Borrowed", `${item.why}${motion}`, pitch);
+  }
+  scale.forEach((targetRoot, index) => {
+    if (index === 0) return;
+    const dominantRoot = (targetRoot + 7) % 12;
+    const targetRoman = romanNumerals[index].toLowerCase();
+    const chord = `${spell(dominantRoot)}7`;
+    add(chord, `V/${targetRoman}`, "Dominant", "Secondary dominant", `Temporarily points toward ${spell(targetRoot)}${targetRoman}.${currentRoot === undefined ? "" : ` Bass root moves ${Math.min((dominantRoot - currentRoot + 12) % 12, (currentRoot - dominantRoot + 12) % 12)} semitone(s) from the previous chord.`}`, dominantRoot);
+  });
+  return options.filter((item) => item.chord !== current).map(({ root, ...item }) => {
+    const motion = currentRoot === undefined ? undefined : Math.min((root - currentRoot + 12) % 12, (currentRoot - root + 12) % 12);
+    return { ...item, bassMotion: motion, explanation: motion === undefined || item.explanation.includes("Bass root moves") ? item.explanation : `${item.explanation} Bass root moves ${motion} semitone(s) from the previous chord.` };
+  }).sort((left, right) => (left.kind === "Diatonic" ? 0 : left.kind === "Diatonic 7th" ? 1 : left.kind === "Borrowed" ? 2 : 3) - (right.kind === "Diatonic" ? 0 : right.kind === "Diatonic 7th" ? 1 : right.kind === "Borrowed" ? 2 : 3) || (left.bassMotion ?? 0) - (right.bassMotion ?? 0));
 }
 
 export function alignSectionLyrics(composition: SongComposition, sectionId: string, trackId: string) {
@@ -232,12 +268,21 @@ export function checkComposition(composition: SongComposition): CompositionIssue
   const minorKey = /m$/.test(composition.key);
   const keyScale = keyRoot === undefined ? [] : (minorKey ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]).map((step) => (keyRoot + step) % 12);
   const ranges: Record<SongCompositionTrack["instrument"], [number, number]> = { guitar: [40, 88], ukulele: [60, 88], bass: [28, 67], piano: [21, 108], vocals: [36, 84], percussion: [35, 81] };
+  for (const section of composition.sections) {
+    const measureTotal = Math.max(0, ...composition.tracks.map((track) => section.measuresByTrack[track.id]?.length ?? 0));
+    for (let measureIndex = 0; measureIndex < measureTotal; measureIndex += 1) {
+      const endingPasses = composition.tracks.map((track) => section.measuresByTrack[track.id]?.[measureIndex]?.endingPasses).find((passes) => passes?.length);
+      if (endingPasses?.some((pass) => pass > section.repeats)) issues.push({ sectionId: section.id, trackId: composition.tracks[0]?.id ?? "", measureIndex, message: `${section.title}, bar ${measureIndex + 1}: an alternate ending uses repeat ${endingPasses.find((pass) => pass > section.repeats)}, but this section only repeats ${section.repeats} time${section.repeats === 1 ? "" : "s"}.` });
+    }
+  }
   for (const section of composition.sections) for (const track of composition.tracks) {
     const beats = measureQuarterBeats(section.timeSignature ?? composition.timeSignature);
-    (section.measuresByTrack[track.id] ?? []).forEach((measure, measureIndex) => {
+    const trackMeasures = section.measuresByTrack[track.id] ?? [];
+    trackMeasures.forEach((measure, measureIndex) => {
       const length = measure.beats??beats;
       const report = (message: string) => issues.push({ sectionId: section.id, trackId: track.id, measureIndex, message: `${section.title}, ${track.name}, bar ${measureIndex + 1}: ${message}` });
       const events = [...measure.events].sort((a, b) => a.startBeat - b.startBeat);
+      if (!events.length && track.instrument !== "percussion" && trackMeasures.some((bar) => bar.events.length)) report("bar is empty while this part contains other written events; add notes or a whole-bar rest if the silence is intentional.");
       if (track.instrument !== "percussion" && events.length) {
         let coveredUntil = 0;
         let coveredBeats = 0;
@@ -286,6 +331,24 @@ export function checkComposition(composition: SongComposition): CompositionIssue
             issues.push({ sectionId: section.id, trackId: track.id, measureIndex, message: `${section.title}, ${track.name}, bar ${measureIndex + 1}: ${previous.chord} to ${event.chord} moves about ${Math.round(Math.abs(center - previous.center))} frets; try a closer voicing or section voice-leading.` });
           }
           previous = { center, chord: event.chord };
+        }
+      }
+    }
+    if (track.instrument !== "percussion") {
+      let previousNote: { pitch: number; string?: number; fret?: number; measureIndex: number } | undefined;
+      for (let measureIndex = 0; measureIndex < trackMeasures.length; measureIndex += 1) {
+        for (const event of [...trackMeasures[measureIndex].events].sort((left, right) => left.startBeat - right.startBeat)) {
+          if (event.kind === "rest") { previousNote = undefined; continue; }
+          if (event.kind !== "note") continue;
+          const pitch = eventMidiPitches(track, event)[0];
+          if (!Number.isFinite(pitch)) continue;
+          if (previousNote && Math.abs(pitch - previousNote.pitch) >= 12) {
+            issues.push({ sectionId: section.id, trackId: track.id, measureIndex, message: `${section.title}, ${track.name}, bar ${measureIndex + 1}: ${Math.abs(pitch - previousNote.pitch)}-semitone melodic leap from the previous note; check the fingering and playability.` });
+          }
+          if (previousNote && event.string === previousNote.string && event.string !== undefined && previousNote.fret !== undefined && event.fret !== undefined && Math.abs(event.fret - previousNote.fret) >= 7) {
+            issues.push({ sectionId: section.id, trackId: track.id, measureIndex, message: `${section.title}, ${track.name}, bar ${measureIndex + 1}: note fingering jumps ${Math.abs(event.fret - previousNote.fret)} frets on string ${event.string}. Consider a nearby position.` });
+          }
+          previousNote = { pitch, string: event.string, fret: event.fret, measureIndex };
         }
       }
     }

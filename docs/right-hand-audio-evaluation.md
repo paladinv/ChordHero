@@ -25,11 +25,15 @@ Onsets are matched one-to-one within 150 ms. Evaluation counts all detected atta
 
 Attack-rate error compares median observed and annotated attack intervals. It is not necessarily tempo error: subdivisions, rests and syncopation change attack rate. Chord-label agreement covers only retained confidence-filtered evidence and must be read alongside its evidence count. It is not whole-recording chord accuracy.
 
+The Right Hand result view separates closest-label agreement from expected-template fit and reports retained versus low-confidence-excluded observations. Template fit is not a calibrated probability or verified chord-accuracy score; saved guitar signatures may contribute to the fit. A differing closest label is a listening cue, not a diagnosis.
+
 Use consented recordings across actual devices, rooms, instruments and players; annotate before inspecting predictions. Separate held-out evaluation recordings from calibration takes, and report results by device as well as overall. The app does not ship a validated real-recording dataset or claim population-level accuracy.
 
 Reports now aggregate overall and by device, browser, instrument, pickup and noise label. Onset counts are pooled; error and signed bias are weighted by matched attacks, while retained chord-label agreement is weighted by retained evidence count. Each cohort exposes its sample count. These are only measurements of supplied files, not evidence that any cohort is representative.
 
 ## Take review controls
+
+The setup's tap-response measurement includes the player's reaction time. It is a local diagnostic only and is not used as microphone input-latency compensation; subtracting it from recorded onsets would confuse human response with device latency and can bias timing scores. Recorded timing remains anchored to the PLAY cue and fixed on-beat reference. A true audio loopback latency estimate is not currently available, so do not interpret the tap-response value as a device correction.
 
 The take review offers explicit A/B playback of a sampled target and the player's actual decoded audio. Both selected waveforms are RMS-matched using attenuation only, constrained by a 0.9 peak ceiling before master volume. Silence is not boosted; comparison refuses a silent side. This is not perceptual loudness normalization or an exact reproduction of the player's instrument. Only one review source plays at a time, and capture/master mute changes stop it.
 

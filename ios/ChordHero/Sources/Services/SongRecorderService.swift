@@ -13,7 +13,7 @@ final class SongRecorderService: NSObject, ObservableObject, AVAudioRecorderDele
         let permission = await AVAudioApplication.requestRecordPermission()
         guard permission else { errorMessage = "Microphone permission is required to record."; return }
         do {
-            let session = AVAudioSession.sharedInstance(); try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP]); try session.setActive(true)
+            let session = AVAudioSession.sharedInstance(); try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth]); try session.setActive(true)
             let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("SongRecordings", isDirectory: true); try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let suffix = sectionID.map { "-\($0)" } ?? ""; let url = directory.appendingPathComponent("\(songID)\(suffix)-\(UUID().uuidString).m4a")
             let settings: [String: Any] = [AVFormatIDKey: Int(kAudioFormatMPEG4AAC), AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1, AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue]

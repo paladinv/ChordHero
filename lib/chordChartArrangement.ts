@@ -47,6 +47,25 @@ export type ChordChartArrangement = {
   sections: ArrangementSection[];
 };
 
+/** A bounded target used by batch chart editing. Indices are zero-based within
+ * the selected section (and within each ending when includeEndings is true).
+ * Section ids are preferred, while title matching keeps imported legacy charts
+ * addressable. */
+export type ArrangementBatchTarget = {
+  sectionId?: string;
+  sectionTitle?: string;
+  occurrenceIndices?: readonly number[];
+  includeEndings?: boolean;
+};
+
+export type ArrangementBatchOperation =
+  | { type: "replace-chord"; chord: string }
+  | { type: "set-beats"; beats: number }
+  | { type: "set-held"; held: boolean }
+  | { type: "set-cue"; cue: string }
+  | { type: "set-ending"; ending: ArrangementEnding }
+  | { type: "set-section-timing"; meter?: string; bpm?: number; repeats?: number };
+
 export type ExpandedOccurrence = ChordOccurrence & {
   sectionId: string;
   sectionTitle: string;
@@ -131,6 +150,59 @@ const normalizeSection = (value: unknown, index: number, defaultBpm = 80): Arran
     firstEnding: ending("firstEnding"), secondEnding: ending("secondEnding"), cue: text(candidate.cue), lyrics: text(candidate.lyrics, "", 4_000) || undefined, chordProSource: text(candidate.chordProSource, "", 1_000) || undefined, chordPositions,
   };
 };
+
+const batchText = (value: unknown, max = MAX_TEXT) => typeof value === "string" ? value.trim().slice(0, max) : "";
+
+const updateBatchOccurrence = (occurrence: ChordOccurrence, operation: ArrangementBatchOperation): ChordOccurrence => {
+  switch (operation.type) {
+    case "replace-chord": {
+      const chord = batchText(operation.chord, 40);
+      return chord ? { ...occurrence, chord } : occurrence;
+    }
+    case "set-beats": return { ...occurrence, beats: Math.max(0.125, Math.min(64, finite(operation.beats, occurrence.beats))) };
+    case "set-held": return { ...occurrence, held: Boolean(operation.held) };
+    case "set-cue": return { ...occurrence, cue: batchText(operation.cue) };
+    case "set-ending": return { ...occurrence, ending: operation.ending };
+    default: return occurrence;
+  }
+};
+
+/** Apply one local batch edit while leaving canonical chord identities intact.
+ * This is intentionally pure so the editor, import/recovery, and tests share
+ * the same occurrence-selection semantics. */
+export function applyArrangementBatch(value: unknown, targets: readonly ArrangementBatchTarget[], operation: ArrangementBatchOperation): ChordChartArrangement {
+  const arrangement = normalizeArrangement(value);
+  const safeTargets = targets.slice(0, 80).map((target) => ({
+    sectionId: batchText(target?.sectionId, 80),
+    sectionTitle: batchText(target?.sectionTitle, 80),
+    occurrenceIndices: Array.isArray(target?.occurrenceIndices) ? [...new Set(target.occurrenceIndices.filter((index) => Number.isInteger(index) && index >= 0 && index < MAX_OCCURRENCES).map((index) => Math.floor(index)))].slice(0, MAX_OCCURRENCES) : undefined,
+    includeEndings: Boolean(target?.includeEndings),
+  }));
+  const matches = (section: ArrangementSection, target: ArrangementBatchTarget) => Boolean((target.sectionId && target.sectionId === section.id) || (!target.sectionId && target.sectionTitle && target.sectionTitle === section.title));
+  const updateList = (list: ChordOccurrence[] | undefined, indices: readonly number[] | undefined) => {
+    if (!list) return list;
+    const selected = indices ? new Set(indices) : null;
+    return list.map((occurrence, index) => selected && !selected.has(index) ? occurrence : updateBatchOccurrence(occurrence, operation));
+  };
+  return {
+    ...arrangement,
+    sections: arrangement.sections.map((section) => {
+      const target = safeTargets.find((candidate) => matches(section, candidate));
+      if (!target) return section;
+      if (operation.type === "set-section-timing") {
+        return {
+          ...section,
+          ...(operation.meter === undefined ? {} : { meter: normalizeMeter(operation.meter, section.meter) }),
+          ...(operation.bpm === undefined ? {} : { bpm: Math.max(30, Math.min(300, Math.round(finite(operation.bpm, section.bpm))) ) }),
+          ...(operation.repeats === undefined ? {} : { repeats: Math.max(1, Math.min(MAX_REPEATS, Math.round(finite(operation.repeats, section.repeats)))) }),
+        };
+      }
+      const next = { ...section, occurrences: updateList(section.occurrences, target.occurrenceIndices) ?? [] };
+      if (!target.includeEndings) return next;
+      return { ...next, firstEnding: updateList(section.firstEnding, target.occurrenceIndices), secondEnding: updateList(section.secondEnding, target.occurrenceIndices) };
+    }),
+  };
+}
 
 export const normalizeArrangement = (value: unknown): ChordChartArrangement => {
   const candidate = value && typeof value === "object" ? value as Partial<ChordChartArrangement> & { bpm?: unknown } : {};

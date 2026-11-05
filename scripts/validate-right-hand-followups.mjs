@@ -81,6 +81,26 @@ courseStorage.set("chord-hero:right-hand:recording-history:v2", "not-json");
 assert.equal(trend.rightHandTrendCohorts([retainedEvent], now).length, 0, "malformed retained history fails closed");
 courseStorage.set("chord-hero:right-hand:recording-history:v2", JSON.stringify({ [exercise.id]: [{ id: "retained-audio" }] }));
 assert.equal(trend.rightHandTrendCohorts([retainedEvent], now).length, 1, "a retained take joins its cohort");
+const measuredEvents = [
+  recorded({ id: "measured-a", recordingId: "measured-a", practisedAt: "2026-10-02T12:00:00Z" }),
+  recorded({ id: "measured-b", recordingId: "measured-b", practisedAt: "2026-10-03T12:00:00Z" })
+];
+courseStorage.set("chord-hero:right-hand:recording-history:v2", JSON.stringify({ [exercise.id]: [
+  { id: "measured-a", analysis: { reviewAccepted: true, scoreReliability: "reliable", harmonicEvidence: [{}, {}, {}], chordAccuracyScore: 72, calibrationConfidence: 64, dynamics: { consistency: 80, attackRms: [.2, .21, .19, .2], confidence: 70 } } },
+  { id: "measured-b", analysis: { reviewAccepted: true, scoreReliability: "reliable", harmonicEvidence: [{}, {}, {}, {}], chordAccuracyScore: 88, calibrationConfidence: 76, dynamics: { deliberateAccentScore: 91, attackRms: [.2, .21, .19, .2], confidence: 72 } } }
+] }));
+const measuredKey = trend.rightHandTrendCohortKey(measuredEvents[0]);
+const availability = trend.rightHandTrendMetricAvailability(measuredEvents, now, measuredKey);
+assert.deepEqual(availability.chordAccuracy, { sampleCount: 2, evidenceCount: 7, averageConfidence: 70 }, "metric availability retains observation counts and confidence separately from scores");
+assert.deepEqual(trend.rightHandFourWeekTrend(measuredEvents, now, measuredKey, "chordAccuracy")[1].techniques.strumming, { count: 2, average: 80 }, "weekly selector averages only supported measurements");
+assert.deepEqual(trend.rightHandFourWeekTrend(measuredEvents, now, measuredKey, "deliberateAccentMatch")[1].techniques.strumming, { count: 1, average: 91 }, "missing accent evidence is excluded rather than scored as zero");
+const invalidMetricEvent = recorded({ id: "invalid-metric", recordingId: "invalid-metric", practisedAt: "2026-10-03T13:00:00Z" });
+courseStorage.set("chord-hero:right-hand:recording-history:v2", JSON.stringify({ [exercise.id]: [{ id: "invalid-metric", analysis: { reviewAccepted: true, scoreReliability: "reliable", harmonicEvidence: [{}], chordAccuracyScore: 101, calibrationConfidence: 80 } }] }));
+assert.equal(trend.rightHandTrendMetricAvailability([invalidMetricEvent], now, trend.rightHandTrendCohortKey(invalidMetricEvent)).chordAccuracy.sampleCount, 0, "malformed retained analysis fails closed");
+courseStorage.set("chord-hero:right-hand:recording-history:v2", JSON.stringify({ [exercise.id]: [{ id: "invalid-metric", analysis: { reviewAccepted: true, scoreReliability: "reliable", dynamics: { attackRms: "bad", consistency: 80, confidence: 70 } } }] }));
+assert.equal(trend.rightHandTrendMetricAvailability([invalidMetricEvent], now, trend.rightHandTrendCohortKey(invalidMetricEvent)).dynamicsConsistency.sampleCount, 0, "malformed dynamics evidence fails closed");
+courseStorage.set("chord-hero:right-hand:recording-history:v2", JSON.stringify({ [exercise.id]: [{ id: "invalid-metric", analysis: { reviewAccepted: true, harmonicEvidence: [{}], chordAccuracyScore: 80, calibrationConfidence: 80 } }] }));
+assert.equal(trend.rightHandTrendMetricAvailability([invalidMetricEvent], now, trend.rightHandTrendCohortKey(invalidMetricEvent)).chordAccuracy.sampleCount, 0, "analysis without reliable review metadata fails closed");
 courseStorage.set("chord-hero:right-hand:recording-history:v2", JSON.stringify({ [exercise.id]: [] }));
 assert.equal(trend.rightHandTrendCohorts([retainedEvent], now).length, 0, "deleted or pruned take leaves its cohort");
 courseStorage.set("chord-hero:right-hand:recording-history:v2", JSON.stringify({ [exercise.id]: [{ id: "retained-audio", reviewAccepted: false, analysis: { reviewAccepted: false } }] }));

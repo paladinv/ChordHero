@@ -26,7 +26,7 @@ export default function RightHandTapCalibration({ disabled, offset, onChange, on
         oscillator.frequency.value = index ? 660 : 880; gain.gain.setValueAtTime(.0001, at); gain.gain.exponentialRampToValueAtTime(.18, at + .004); gain.gain.exponentialRampToValueAtTime(.0001, at + .055);
         oscillator.connect(gain).connect(clock.destination); oscillator.start(at); oscillator.stop(at + .07);
       });
-      taps.current = []; setCount(0); setTargets(next); setMessage("Tap once with each of six clicks. This estimates click-to-tap compensation, including your reaction time.");
+      taps.current = []; setCount(0); setTargets(next); setMessage("Tap once with each of six clicks. This measures your tap response, including reaction time; it does not measure microphone latency or change recorded scores.");
       timer.current = window.setTimeout(() => { stop(); setTargets([]); setMessage("Tap calibration ended. Try again if fewer than six taps were registered."); }, 5200);
     } catch { stop(); setTargets([]); setMessage("Timing calibration could not start on this device."); }
   };
@@ -38,7 +38,7 @@ export default function RightHandTapCalibration({ disabled, offset, onChange, on
     stop(); setTargets([]);
     if (values.length < 4 || values[values.length - 1] - values[0] > 180) { setMessage("Taps were inconsistent. Try again once per click."); return; }
     const value = Math.round(values[Math.floor(values.length / 2)]); onChange(value);
-    setMessage(`Tap compensation saved: ${value} ms. Recalibrate after changing headphones; this is an estimate, including your tap response.`);
+    setMessage(`Tap-response baseline saved: ${value} ms. This is a practice diagnostic only; it does not compensate microphone timing.`);
   };
-  return <div><button type="button" onClick={targets.length ? tap : () => void begin()} disabled={disabled}>{targets.length ? `Tap with click · ${count}/6` : offset === undefined ? "Calibrate timing" : `Timing offset ${offset} ms`}</button>{offset !== undefined && !targets.length ? <button type="button" disabled={disabled} onClick={() => { onChange(); setMessage("Tap compensation cleared."); }}>Clear timing offset</button> : null}<small role="status">{message}</small></div>;
+  return <div><button type="button" onClick={targets.length ? tap : () => void begin()} disabled={disabled}>{targets.length ? `Tap with click · ${count}/6` : offset === undefined ? "Measure tap response" : `Tap response ${offset} ms`}</button>{offset !== undefined && !targets.length ? <button type="button" disabled={disabled} onClick={() => { onChange(); setMessage("Tap-response baseline cleared."); }}>Clear tap response</button> : null}<small role="status">{message}</small></div>;
 }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { performance } from "node:perf_hooks";
 import path from "node:path";
 
 const root = process.cwd();
@@ -13,17 +14,25 @@ try {
   const compile = spawnSync(process.execPath, [
     require.resolve("typescript/bin/tsc"), "--outDir", compiled, "--noEmit", "false", "--incremental", "false",
     "--noEmitOnError", "false",
-    "--module", "commonjs", "--moduleResolution", "node", "--resolveJsonModule", "true", "--jsx", "react-jsx", "--esModuleInterop", "true",
-    "--skipLibCheck", "true", "--target", "es2022", "lib/chordLibraryWorkflow.ts", "lib/chordLab.ts", "lib/chordLibraryEnhancements.ts",
+    "--module", "nodenext", "--moduleResolution", "nodenext", "--rewriteRelativeImportExtensions", "true", "--resolveJsonModule", "true", "--jsx", "react-jsx", "--esModuleInterop", "true",
+    "--skipLibCheck", "true", "--target", "es2022", "lib/chordLibraryWorkflow.ts", "lib/chordLab.ts", "lib/chordLibraryEnhancements.ts", "lib/chordLibraryExperience.ts", "lib/progressionPackExchange.ts", "lib/noteSpelling.ts",
+    "components/ChordDiagram.tsx",
   ], { cwd: root, encoding: "utf8" });
-  if (compile.stdout) process.stdout.write(compile.stdout);
-  if (compile.stderr) process.stderr.write(compile.stderr);
-  assert.ok(compile.status === 0 || compile.status === 2, "TypeScript compiler completed with diagnostics, if any");
+  const diagnostics = `${compile.stdout ?? ""}${compile.stderr ?? ""}`.trim();
+  const knownJsonImportDiagnostic = compile.status === 2 && /^lib\/chordQualities\.ts\(1,\d+\): error TS2856: Import attributes are not allowed on statements that compile to CommonJS 'require' calls\.?$/.test(diagnostics);
+  if (compile.status !== 0 && !knownJsonImportDiagnostic) process.stderr.write(diagnostics);
+  assert.ok(compile.status === 0 || knownJsonImportDiagnostic, "focused transpilation emits modules without unexpected diagnostics");
   assert.ok(require("node:fs").existsSync(path.join(compiled, "lib/chordLibraryWorkflow.js")), "workflow test compilation emitted runnable JavaScript");
   const workflow = require(path.join(compiled, "lib/chordLibraryWorkflow.js"));
   const { reviewQueue, completenessAudit, inversionBassDegree } = require(path.join(compiled, "lib/chordLab.js"));
   const { buildChordQualityReport, chordLibraryCoverage, rankVoicings, scoreVoicing } = require(path.join(compiled, "lib/chordLibraryEnhancements.js"));
+  const { analyzeFingeringFeasibility, findNearEquivalentVoicings, normalizeEarEvidence, recordEarEvidence, skillEvidenceForChord } = require(path.join(compiled, "lib/chordLibraryExperience.js"));
+  const { createProgressionPackExport, importProgressionPacks, PROGRESSION_PACK_SCHEMA_VERSION } = require(path.join(compiled, "lib/progressionPackExchange.js"));
+  const { resolveNoteSpelling, spellPitchClass } = require(path.join(compiled, "lib/noteSpelling.js"));
   const { CHORD_QUALITIES } = require(path.join(compiled, "lib/chordQualities.js"));
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const ChordDiagram = require(path.join(compiled, "components/ChordDiagram.js")).default;
   const chordLibrary = JSON.parse(readFileSync("shared/content/v1/chords.json", "utf8")).chordLibrary;
   const {
     buildLocalShapeReviewPacket, findCatalogChordMatches, generatePlayableVoicings, identifyChordFromPitchClasses, importLocalShapeReviewPacket, parseChordIdentity, provenanceConfidence,
@@ -37,12 +46,85 @@ const find = (id) => chordLibrary.find((entry) => entry.id === id);
 const cMajor = find("c-major-open");
 assert.ok(cMajor, "curated C major fixture exists");
 
+const chartMarkup = renderToStaticMarkup(React.createElement(ChordDiagram, { chord: cMajor.chord, onContactSelect: () => {} }));
+assert.match(chartMarkup, /String 6: muted; String 5: fret 3, finger 3; String 4: fret 2, finger 2; String 3: open; String 2: fret 1, finger 1; String 1: open\./, "the accessible chart summary follows standard guitar string numbering and includes fingering");
+assert.match(chartMarkup, /<desc>Six-string guitar chart\. String 6: muted;/, "the SVG description includes the string-by-string summary");
+assert.match(chartMarkup, /aria-label="String 6, muted"/, "the low-E position is announced as string 6");
+assert.match(chartMarkup, /aria-label="String 1, open"/, "the high-E position is announced as string 1");
+
+const walkElements = (node) => Array.isArray(node) ? node.flatMap(walkElements) : node && typeof node === "object" && node.props ? [node, ...walkElements(node.props.children)] : [];
+const editorEvents = [];
+const editorTree = ChordDiagram({
+  chord: cMajor.chord,
+  interactiveEditor: {
+    baseFret: 1,
+    onFretSelect: (string, fret) => editorEvents.push(["fret", string, fret]),
+    onOpenSelect: (string) => editorEvents.push(["open", string]),
+    onMuteSelect: (string) => editorEvents.push(["mute", string]),
+  },
+});
+const editorElements = walkElements(editorTree);
+const lowEFirstFret = editorElements.find((element) => element.props["aria-label"] === "String 6, fret 1");
+const highEOpen = editorElements.find((element) => element.props["aria-label"] === "String 1, open");
+const lowEMute = editorElements.find((element) => element.props["aria-label"] === "String 6, muted");
+assert.equal(lowEFirstFret?.props.tabIndex, 0, "interactive fret cells remain keyboard focusable");
+lowEFirstFret.props.onKeyDown({ key: "Enter", preventDefault() {} });
+highEOpen.props.onKeyDown({ key: " ", preventDefault() {} });
+lowEMute.props.onKeyDown({ key: " ", preventDefault() {} });
+lowEFirstFret.props.onKeyDown({ key: "Tab", preventDefault() { throw new Error("Tab must not be cancelled"); } });
+assert.deepEqual(editorEvents, [["fret", 0, 1], ["open", 5], ["mute", 0]], "Enter and Space retain low-E-first callback indices while Tab only moves focus");
+
+const selectedContacts = [];
+const contactElements = walkElements(ChordDiagram({ chord: cMajor.chord, onContactSelect: (contact) => selectedContacts.push(contact) }));
+const fifthStringContact = contactElements.find((element) => element.props["aria-label"] === "String 5, fret 3, finger 3");
+fifthStringContact.props.onKeyDown({ key: " ", preventDefault() {} });
+assert.deepEqual(selectedContacts, [{ string: 1, fret: 3 }], "selectable contact labels change without changing callback indexing");
+
+const renderChartBatch = () => chordLibrary.reduce((bytes, entry) => bytes + renderToStaticMarkup(React.createElement(ChordDiagram, { chord: entry.chord })).length, 0);
+let renderedBytes = renderChartBatch();
+const chartRenderSamples = [];
+for (let sample = 0; sample < 3; sample++) {
+  const started = performance.now();
+  renderedBytes = renderChartBatch();
+  chartRenderSamples.push(performance.now() - started);
+}
+chartRenderSamples.sort((left, right) => left - right);
+const chartRenderMedian = chartRenderSamples[1];
+console.log(`PERF catalog chord-chart SSR: ${chordLibrary.length} diagrams, median ${chartRenderMedian.toFixed(2)} ms; ceiling 3000 ms`);
+assert.ok(renderedBytes > 0 && chartRenderMedian <= 3000, "large catalog chord-chart SSR remains within its generous rendering smoke budget");
+console.log("Performance scope: server-side SVG serialization of the complete catalog; browser paint/interaction frames are not measured.");
+
 for (const [query, expected] of [["D/A", ["D", "major", "A"]], ["C/B", ["C", "major", "B"]], ["F#m7", ["F#", "minor7", null]], ["Bb7", ["Bb", "dominant7", null]], ["Cdim", ["C", "diminished", null]]]) {
   const parsed = parseChordIdentity(query);
   assert.ok(parsed, `${query} parses`);
   assert.deepEqual([parsed.root, parsed.quality, parsed.bass], expected, `${query} identity is correct`);
 }
 assert.deepEqual(CHORD_QUALITIES, JSON.parse(readFileSync("shared/content/v1/chord-qualities.json", "utf8")), "web chord formulas are consumed from the shared registry");
+const registeredRoots = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+const generatedByRoot = new Map(registeredRoots.map((root) => [root, 0]));
+const generatedByQuality = new Map(CHORD_QUALITIES.map((quality) => [quality.id, 0]));
+for (const quality of CHORD_QUALITIES) {
+  assert.ok(quality.intervals.includes(0), `${quality.id} formula includes its root`);
+  assert.equal(new Set(quality.intervals).size, quality.intervals.length, `${quality.id} formula has no duplicate intervals`);
+  assert.ok(quality.intervals.every((interval) => Number.isInteger(interval) && interval >= 0 && interval < 12), `${quality.id} intervals are pitch classes`);
+  assert.ok(quality.essential.length > 0 && quality.essential.every((interval) => quality.intervals.includes(interval)), `${quality.id} essential tones belong to its formula`);
+  assert.ok(quality.optional.every((interval) => quality.intervals.includes(interval) && !quality.essential.includes(interval)), `${quality.id} optional tones are formula members distinct from essential tones`);
+  assert.deepEqual(new Set([...quality.essential, ...quality.optional]), new Set(quality.intervals), `${quality.id} essential and optional tones account for the full formula`);
+  for (const rootName of registeredRoots) {
+    const identity = parseChordIdentity(`${rootName}${quality.suffix}`);
+    assert.equal(identity?.quality, quality.id, `${rootName} ${quality.id} parses through the registered suffix`);
+    const generated = generatePlayableVoicings(identity, standard);
+    generatedByRoot.set(rootName, generatedByRoot.get(rootName) + generated.length);
+    generatedByQuality.set(quality.id, generatedByQuality.get(quality.id) + generated.length);
+    for (const candidate of generated) assert.equal(validateSoundingHarmony(candidate, standard).status, "pass", `${candidate.chord.name} passes standard-tuning harmony validation`);
+  }
+}
+for (const [rootName, count] of generatedByRoot) assert.ok(count > 0, `${rootName} generated at least one validated voicing across registered qualities`);
+for (const [quality, count] of generatedByQuality) assert.ok(count > 0, `${quality} generated at least one validated voicing across registered roots`);
+const capoGenerated = generatePlayableVoicings(parseChordIdentity("Cmaj7"), standard, 2);
+assert.ok(capoGenerated.length > 0 && capoGenerated.every((candidate) => validateSoundingHarmony(candidate, standard, 2).status === "pass"), "capo-aware generation and validation agree for representative extended voicings");
+const dropDGenerated = generatePlayableVoicings(parseChordIdentity("D"), dropD);
+assert.ok(dropDGenerated.length > 0 && dropDGenerated.every((candidate) => validateSoundingHarmony(candidate, dropD).status === "pass"), "Drop D generation and validation agree for representative voicings");
 for (const query of ["C+", "Caug", "Cm7b5", "Cm7♭5", "Cø7", "C half-diminished", "Cdim7", "C°7", "C6", "Cm6", "C-6", "C-7", "C9", "Cm9", "Cmaj9", "C11", "Cm11", "Cmaj11", "C13", "Cm13", "Cmaj13", "C♯maj7", "C♭/E♭"]) assert.ok(parseChordIdentity(query), `${query} parses using the shared chord quality registry`);
 for (const query of ["", "H", "C/E/G", "C".repeat(49), "C/Hz"]) assert.equal(parseChordIdentity(query), null, `${query} is rejected safely`);
 
@@ -53,10 +135,24 @@ for (const shape of dOverA) {
   assert.equal(shape.inversion, "inverted");
   assert.equal(shape.chord.frets.length, 6);
   assert.ok(shape.chord.frets.every((fret) => Number.isInteger(fret) && fret >= -1 && fret <= 7), "generated frets remain in search bounds");
-  const sounding = shape.chord.frets.flatMap((fret, i) => fret < 0 ? [] : [( [40, 45, 50, 55, 59, 64][i] + fret) % 12]);
-  assert.equal(sounding[0], 9, "slash chord bass is the requested A");
-  assert.ok(sounding.every((pitch) => [2, 6, 9].includes(pitch)), "generated notes belong to D major");
+  const sounding = shape.chord.frets.flatMap((fret, i) => fret < 0 ? [] : [{ midi: [40, 45, 50, 55, 59, 64][i] + fret, pitch: ([40, 45, 50, 55, 59, 64][i] + fret) % 12 }]);
+  assert.equal(sounding.reduce((lowest, note) => note.midi < lowest.midi ? note : lowest).pitch, 9, "slash chord bass is the requested A");
+  assert.ok(sounding.every(({ pitch }) => [2, 6, 9].includes(pitch)), "generated notes belong to D major");
 }
+assert.ok(dOverA.some(shape => shape.chord.frets[0] < 0), "slash bass generation can place A above a muted low E string");
+
+const cOverBGenerated = generatePlayableVoicings(parseChordIdentity("C/B"), standard);
+assert.ok(cOverBGenerated.length > 0, "non-chord slash bass generation returns feasible C/B shapes");
+for (const shape of cOverBGenerated) {
+  const sounding = shape.chord.frets.flatMap((fret, i) => fret < 0 ? [] : [{ midi: [40, 45, 50, 55, 59, 64][i] + fret, pitch: ([40, 45, 50, 55, 59, 64][i] + fret) % 12 }]);
+  const lowest = sounding.reduce((current, note) => note.midi < current.midi ? note : current);
+  assert.equal(lowest.pitch, 11, "C/B uses B as its actual lowest sounding pitch");
+  assert.ok(sounding.every(({ pitch }) => [0, 4, 7, 11].includes(pitch)), "C/B contains only C-major tones plus the requested B bass");
+}
+assert.ok(cOverBGenerated.some(shape => shape.chord.frets[0] < 0 && shape.chord.frets[1] >= 0), "C/B can place its requested bass on the A string");
+
+const unreachableTuning = { label: "Unison E", strings: ["E", "E", "E", "E", "E", "E"], semitoneOffsets: [24, 19, 14, 9, 5, 0] };
+assert.deepEqual(generatePlayableVoicings(parseChordIdentity("C/C"), unreachableTuning), [], "an unreachable slash bass still returns no generated candidates");
 assert.ok(generatePlayableVoicings(parseChordIdentity("C"), dropD).length <= 6, "alternate tuning is accepted");
 assert.deepEqual(generatePlayableVoicings(parseChordIdentity("C"), { ...standard, semitoneOffsets: [0, 0] }), [], "invalid tuning shape is rejected");
 
@@ -99,6 +195,13 @@ const coverageUnverified={...cMajor,id:"coverage-unverified",chord:{...cMajor.ch
 const mixedCoverage=chordLibraryCoverage([cMajor,coverageInvalid,coverageUnverified],standard).cells.find(cell=>cell.root==="C"&&cell.quality==="major");
 assert.deepEqual(mixedCoverage.validation,{pass:1,invalid:1,unverified:1},"coverage separates passing, invalid, and unverified charts within a family");
 assert.equal(Object.values(mixedCoverage.byDegreeValidation).reduce((sum,degree)=>sum+degree.total,0),3,"bass-position totals account for every stored family shape");
+const mixedCoverageReport=chordLibraryCoverage([cMajor,coverageInvalid,coverageUnverified],standard);
+assert.deepEqual(mixedCoverageReport.reviewCandidates.map(candidate=>candidate.status),["invalid","unverified"],"the existing coverage pass exposes invalid and unverified review candidates distinctly");
+assert.ok(mixedCoverageReport.reviewCandidates.every(candidate=>candidate.reason.length>0),"coverage review candidates include the validator reason");
+assert.ok(chordLibraryCoverage(Array.from({length:25},(_,index)=>({...coverageInvalid,id:`coverage-invalid-${index}`})),standard).reviewCandidates.length<=20,"coverage review candidates remain capped at twenty");
+const lowPriorityInvalid={...coverageInvalid,id:"coverage-invalid-low-priority"}, highPriorityInvalid={...coverageInvalid,id:"coverage-invalid-high-priority"};
+const prioritizedCoverage=chordLibraryCoverage([lowPriorityInvalid,highPriorityInvalid],standard,0,{favoriteIds:[highPriorityInvalid.id],practiceStats:{[lowPriorityInvalid.id]:{misses:2}},chartFeedback:{[lowPriorityInvalid.id]:{soundsWrong:3}}});
+assert.equal(prioritizedCoverage.reviewCandidates[0].id,lowPriorityInvalid.id,"review candidates prioritize repeated misses and reported sound issues ahead of favorites alone");
 const capoCoverage=chordLibraryCoverage([cMajor],standard,2);
 const capoCMajor=capoCoverage.cells.find(cell=>cell.root==="C"&&cell.quality==="major");
 assert.equal(capoCMajor.byDegree["root position"],1,"capo coverage compares the bass with the capo-transposed root");

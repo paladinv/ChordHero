@@ -4,10 +4,23 @@ import {
   beatsPerBar,
   deserializeArrangement,
   expandArrangementSequence,
+  applyArrangementBatch,
   normalizeArrangement,
   normalizeMeter,
   serializeArrangement,
 } from "../../lib/chordChartArrangement.ts";
+
+test("applies bounded batch edits to selected occurrences without touching other sections", () => {
+  const source = { songId: "song", songTitle: "Song", key: "C", sections: [
+    { id: "verse", title: "Verse", occurrences: [{ chord: "C", beats: 4 }, { chord: "G", beats: 4 }] },
+    { id: "chorus", title: "Chorus", occurrences: [{ chord: "Am", beats: 4 }] },
+  ] };
+  const changed = applyArrangementBatch(source, [{ sectionId: "verse", occurrenceIndices: [1] }], { type: "replace-chord", chord: "D" });
+  assert.deepEqual(changed.sections[0].occurrences.map((item) => item.chord), ["C", "D"]);
+  assert.equal(changed.sections[1].occurrences[0].chord, "Am");
+  const timed = applyArrangementBatch(changed, [{ sectionTitle: "Verse" }], { type: "set-section-timing", meter: "6/8", bpm: 140, repeats: 2 });
+  assert.deepEqual([timed.sections[0].meter, timed.sections[0].bpm, timed.sections[0].repeats], ["6/8", 140, 2]);
+});
 
 test("normalizes meters and derives beats per bar", () => {
   assert.equal(normalizeMeter(" 6 / 8 "), "6/8");
@@ -44,6 +57,14 @@ test("normalizes legacy chord arrays and bounds section playback settings", () =
 test("expands legacy string chord occurrences instead of filtering them out", () => {
   const sequence = expandArrangementSequence({ sections: [{ title: "Verse", chords: ["C", "G"] }] });
   assert.deepEqual(sequence.map(({ chord }) => chord), ["C", "G"]);
+});
+
+test("keeps lyric-only sections safe while expanding playable sections", () => {
+  const sequence = expandArrangementSequence({ sections: [
+    { id: "lyrics", title: "Lyrics only", meter: "4/4", bpm: 80, repeats: 1, lyrics: "Unchorded line", chordProSource: "Unchorded line", occurrences: [] },
+    { id: "verse", title: "Verse", meter: "4/4", bpm: 80, repeats: 1, occurrences: [{ chord: "C", beats: 4 }] },
+  ] });
+  assert.deepEqual(sequence.map(({ chord }) => chord), ["C"]);
 });
 
 test("normalization is idempotent for legacy and normalized arrangements", () => {

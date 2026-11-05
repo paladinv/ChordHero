@@ -65,7 +65,29 @@ try {
   console.error(`FAIL built /trainer assets: ${error instanceof Error ? error.message : "build manifest unavailable"}`);
 }
 
-const maximumRouteBytes = 400000;
+// The Chord Library budget covers the shared layout plus every asset emitted for
+// the initial route. The ceiling keeps roughly 19% headroom over the 285,060-byte
+// workspace reference build while search and coverage computation are guarded separately.
+try {
+  const manifest = JSON.parse(await readFile(resolve(buildDir, "app-build-manifest.json"), "utf8"));
+  const layoutFiles = manifest.pages?.["/layout"] ?? [];
+  const chordFiles = manifest.pages?.["/chords/page"] ?? [];
+  const routeFiles = [...new Set([...layoutFiles, ...chordFiles])];
+  if (!layoutFiles.length || !chordFiles.length) throw new Error("no complete /layout and /chords/page asset sets");
+  let initialGzipBytes = 0;
+  for (const file of routeFiles) initialGzipBytes += gzipSync(await readFile(resolve(buildDir, String(file).replace(/^\/+/, "")))).length;
+  const maximumChordLibraryInitialGzipBytes = 340000;
+  const status = initialGzipBytes <= maximumChordLibraryInitialGzipBytes ? "PASS" : "FAIL";
+  console.log(`${status} built /chords initial assets: ${initialGzipBytes} / ${maximumChordLibraryInitialGzipBytes} gzip bytes across ${routeFiles.length} emitted files`);
+  if (initialGzipBytes > maximumChordLibraryInitialGzipBytes) failed = true;
+} catch (error) {
+  failed = true;
+  console.error(`FAIL built /chords assets: ${error instanceof Error ? error.message : "build manifest unavailable"}`);
+}
+
+// Budget the complete route manifest by transferred gzip bytes, matching the
+// other route budgets below. Raw bytes are still reported for parse-cost review.
+const maximumRouteGzipBytes = 122000;
 try {
   const manifestPath = resolve(buildDir, "app-build-manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
@@ -77,16 +99,19 @@ try {
     console.error("FAIL built /right-hand assets: no emitted route files found. Run `npm run build` immediately before this check; a development .next directory is not valid budget input.");
   } else {
     let routeBytes = 0;
+    let routeGzipBytes = 0;
     for (const file of routeFiles) {
       const relativeFile = file.replace(/^\/+/, "");
-      routeBytes += (await stat(resolve(buildDir, relativeFile))).size;
+      const bytes = await readFile(resolve(buildDir, relativeFile));
+      routeBytes += bytes.length;
+      routeGzipBytes += gzipSync(bytes).length;
     }
     // Next's app-build manifest associates the route with both its emitted route chunk and
     // the shared browser runtime needed to load it. Budgeting the complete set prevents a
     // route from appearing cheaper by moving code into a shared chunk.
-    const status = routeBytes <= maximumRouteBytes ? "PASS" : "FAIL";
-    console.log(`${status} built /right-hand assets: ${routeBytes} / ${maximumRouteBytes} bytes across ${routeFiles.length} emitted files`);
-    if (routeBytes > maximumRouteBytes) failed = true;
+    const status = routeGzipBytes <= maximumRouteGzipBytes ? "PASS" : "FAIL";
+    console.log(`${status} built /right-hand assets: ${routeGzipBytes} / ${maximumRouteGzipBytes} gzip bytes across ${routeFiles.length} emitted files (raw ${routeBytes} bytes)`);
+    if (routeGzipBytes > maximumRouteGzipBytes) failed = true;
   }
 } catch (error) {
   failed = true;

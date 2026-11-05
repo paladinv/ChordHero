@@ -5,7 +5,7 @@ import { mergeLibraryStates } from "@/lib/songSync";
 import { createSongSyncClient, type SongSyncPresence } from "@/lib/songSyncClient";
 import { migrateSongLibraryState, type SongLibraryState } from "@/lib/songLibrary";
 
-type Props = { library: SongLibraryState; location: { songId: string; songTitle: string; sectionTitle: string; measure: number }; onApply: (state: SongLibraryState) => void; onMessage: (message: string) => void };
+type Props = { library: SongLibraryState; location: { songId: string; songTitle: string; sectionTitle: string; measure: number; trackName?: string; beat?: number; selection?: string }; onApply: (state: SongLibraryState) => void; onMessage: (message: string) => void };
 type SyncConflict = { accountId: string; revision: number; updatedAt: string; state: SongLibraryState; permissions?: Record<string, "viewer" | "editor">; accessRole?: "owner" | "editor" | "viewer" };
 const STORAGE_KEY = "chord-builder-sync-settings";
 function stable(value: unknown): string {
@@ -159,7 +159,7 @@ export default function SongBuilderSync({ library, location, onApply, onMessage 
   useEffect(() => {
     if (!live || !sessionId.current) return;
     void presenceClient.current?.presence({ ...location, sessionId: sessionId.current, active: true }).catch(() => undefined);
-  }, [live, location.songId, location.songTitle, location.sectionTitle, location.measure]);
+  }, [live, location.songId, location.songTitle, location.sectionTitle, location.measure, location.trackName, location.beat, location.selection]);
 
   useEffect(() => {
     if (!live || accessRole === "viewer" || !revisionRef.current || currentSignature === lastRemoteSignature.current) return;
@@ -218,7 +218,7 @@ export default function SongBuilderSync({ library, location, onApply, onMessage 
       {Object.entries(permissions).length ? <ul>{Object.entries(permissions).map(([member, role]) => <li key={member}><strong>{member}</strong> · {role}<button className="text-button" type="button" disabled={busy || accessRole === "viewer"} onClick={() => void updateMemberAccess(member, null)}>Remove access</button></li>)}</ul> : <p>No collaborators have access yet.</p>}
     </details>
     <div className="builder-inline-actions"><button className={`btn ${live ? "primary" : ""}`} type="button" disabled={busy} aria-pressed={live} onClick={() => live ? setLive(false) : void startLive()}>{live ? "Stop live collaboration" : "Start live collaboration"}</button><span className="song-builder-muted">Live mode shares this library with the configured sync server until you stop it or leave the page.</span></div>
-    {live ? <div className="builder-sync-presence" aria-label="Active collaborators"><strong>Working here now · {activeMembers.length}</strong>{activeMembers.length ? <ul>{activeMembers.map((person) => <li key={person.sessionId}><span>{person.accountId}</span><small>{person.songTitle || "Song Builder"} · {person.sectionTitle || "arranging"}{person.measure ? ` · bar ${person.measure}` : ""}</small></li>)}</ul> : <span className="song-builder-muted">You are the only active collaborator right now.</span>}</div> : null}
+    {live ? <div className="builder-sync-presence" aria-label="Active collaborators"><strong>Working here now · {activeMembers.length}</strong>{activeMembers.length ? <ul>{activeMembers.map((person) => <li key={person.sessionId}><span>{person.accountId}</span><small>{person.songTitle || "Song Builder"} · {person.sectionTitle || "arranging"}{person.measure ? ` · bar ${person.measure}` : ""}{person.trackName ? ` · ${person.trackName}` : ""}{person.beat ? ` · beat ${person.beat}` : ""}{person.selection ? ` · ${person.selection}` : ""}</small></li>)}</ul> : <span className="song-builder-muted">You are the only active collaborator right now.</span>}</div> : null}
     <p className="song-builder-muted" role="status" aria-live="polite">{status}</p>
   </details>;
 }

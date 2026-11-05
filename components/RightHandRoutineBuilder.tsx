@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RightHandExercise, RightHandTechnique } from "../lib/rightHandExercises";
-import { validRightHandPattern, validRightHandPatternToken } from "../lib/rightHandPracticeRuntime";
+import { readPracticeAudioPreferences, rightHandCountLabel, rightHandSubdivisionsPerBeat, validRightHandPattern, validRightHandPatternToken } from "../lib/rightHandPracticeRuntime";
+import { playRecordedGuitarStep, preloadRightHandAudio } from "../lib/recordedAudio";
 import { readPracticePlatformState, updatePracticePlatformState, type CustomRightHandRoutine } from "../lib/practicePlatform";
-import { duplicateRoutineToken, insertRoutineToken, moveRoutineToken, removeRoutineToken, replaceRoutineToken, toggleRoutineTokenAccent } from "../lib/rightHandRoutineEditing";
+import { duplicateRoutineToken, editRightHandRoutinePattern, insertRoutineToken, moveRoutineToken, removeRoutineToken, replaceRoutineToken, rightHandRoutineEditorState, toggleRoutineTokenAccent, undoRightHandRoutinePattern } from "../lib/rightHandRoutineEditing";
 
 type Props = {
   exercise: RightHandExercise;
@@ -33,12 +34,88 @@ function usableRoutines(value: unknown, technique: RightHandTechnique) {
 
 export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine }: Props) {
   const [title, setTitle] = useState("");
-  const [tokens, setTokens] = useState<string[]>(() => exercise.pattern.slice(0, 32));
+  const [editor, setEditor] = useState(() => rightHandRoutineEditorState(exercise.pattern.slice(0, 32)));
+  const tokens = editor.pattern;
   const [insertAt, setInsertAt] = useState(() => Math.min(exercise.pattern.length, 32));
   const [routines, setRoutines] = useState<CustomRightHandRoutine[]>([]);
   const [selectedRoutineId, setSelectedRoutineId] = useState("");
   const [message, setMessage] = useState("");
+  const [auditioning, setAuditioning] = useState(false);
+  const previewContextRef = useRef<AudioContext | null>(null);
+  const previewTimerRef = useRef<number | null>(null);
+  const previewGenerationRef = useRef(0);
   const palette = useMemo(() => TOKENS[exercise.technique], [exercise.technique]);
+  const subdivisions = rightHandSubdivisionsPerBeat(exercise.subdivision);
+
+  const stopAudition = useCallback((announce = true) => {
+    previewGenerationRef.current += 1;
+    if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
+    previewTimerRef.current = null;
+    const context = previewContextRef.current;
+    previewContextRef.current = null;
+    if (context && context.state !== "closed") void context.close();
+    setAuditioning(false);
+    if (announce) setMessage("Pattern preview stopped.");
+  }, []);
+
+  const updateTokens = (edit: (current: string[]) => string[]) => {
+    stopAudition(false);
+    setEditor((current) => editRightHandRoutinePattern(current, edit(current.pattern)));
+  };
+
+  const audition = async () => {
+    if (auditioning) { stopAudition(); return; }
+    if (typeof AudioContext === "undefined") { setMessage("Audio preview is not supported in this browser."); return; }
+    const preferences = readPracticeAudioPreferences();
+    if (preferences.audioMuted || preferences.audioVolume <= 0) { setMessage("Turn on practice audio in accessibility settings to hear a preview."); return; }
+    const generation = ++previewGenerationRef.current;
+    const context = new AudioContext();
+    previewContextRef.current = context;
+    setAuditioning(true);
+    setMessage("Preparing a short pattern preview…");
+    try {
+      await context.resume();
+      await preloadRightHandAudio(context);
+      if (generation !== previewGenerationRef.current) return;
+      const previewTokens = tokens.slice(0, Math.min(tokens.length, subdivisions * 4));
+      const firstAt = context.currentTime + 0.08;
+      const playable = previewTokens.filter((token) => token !== "·" && token !== "-");
+      const results = await Promise.all(previewTokens.map((token, index) => token === "·" || token === "-" ? false : playRecordedGuitarStep(context, {
+        token,
+        technique: exercise.technique,
+        accent: token.endsWith("!"),
+        volume: preferences.audioVolume * 0.24,
+        when: firstAt + index / subdivisions * 60 / bpm,
+      })));
+      if (generation !== previewGenerationRef.current) return;
+      if (results.filter(Boolean).length !== playable.length) throw new Error("A preview sample could not be loaded. Check the offline audio bundle or connection.");
+      const previewSeconds = previewTokens.length / subdivisions * 60 / bpm;
+      setMessage(`Playing the first ${Math.ceil(previewTokens.length / subdivisions)} beat${Math.ceil(previewTokens.length / subdivisions) === 1 ? "" : "s"} of the pattern.`);
+      previewTimerRef.current = window.setTimeout(() => {
+        if (generation !== previewGenerationRef.current) return;
+        previewTimerRef.current = null;
+        previewContextRef.current = null;
+        setAuditioning(false);
+        setMessage("Pattern preview complete. Edit or apply it to practise the full routine.");
+        if (context.state !== "closed") void context.close();
+      }, Math.ceil((previewSeconds + 0.65) * 1000));
+    } catch (error) {
+      if (generation === previewGenerationRef.current) {
+        previewContextRef.current = null;
+        setAuditioning(false);
+        setMessage(error instanceof Error ? error.message : "Pattern preview could not be played.");
+        if (context.state !== "closed") void context.close();
+      }
+    }
+  };
+
+  useEffect(() => () => {
+    previewGenerationRef.current += 1;
+    if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
+    const context = previewContextRef.current;
+    previewContextRef.current = null;
+    if (context && context.state !== "closed") void context.close();
+  }, []);
 
   const refresh = () => {
     const next = usableRoutines(readPracticePlatformState().customRoutines, exercise.technique);
@@ -47,7 +124,8 @@ export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine 
   };
 
   useEffect(() => {
-    setTokens(exercise.pattern.slice(0, 32));
+    stopAudition(false);
+    setEditor(rightHandRoutineEditorState(exercise.pattern.slice(0, 32)));
     setInsertAt(Math.min(exercise.pattern.length, 32));
     setTitle("");
     setSelectedRoutineId("");
@@ -55,43 +133,44 @@ export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine 
     refresh();
     // The authored exercise remains the identity anchor for custom patterns.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [exercise.id, exercise.technique]);
+  }, [exercise.id, exercise.technique, stopAudition]);
 
   const addToken = (token: string) => {
     if (tokens.length >= 32 || !validRightHandPatternToken(token, exercise.technique)) return;
     const position = Math.max(0, Math.min(insertAt, tokens.length));
-    setTokens((current) => insertRoutineToken(current, token, position));
+    updateTokens((current) => insertRoutineToken(current, token, position));
     setInsertAt(position + 1);
   };
   const removeToken = (index: number) => {
-    setTokens((current) => removeRoutineToken(current, index));
+    updateTokens((current) => removeRoutineToken(current, index));
     setInsertAt((position) => position > index ? position - 1 : position);
   };
   const duplicateToken = (index: number) => {
     if (tokens.length >= 32) return;
-    setTokens((current) => duplicateRoutineToken(current, index));
+    updateTokens((current) => duplicateRoutineToken(current, index));
     setInsertAt(index + 2);
   };
   const moveToken = (index: number, direction: -1 | 1) => {
     const target = index + direction;
     if (target < 0 || target >= tokens.length) return;
-    setTokens((current) => moveRoutineToken(current, index, direction));
+    updateTokens((current) => moveRoutineToken(current, index, direction));
     setInsertAt(target);
   };
   const replaceToken = (index: number, token: string) => {
     if (!validRightHandPatternToken(token, exercise.technique)) return;
-    setTokens((current) => replaceRoutineToken(current, index, token, exercise.technique));
+    updateTokens((current) => replaceRoutineToken(current, index, token, exercise.technique));
   };
   const toggleAccent = (index: number) => {
-    setTokens((current) => toggleRoutineTokenAccent(current, index, exercise.technique));
+    updateTokens((current) => toggleRoutineTokenAccent(current, index, exercise.technique));
   };
 
   const load = (id: string) => {
+    stopAudition(false);
     setSelectedRoutineId(id);
     const routine = routines.find((item) => item.id === id);
     if (!routine) return;
     setTitle(routine.title);
-    setTokens([...routine.pattern]);
+    setEditor(rightHandRoutineEditorState(routine.pattern));
     setInsertAt(routine.pattern.length);
     setMessage(`Loaded ${routine.title}.`);
   };
@@ -141,9 +220,11 @@ export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine 
         </div>
         <div className="routine-token-preview" aria-label="Routine pattern preview">
           <span className="label">Preview · {tokens.length}/32 steps</span>
+          <small>{exercise.subdivision} grid · count labels show beat positions · one-bar audition</small>
           <div className="routine-token-list" role="list">
-            {tokens.map((token, index) => <div className="routine-token-step" key={`${token}-${index}`} role="listitem">
-              <label className="routine-token-value">Step {index + 1}<select value={token} onChange={(event) => replaceToken(index, event.target.value)} aria-label={`Replace token at step ${index + 1}`}>{palette.map((option) => <option key={option} value={option}>{option}</option>)}{token.endsWith("!") && !palette.includes(token) ? <option value={token}>{token}</option> : null}</select></label>
+            {tokens.map((token, index) => <div className={`routine-token-step${index % subdivisions === 0 ? " beat-start" : ""}`} key={`${token}-${index}`} role="listitem">
+              <span className="routine-step-count">{rightHandCountLabel(index, exercise.subdivision)}</span>
+              <label className="routine-token-value">Step {index + 1}<select value={token} onChange={(event) => replaceToken(index, event.target.value)} aria-label={`Replace token at step ${index + 1}, ${rightHandCountLabel(index, exercise.subdivision)}`}>{palette.map((option) => <option key={option} value={option}>{option}</option>)}{token.endsWith("!") && !palette.includes(token) ? <option value={token}>{token}</option> : null}</select></label>
               <div className="routine-token-controls" aria-label={`Controls for ${token} at step ${index + 1}`}>
                 <button type="button" onClick={() => toggleAccent(index)} aria-pressed={token.endsWith("!")} aria-label={`${token.endsWith("!") ? "Remove" : "Add"} accent at step ${index + 1}`} title={token.endsWith("!") ? "Remove accent" : "Accent step"}>!</button>
                 <button type="button" onClick={() => moveToken(index, -1)} disabled={index === 0} aria-label={`Move ${token} at step ${index + 1} earlier`} title="Move earlier">↑</button>
@@ -154,7 +235,7 @@ export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine 
             </div>)}
           </div>
         </div>
-        <div className="routine-actions"><button type="button" onClick={save}>{selectedRoutine ? "Update routine" : "Save routine"}</button>{selectedRoutine ? <><button type="button" onClick={() => onApplyRoutine?.(selectedRoutine)} disabled={!onApplyRoutine}>Apply to player</button><button type="button" onClick={remove}>Delete</button></> : null}</div>
+        <div className="routine-actions"><button type="button" onClick={() => setEditor((current) => undoRightHandRoutinePattern(current))} disabled={!editor.undo.length} aria-label="Undo the last pattern edit">Undo last edit</button><button type="button" onClick={() => void audition()}>{auditioning ? "Stop preview" : "Audition first bar"}</button><button type="button" onClick={save}>{selectedRoutine ? "Update routine" : "Save routine"}</button>{selectedRoutine ? <><button type="button" onClick={() => onApplyRoutine?.(selectedRoutine)} disabled={!onApplyRoutine}>Apply to player</button><button type="button" onClick={remove}>Delete</button></> : null}</div>
       </div>
       <p role="status">{message || "Choose an insertion point, then add, reorder, duplicate, or remove individual steps."}</p>
     </details>

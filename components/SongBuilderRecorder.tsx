@@ -1,14 +1,23 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { deleteBuilderTake, listBuilderTakes, saveBuilderTake, type BuilderTake } from "@/lib/songBuilderTakes";
-export default function SongBuilderRecorder({ songId, signature, onPlay, onReplay, onStop, onMessage }: {
-  songId: string;
+import { deleteBuilderCompSegment, deleteBuilderTake, listBuilderCompSegments, listBuilderTakes, saveBuilderCompSegment, saveBuilderTake, type BuilderCompSegment, type BuilderTake } from "@/lib/songBuilderTakes";
+import { availableTakePasses, renderBuilderComp } from "@/lib/songBuilderComping";
+import type { LibrarySong, SongCompositionTrack } from "@/lib/songLibrary";
+export default function SongBuilderRecorder({ song, tracks, signature, sectionId, measureCount, selectedMeasure, preferredRange, onPlay, onReplay, onStop, onMessage, onDownload }: {
+  song: LibrarySong;
+  tracks: SongCompositionTrack[];
   signature: string;
-  onPlay: () => Promise<number>;
-  onReplay: () => Promise<void>;
+  sectionId: string;
+  measureCount: number;
+  selectedMeasure: number;
+  preferredRange?: { start: number; end: number };
+  onPlay: (range: { start: number; end: number }, sectionId: string) => Promise<number>;
+  onReplay: (range: { start: number; end: number }, sectionId: string) => Promise<void>;
   onStop: () => void;
   onMessage: (text: string) => void;
+  onDownload: (blob: Blob, name: string) => void;
 }) {
+  const songId = song.id;
   const [takes, setTakes] = useState<BuilderTake[]>([]);
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -21,16 +30,32 @@ export default function SongBuilderRecorder({ songId, signature, onPlay, onRepla
   const take = takes.find(item => item.id === selected);
   const [loadingTakes, setLoadingTakes] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [rangeStart, setRangeStart] = useState(preferredRange?.start ?? selectedMeasure + 1);
+  const [rangeEnd, setRangeEnd] = useState(preferredRange?.end ?? measureCount);
+  const [layerPreviousTake, setLayerPreviousTake] = useState(false);
+  const [recordTrackId, setRecordTrackId] = useState(tracks.find((item) => !item.muted)?.id ?? tracks[0]?.id ?? "");
+  const [compSegments, setCompSegments] = useState<BuilderCompSegment[]>([]);
+  const [compBusy, setCompBusy] = useState(false);
+  const [compUrl, setCompUrl] = useState("");
+  const selectedTrack = tracks.find((item) => item.id === recordTrackId) ?? tracks[0];
+  const compTakes = takes.filter((item) => item.sectionId === sectionId && item.trackId === recordTrackId);
+  useEffect(() => {
+    setRangeStart(Math.max(1, Math.min(measureCount, preferredRange?.start ?? selectedMeasure + 1)));
+    setRangeEnd(Math.max(1, Math.min(measureCount, preferredRange?.end ?? measureCount)));
+  }, [sectionId, measureCount, selectedMeasure, preferredRange?.start, preferredRange?.end]);
   useEffect(() => {
     alive.current = true; return () => {
       alive.current = false; if (recorder.current?.state === "recording")
-        recorder.current.stop(); stream.current?.getTracks().forEach(track => track.stop());
+        recorder.current.stop(); stream.current?.getTracks().forEach(track => track.stop()); onStop();
     };
   }, []);
   useEffect(() => {
     let cancelled = false; setLoadingTakes(true); setLoadError(""); listBuilderTakes(songId).then(items => {
       if (!cancelled) {
-        setTakes(items);
+        const legacyLane = tracks.find((item) => !item.muted)?.id ?? tracks[0]?.id;
+        const normalized = items.map((item) => item.trackId || !legacyLane ? item : { ...item, trackId: legacyLane });
+        setTakes(normalized);
+        void Promise.all(normalized.filter((item, index) => item !== items[index]).map((item) => saveBuilderTake(item))).catch(() => onMessage("Older takes were loaded, but their lane assignment could not be saved."));
         setSelected(items.at(-1)?.id ?? "");
         setLoadingTakes(false);
       }
@@ -42,11 +67,38 @@ export default function SongBuilderRecorder({ songId, signature, onPlay, onRepla
     }); return () => { cancelled = true; };
   }, [songId]);
   useEffect(() => {
+    let cancelled = false;
+    listBuilderCompSegments(songId).then((items) => { if (!cancelled) setCompSegments(items); }).catch(() => { if (!cancelled) onMessage("Saved comp assignments could not be loaded from this browser."); });
+    return () => { cancelled = true; };
+  }, [songId, onMessage]);
+  useEffect(() => {
     if (!take) {
       setUrl("");
       return;
     } const next = URL.createObjectURL(take.blob); setUrl(next); return () => URL.revokeObjectURL(next);
   }, [take]);
+  useEffect(() => () => { if (compUrl) URL.revokeObjectURL(compUrl); }, [compUrl]);
+  useEffect(() => {
+    if (!tracks.some((item) => item.id === recordTrackId)) setRecordTrackId(tracks.find((item) => !item.muted)?.id ?? tracks[0]?.id ?? "");
+  }, [tracks, recordTrackId]);
+
+  async function inspectRecording(blob: Blob) {
+    if (typeof AudioContext === "undefined") return {};
+    const context = new AudioContext();
+    try {
+      const buffer = await context.decodeAudioData(await blob.arrayBuffer());
+      const channel = buffer.getChannelData(0);
+      const waveform = Array.from({ length: 96 }, (_, index) => {
+        const start = Math.floor(index * channel.length / 96);
+        const end = Math.max(start + 1, Math.floor((index + 1) * channel.length / 96));
+        let peak = 0;
+        for (let sample = start; sample < Math.min(channel.length, end); sample += 1) peak = Math.max(peak, Math.abs(channel[sample]));
+        return Math.round(peak * 1000) / 1000;
+      });
+      return { durationSeconds: buffer.duration, waveform };
+    } catch { return {}; }
+    finally { await context.close().catch(() => undefined); }
+  }
   async function start() {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       onMessage("This browser does not support microphone recording.");
@@ -60,6 +112,7 @@ export default function SongBuilderRecorder({ songId, signature, onPlay, onRepla
       const next = new MediaRecorder(stream.current);
       recorder.current = next;
       const chunks: BlobPart[] = [];
+      const range = { start: Math.max(1, Math.min(measureCount, Math.min(rangeStart, rangeEnd))), end: Math.max(1, Math.min(measureCount, Math.max(rangeStart, rangeEnd))) };
       let offset = 0;
       next.ondataavailable = event => {
         if (event.data.size)
@@ -67,10 +120,10 @@ export default function SongBuilderRecorder({ songId, signature, onPlay, onRepla
       };
       next.onerror = () => onMessage("Recording failed. Please try again.");
       next.onstop = async () => {
-        stream.current?.getTracks().forEach(track => track.stop()); if (alive.current) {
+        stream.current?.getTracks().forEach(track => track.stop()); if (player.current) { player.current.pause(); player.current.loop = false; player.current.currentTime = 0; } if (alive.current) {
           setRecording(false);
           onStop();
-        } const saved: BuilderTake = { id: crypto.randomUUID(), songId, name: `Take ${takes.length + 1}`, notes: "", createdAt: new Date().toISOString(), offset, signature, blob: new Blob(chunks, { type: next.mimeType }) }; try {
+        } const blob = new Blob(chunks, { type: next.mimeType }); const mediaInfo = await inspectRecording(blob); const saved: BuilderTake = { id: crypto.randomUUID(), songId, sectionId, trackId: recordTrackId, name: `Take ${takes.length + 1}`, notes: "", createdAt: new Date().toISOString(), offset, startMeasure: range.start, endMeasure: range.end, signature, ...mediaInfo, blob }; try {
           await saveBuilderTake(saved);
           if (alive.current) {
             setTakes(current => [...current, saved]);
@@ -86,7 +139,12 @@ export default function SongBuilderRecorder({ songId, signature, onPlay, onRepla
       next.start();
       setRecording(true);
       const began = performance.now();
-      offset = await onPlay() + (performance.now() - began) / 1000;
+      if (layerPreviousTake && take && player.current) {
+        player.current.currentTime = 0;
+        player.current.loop = true;
+        void player.current.play().catch(() => onMessage("The previous take could not be layered. Recording will continue with the score only."));
+      }
+      offset = await onPlay(range, sectionId) + (performance.now() - began) / 1000;
     }
     catch (error) {
       recorder.current?.state === "recording" && recorder.current.stop();
@@ -107,22 +165,52 @@ export default function SongBuilderRecorder({ songId, signature, onPlay, onRepla
       onMessage("Could not save take notes.");
     }
   }
+  async function assignComp(measure: number, takeId: string, pass = 1) {
+    const id = `${songId}:${sectionId}:${recordTrackId}:${measure}`;
+    try {
+      if (!takeId) {
+        await deleteBuilderCompSegment(id);
+        setCompSegments((current) => current.filter((item) => item.id !== id));
+        return;
+      }
+      const segment: BuilderCompSegment = { id, songId, sectionId, trackId: recordTrackId, measure, takeId, pass, updatedAt: new Date().toISOString() };
+      await saveBuilderCompSegment(segment);
+      setCompSegments((current) => [...current.filter((item) => item.id !== id), segment].sort((left, right) => left.measure - right.measure));
+    } catch { onMessage("The comp assignment could not be saved in this browser."); }
+  }
+
+  async function renderComp() {
+    if (!selectedTrack) return;
+    setCompBusy(true);
+    try {
+      const blob = await renderBuilderComp(song, selectedTrack.id, sectionId, compSegments, takes);
+      const next = URL.createObjectURL(blob);
+      setCompUrl((current) => { if (current) URL.revokeObjectURL(current); return next; });
+      onDownload(blob, `${song.title.replace(/[^a-z0-9-]/gi, "-")}-${selectedTrack.name.replace(/[^a-z0-9-]/gi, "-")}-comp.wav`);
+      onMessage(`Rendered the ${selectedTrack.name} comp as an aligned WAV.`);
+    } catch (error) { onMessage(error instanceof Error ? error.message : "Could not render the selected comp."); }
+    finally { setCompBusy(false); }
+  }
+
   return <section className="song-builder-card card" aria-label="Practice recording" data-song-id={songId}>
     <h2>Record a practice take</h2>
-    <p>Use headphones. The microphone starts only when you select Record. Takes stay on this device; composition backups do not include their audio.</p>
+    <p>Record a selected section range as a looped punch-in. Stop after one or more passes; record again to compare alternate takes. Use headphones. Audio stays on this device and outside composition backups.</p>
+    <div className="song-builder-fields"><label>Recording lane<select value={recordTrackId} onChange={(event) => { const next = event.target.value; setRecordTrackId(next); setSelected(takes.find((item) => item.trackId === next)?.id ?? ""); }}>{tracks.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.instrument}</option>)}</select></label><label>First bar<input type="number" min={1} max={measureCount} value={rangeStart} onChange={(event) => setRangeStart(Math.max(1, Math.min(measureCount, Number(event.target.value) || 1)))}/></label><label>Last bar<input type="number" min={rangeStart} max={measureCount} value={rangeEnd} onChange={(event) => setRangeEnd(Math.max(rangeStart, Math.min(measureCount, Number(event.target.value) || rangeStart)))}/></label></div>
+    <label className="song-builder-check"><input type="checkbox" checked={layerPreviousTake} disabled={!take} onChange={(event) => setLayerPreviousTake(event.target.checked)}/>Play the selected take underneath the next pass</label>
     <button className="btn primary" type="button" disabled={busy} onClick={() => recording ? recorder.current?.stop() : void start()}>{busy ? "Preparing…" : recording ? "Stop recording" : "Record with arrangement"}</button>
     <p role="status">{loadingTakes ? "Loading takes…" : loadError || `${takes.length} saved takes`}</p>
     <label>Saved take<select value={selected} onChange={e => { player.current?.pause(); onStop(); setSelected(e.target.value); }}>
-      <option value="">Choose a take</option>{takes.map(item => <option key={item.id} value={item.id}>{item.name} · {new Date(item.createdAt).toLocaleString()}</option>)}</select>
+      <option value="">Choose a take</option>{takes.map(item => <option key={item.id} value={item.id}>{tracks.find((part) => part.id === item.trackId)?.name ?? "Unassigned lane"} · {item.name} · {new Date(item.createdAt).toLocaleString()}</option>)}</select>
     </label>{take ? <>
       <label>Take name<input key={take.id + "name"} defaultValue={take.name} onBlur={e => void update({ name: e.target.value.slice(0, 80) })} />
       </label>
       <label>Practice notes<textarea key={take.id} defaultValue={take.notes} onBlur={e => void update({ notes: e.target.value.slice(0, 4000) })} />
       </label>
       <audio ref={player} controls src={url} onPause={onStop} onEnded={onStop} />
+      {take.waveform?.length ? <svg className="builder-take-waveform" viewBox="0 0 960 72" role="img" aria-label={`${take.name} audio waveform`}><line x1="0" y1="36" x2="960" y2="36" />{take.waveform.map((peak, index) => <line key={index} x1={index * 10} x2={index * 10} y1={36 - peak * 32} y2={36 + peak * 32} />)}</svg> : null}
       <button className="btn" type="button" onClick={async () => {
         try {
-          await onReplay();
+          await onReplay({ start: take.startMeasure ?? rangeStart, end: take.endMeasure ?? rangeEnd }, take.sectionId ?? sectionId);
           if (player.current) {
             player.current.currentTime = Math.min(take.offset, player.current.duration || take.offset);
             await player.current.play();
@@ -135,12 +223,16 @@ export default function SongBuilderRecorder({ songId, signature, onPlay, onRepla
       <a className="btn" href={url} download={`${take.name.replace(/[^a-z0-9-]/gi, "-")}.${take.blob.type.includes("mp4") ? "m4a" : "webm"}`}>Download take</a>
       <button className="btn" type="button" onClick={async () => {
         try {
+          const dependentSegments = compSegments.filter((item) => item.takeId === take.id);
+          await Promise.all(dependentSegments.map((item) => deleteBuilderCompSegment(item.id)));
           await deleteBuilderTake(take.id);
+          setCompSegments((current) => current.filter((item) => item.takeId !== take.id));
           setTakes(current => current.filter(item => item.id !== take.id));
           setSelected("");
         }
         catch {
           onMessage("Could not remove the take.");
         }
-      }}>Remove take</button>{take.signature !== signature ? <p role="status">The score has changed since this take was recorded. Alignment may differ.</p> : null}</> : null}</section>;
+      }}>Remove take</button>{take.signature !== signature ? <p role="status">The score has changed since this take was recorded. Alignment may differ.</p> : null}</> : null}
+    <details className="builder-take-comping"><summary>Comp a recording lane · {selectedTrack?.name ?? "Track"}</summary><p>Select the take and loop pass to use for each bar. The comp is rendered as an aligned WAV; original takes remain unchanged.</p>{selectedTrack ? <div className="builder-comp-bars">{Array.from({ length: measureCount }, (_, index) => { const measure = index + 1; const segment = compSegments.find((item) => item.sectionId === sectionId && item.trackId === selectedTrack.id && item.measure === measure); const choices = compTakes.filter((item) => measure >= (item.startMeasure ?? 1) && measure <= (item.endMeasure ?? item.startMeasure ?? 1)); const chosenTake = choices.find((item) => item.id === segment?.takeId); return <div key={measure}><strong>Bar {measure}</strong><select aria-label={`Take for ${selectedTrack.name}, bar ${measure}`} value={segment?.takeId ?? ""} onChange={(event) => void assignComp(measure, event.target.value, 1)}><option value="">No comp clip</option>{choices.map((item) => <option key={item.id} value={item.id}>{item.name} · {new Date(item.createdAt).toLocaleTimeString()}</option>)}</select>{chosenTake ? <label>Pass<select aria-label={`Loop pass for bar ${measure}`} value={segment?.pass ?? 1} onChange={(event) => void assignComp(measure, chosenTake.id, Number(event.target.value))}>{Array.from({ length: availableTakePasses(song, chosenTake) }, (_, pass) => <option key={pass + 1} value={pass + 1}>Pass {pass + 1}</option>)}</select></label> : null}</div>; })}</div> : null}<div className="builder-inline-actions"><button className="btn primary" type="button" disabled={compBusy || !compTakes.length} onClick={() => void renderComp()}>{compBusy ? "Rendering comp…" : "Render and download comp WAV"}</button></div>{compUrl ? <audio controls src={compUrl} aria-label={`Preview ${selectedTrack?.name ?? "track"} comp`} /> : null}</details></section>;
 }

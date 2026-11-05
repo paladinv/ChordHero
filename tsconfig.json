@@ -13,6 +13,7 @@
     "esModuleInterop": true,
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
     "jsx": "preserve",
@@ -34,7 +35,9 @@
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
-    "song-library-build-check/types/**/*.ts"
+    "song-library-build-check/types/**/*.ts",
+    ".codex-build-chord-chart-check/types/**/*.ts",
+    ".codex-build-chord-chart-implementation/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

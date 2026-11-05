@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { beatsPerBar, type ExpandedOccurrence } from "../../lib/chordChartArrangement";
 
 /** The optional section-level material shown alongside the arrangement. */
@@ -260,13 +260,58 @@ export type ChartImportConflictDialogProps = {
   incomingName: string;
   existingName: string;
   onKeepBoth: () => void;
+  onMerge: () => void;
   onReplace: () => void;
   onSkip: () => void;
   onCancel: () => void;
 };
 
-export function ChartImportConflictDialog({ incomingName, existingName, onKeepBoth, onReplace, onSkip, onCancel }: ChartImportConflictDialogProps) {
-  return <WorkflowDialog title="Chart already exists" description={`“${incomingName}” conflicts with the existing chart “${existingName}”. Choose how to continue.`} actions={[{ label: "Keep both", onClick: onKeepBoth, variant: "primary" }, { label: "Replace", onClick: onReplace, variant: "danger" }, { label: "Skip", onClick: onSkip, variant: "ghost" }]} onCancel={onCancel} />;
+export function ChartImportConflictDialog({ incomingName, existingName, onKeepBoth, onMerge, onReplace, onSkip, onCancel }: ChartImportConflictDialogProps) {
+  return <WorkflowDialog title="Chart already exists" description={`“${incomingName}” conflicts with the existing chart “${existingName}”. Merge adds missing cards and uniquely named sections, while keeping the existing chart’s settings and conflicting notes.`} actions={[{ label: "Merge non-conflicting details", onClick: onMerge, variant: "primary" }, { label: "Keep both", onClick: onKeepBoth, variant: "ghost" }, { label: "Replace", onClick: onReplace, variant: "danger" }, { label: "Skip", onClick: onSkip, variant: "ghost" }]} onCancel={onCancel} />;
+}
+
+export type ChartCommandItem = { id: string; label: string; category: string; keywords?: string; onSelect: () => void };
+export function ChordChartCommandPalette({ items, onClose }: { items: ChartCommandItem[]; onClose: () => void }) {
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const listId = useId();
+  const results = useMemo(() => {
+    const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    return items.filter((item) => {
+      const haystack = `${item.label} ${item.category} ${item.keywords ?? ""}`.toLocaleLowerCase();
+      return terms.every((term) => haystack.includes(term));
+    }).slice(0, 12);
+  }, [items, query]);
+  useEffect(() => {
+    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    inputRef.current?.focus();
+    return () => { if (restoreFocusRef.current?.isConnected) restoreFocusRef.current.focus(); };
+  }, []);
+  useEffect(() => setActiveIndex(0), [query]);
+  const choose = (index: number) => {
+    const item = results[index];
+    if (!item) return;
+    item.onSelect();
+    closeRef.current();
+  };
+  return <div className="chord-workflow-dialog-backdrop chart-command-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <section className="chord-workflow-dialog chart-command-palette" role="dialog" aria-modal="true" aria-label="Chord chart command search" onKeyDown={(event) => {
+      if (event.key === "Escape") { event.preventDefault(); onClose(); }
+      else if (event.key === "ArrowDown" && results.length) { event.preventDefault(); setActiveIndex((index) => (index + 1) % results.length); }
+      else if (event.key === "ArrowUp" && results.length) { event.preventDefault(); setActiveIndex((index) => (index + results.length - 1) % results.length); }
+      else if (event.key === "Enter" && results.length) { event.preventDefault(); choose(activeIndex); }
+      else if (event.key === "Tab") { event.preventDefault(); inputRef.current?.focus(); }
+    }}>
+      <label htmlFor={`${listId}-query`}>Search chords, saved charts, and actions</label>
+      <input id={`${listId}-query`} ref={inputRef} role="combobox" aria-expanded="true" aria-controls={`${listId}-results`} aria-activedescendant={results[activeIndex] ? `${listId}-${results[activeIndex].id}` : undefined} aria-autocomplete="list" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Try “G major”, “practice”, or a chart name" />
+      <div id={`${listId}-results`} role="listbox" aria-label="Search results" className="chart-command-results">{results.length ? results.map((item, index) => <button key={item.id} id={`${listId}-${item.id}`} type="button" role="option" aria-selected={index === activeIndex} className={index === activeIndex ? "is-active" : ""} onMouseEnter={() => setActiveIndex(index)} onClick={() => choose(index)}><span><strong>{item.label}</strong><small>{item.category}</small></span><kbd>↵</kbd></button>) : <p className="muted">No chord, chart, or action matches.</p>}</div>
+      <p className="chart-command-hint">↑ ↓ to navigate · Enter to open · Esc to close</p>
+    </section>
+  </div>;
 }
 
 export type UnsavedChartDialogProps = {

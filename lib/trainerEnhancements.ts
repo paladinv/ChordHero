@@ -51,7 +51,7 @@ export function validateTrainerBackup(raw: unknown): BackupValidation {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { accepted: 0, rejected: 1, validCollections: 0, warnings: ["The file is not a Trainer backup object."], payload: null, compatible: false };
   const source = raw as Record<string, unknown>;
   const warnings: string[] = [];
-  const acceptedKeys = ["version", "transitions", "chords", "stats", "history", "notes", "rotation", "reflections", "realWorldGoal", "mistakePatterns", "readiness", "sessions", "performanceReflections", "datedPracticeGoal", "snapshots", "speedLadder", "milestones", "performanceChecklist", "rehearsalNotes", "recoveryHistory", "achievementSettings", "mastery", "recipes", "instrumentProfile", "cloudBackupConsent", "lastSetup", "interruptedRound", "completedRounds", "retentionQueue", "onboardingComplete", "favorites", "shapeExclusions", "roundEvidence", "timeline", "trainerSessionId", "preferredShapes", "benchmarkRoute", "chartIssues"];
+  const acceptedKeys = ["version", "transitions", "chords", "stats", "history", "notes", "rotation", "reflections", "realWorldGoal", "mistakePatterns", "readiness", "sessions", "performanceReflections", "datedPracticeGoal", "snapshots", "speedLadder", "milestones", "performanceChecklist", "rehearsalNotes", "recoveryHistory", "achievementSettings", "mastery", "recipes", "instrumentProfile", "cloudBackupConsent", "lastSetup", "interruptedRound", "completedRounds", "retentionQueue", "onboardingComplete", "favorites", "shapeExclusions", "ignoredTransitions", "roundEvidence", "timeline", "trainerSessionId", "preferredShapes", "benchmarkRoute", "chartIssues"];
   const payload: Record<string, unknown> = {};
   let accepted = 0;
   let rejected = 0;
@@ -96,6 +96,57 @@ export const troubleshootingBranches: Record<TroubleshootingSymptom, { label: st
   fatigue: { label: "Fatigue or tension", nextSteps: ["Pause, release the grip, and take a short rest before trying a slower round.", "Stop for pain; this is practice guidance, not medical advice."], action: "rest" }
 };
 
-export function trainerChoice<T extends object>(choice: "warmup" | "transition" | "full", setup: T, from: string, to: string): Partial<T> | undefined {
-  return choice === "full" ? undefined : choice === "warmup" ? { ...setup, drill: "random", length: 5, pace: 8, warmUp: true } as Partial<T> : { ...setup, drill: "pair", pairFrom: from, pairTo: to, length: 5, pace: 6 } as Partial<T>;
+export function trainerChoice<T extends object>(choice: "warmup" | "transition" | "calibration" | "full", setup: T, from: string, to: string): Partial<T> | undefined {
+  return choice === "full" ? undefined : choice === "warmup" ? { ...setup, drill: "random", length: 5, pace: 8, warmUp: true } as Partial<T> : choice === "calibration" ? trainerCalibrationChoice(setup, from, to) : { ...setup, drill: "pair", pairFrom: from, pairTo: to, length: 5, pace: 6 } as Partial<T>;
+}
+
+export function trainerCalibrationChoice<T extends object>(setup: T, from: string, to: string): Partial<T> {
+  return { ...setup, drill: "pair", pairFrom: from, pairTo: to, length: 5, pace: 8, warmUp: true } as Partial<T>;
+}
+
+export function trainerDrillGuidance(drill: string, hasRatedWeakPair: boolean) {
+  if (drill === "pair") return {
+    why: hasRatedWeakPair ? "This pair is the lowest-rated tracked transition available in the current level." : "A single pair removes route surprises so you can calibrate one movement at a comfortable pace.",
+    mastery: "Aim for three clean, self-rated changes in a row before increasing speed."
+  };
+  if (drill === "random") return {
+    why: hasRatedWeakPair ? "Adaptive selection gives weaker tracked transitions more exposure while keeping other level shapes active." : "There is not enough rated evidence yet, so this route gathers a small local baseline across the level.",
+    mastery: "Finish a fully rated round with at least 80% marked clean and no forced pace increase."
+  };
+  if (drill === "song") return { why: "The route keeps practice tied to a selected song or section.", mastery: "Complete the section without a missed change at the selected pace." };
+  if (drill === "progression" || drill === "genre") return { why: "A repeatable musical pattern connects transition work to rhythm and harmonic context.", mastery: "Complete one fully rated clean route before raising tempo." };
+  if (drill === "keepFingers") return { why: "The selected shapes share a fretted anchor, so the drill focuses on efficient finger movement.", mastery: "Keep the shared position planted for three clean self-rated changes." };
+  if (drill === "barre") return { why: "This round isolates available barre shapes for strength and minimum-pressure practice.", mastery: "Stop before fatigue; progress when a fully rated round is clean and comfortable." };
+  return { why: "This specialist drill uses the current setup to focus one defined chord skill.", mastery: "Complete a fully rated route cleanly before adding speed or complexity." };
+}
+
+export function trainerStatusText(status: string, benchmarkActive: boolean, benchmarkSeconds: number, pace: number | "manual", countInBeat: number, ready: string) {
+  if (status === "running") return benchmarkActive ? `Benchmark ${benchmarkSeconds}s` : pace === "manual" ? "Manual" : "Live";
+  if (status === "countIn") return `Count-in ${countInBeat}`;
+  if (status === "paused") return "Paused";
+  if (status === "preview") return "Preview";
+  return ready;
+}
+
+export function trainerOnboardingStep(status: string) {
+  if (status === "idle") return { label: "Setup", copy: "Choose a level, short length, and comfortable pace.", action: "Use the Start here card below." };
+  if (status === "complete") return { label: "Review", copy: "Rate the route, then choose one takeaway for tomorrow.", action: "Use the recap action." };
+  return { label: "Play", copy: "Follow the current shape and rate the change when ready.", action: "Keep the pulse; the browser does not measure sound." };
+}
+
+export type RetentionQueueAction = "skip" | "postpone" | "pin";
+export function prioritizeRetentionQueue<T extends { id: string; pinned?: boolean }>(items: readonly T[], limit = 20): T[] {
+  const byId = new Map<string, T>();
+  items.forEach((item) => { const existing = byId.get(item.id); if (!existing || !existing.pinned && item.pinned) byId.set(item.id, item); });
+  const unique = [...byId.values()];
+  return [...unique.filter((item) => item.pinned), ...unique.filter((item) => !item.pinned)].slice(0, limit);
+}
+export function updateRetentionQueue<T extends { id: string; due: string; pinned?: boolean }>(items: readonly T[], id: string, action: RetentionQueueAction): T[] {
+  if (action === "skip") return items.filter((item) => item.id !== id);
+  return prioritizeRetentionQueue(items.map((item) => {
+    if (item.id !== id) return item;
+    if (action === "pin") return { ...item, pinned: !item.pinned };
+    const parsed = Date.parse(`${item.due}T12:00:00Z`);
+    return Number.isFinite(parsed) ? { ...item, due: new Date(parsed + 86_400_000).toISOString().slice(0, 10) } : item;
+  }));
 }

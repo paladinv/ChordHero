@@ -35,13 +35,21 @@ export async function renderSongWav(song: LibrarySong, trackId?: string, tempoSc
   const tracks = song.composition.tracks.map((track) => ({ ...track, muted: trackId ? track.id !== trackId : track.muted, solo: trackId ? track.id === trackId : track.solo }));
   player.updateMix(tracks);
   let lastMixSection = "";
+  let mixedTracks = tracks;
   for (const bar of timeline.bars) {
-    if (bar.sectionId === lastMixSection) continue;
-    lastMixSection = bar.sectionId;
     const occurrence = song.composition.sections.find((item) => item.id === bar.sectionId);
     const source = occurrence?.linkedTo ? song.composition.sections.find((item) => item.id === occurrence.linkedTo) : undefined;
-    const mix = { ...(source?.mixByTrack ?? {}), ...(occurrence?.mixByTrack ?? {}) };
-    player.updateMix(tracks.map((item) => ({ ...item, ...(mix[item.id] ?? {}) })), bar.startsAt);
+    if (bar.sectionId !== lastMixSection) {
+      lastMixSection = bar.sectionId;
+      const mix = { ...(source?.mixByTrack ?? {}), ...(occurrence?.mixByTrack ?? {}) };
+      mixedTracks = tracks.map((item) => ({ ...item, ...(mix[item.id] ?? {}) }));
+      player.updateMix(mixedTracks, bar.startsAt);
+    }
+    const points = [...(source?.mixAutomation ?? []), ...(occurrence?.mixAutomation ?? [])].filter((point) => point.measure === bar.measureIndex + 1 && point.beat < bar.measureBeats).sort((left, right) => left.beat - right.beat);
+    for (const point of points) {
+      mixedTracks = mixedTracks.map((item) => item.id !== point.trackId ? item : { ...item, volume: point.volume ?? item.volume, pan: point.pan ?? item.pan, reverb: point.reverb ?? item.reverb });
+      player.updateMix(mixedTracks, bar.startsAt + barBeatSeconds(bar, point.beat));
+    }
   }
   await player.prepare(timeline.events.flatMap((cue) => cue.pitches), false, [...new Set(timeline.events.map((cue) => cue.track.instrument))]);
   for (const cue of timeline.events) {

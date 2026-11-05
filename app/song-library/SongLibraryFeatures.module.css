@@ -72,6 +72,16 @@
 .scope :global(.song-search-builder > p),
 .scope :global(.song-cleanup-assistant > p) { margin: 0; }
 .scope :global(.song-search-builder summary) { cursor: pointer; font-weight: 650; }
+.scope :global(.song-bulk-tag-editor) { display: grid; gap: 10px; margin: 8px 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.scope :global(.song-bulk-tag-editor summary) { cursor: pointer; font-weight: 650; }
+.scope :global(.song-bulk-tag-editor p) { margin: 0; }
+.scope :global(.manual-audit-preview),
+.scope :global(.journal-recent-entry) { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.scope :global(.manual-audit-preview ul) { margin: 0; padding-left: 20px; }
+.scope :global(.session-wrap-up) { display: grid; gap: 10px; }
+.scope :global(.session-wrap-up > label) { display: grid; gap: 5px; }
+.scope :global(.journal-recent-entry) { margin-top: 8px; overflow-wrap: anywhere; }
+.scope :global(.journal-recent-entry span) { color: var(--muted); }
 .scope :global(.arrangement-template-tools) { margin: 12px 0; padding: 10px; border: 1px solid var(--line); border-radius: 9px; }
 .scope :global(.arrangement-template-tools label) { display: grid; gap: 5px; }
 .scope :global(.export-rights-review) { margin-block: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
@@ -80,9 +90,54 @@
 .scope :global(.cleanup-candidate-list) { display: grid; gap: 6px; max-height: 320px; overflow: auto; }
 .scope :global(.cleanup-candidate-list label) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
 .scope :global(.cleanup-candidate-list small) { color: var(--muted); text-transform: capitalize; }
+.scope :global(.bulk-tag-preview),
+.scope :global(.export-roundtrip-review),
+.scope :global(.care-bulk-preview) { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); overflow-wrap: anywhere; }
+.scope :global(.bulk-tag-preview small),
+.scope :global(.export-roundtrip-review > span),
+.scope :global(.care-bulk-preview > p),
+.scope :global(.care-bulk-preview > small) { color: var(--muted); }
+.scope :global(.care-bulk-preview > p),
+.scope :global(.care-bulk-preview ul) { margin: 0; }
+.scope :global(.care-bulk-preview ul) { padding-left: 20px; }
+.scope :global(.export-roundtrip-review details) { margin-top: 4px; }
+.scope :global(.export-roundtrip-review details summary) { cursor: pointer; font-weight: 650; }
+.scope :global(.export-roundtrip-review pre) { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 9px; border-radius: 7px; background: var(--background); }
+.scope :global(.vocabulary-next-songs) { display: grid; gap: 7px; margin-top: 12px; }
+.scope :global(.vocabulary-next-songs > button) { display: grid; justify-items: start; gap: 3px; text-align: left; }
+.scope :global(.vocabulary-next-songs small) { color: var(--muted); }
+.scope :global(.voicing-compatible) { color: var(--teal); }
+.scope :global(.coverage-dimensions) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.scope :global(.coverage-dimension) { min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.scope :global(.coverage-dimension ul) { display: grid; gap: 7px; margin: 8px 0 0; padding: 0; list-style: none; }
+.scope :global(.coverage-dimension li) { display: grid; grid-template-columns: minmax(60px, .7fr) minmax(50px, 1fr) auto; align-items: center; gap: 7px; font-size: .82rem; }
+.scope :global(.coverage-dimension li > span) { overflow-wrap: anywhere; }
+.scope :global(.coverage-dimension progress) { width: 100%; height: 9px; accent-color: var(--teal); }
+.scope :global(.coverage-dimension small) { color: var(--muted); white-space: nowrap; }
+.scope :global(.quick-practice-picks) { display: grid; gap: 6px; margin-top: 10px; }
+.scope :global(.quick-practice-picks > a) { text-decoration: none; }
+.scope :global(.quick-practice-picks > a span) { display: grid; gap: 3px; min-width: 0; }
+.scope :global(.quick-practice-picks > a small) { color: var(--muted); }
+
+.scope :global(.song-library-page[data-practice-focus="true"]) > :not(.studio-heading):not(.song-library-view-tabs):not(.practice-focus-panel):not(.toast-message) { display: none !important; }
+.scope :global(.practice-focus-panel) { display: grid; gap: 14px; border-color: var(--teal); }
+.scope :global(.practice-focus-panel .card-heading) { align-items: start; }
+.scope :global(.practice-focus-panel .card-heading h2),
+.scope :global(.practice-focus-panel .card-heading p) { margin: 4px 0; }
+.scope :global(.focus-practice-chords) { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.scope :global(.focus-practice-chords .song-chord-inline) { font-size: clamp(1.15rem, 3vw, 1.7rem); }
+.scope :global(.personal-tag-suggestions) { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+
+@media (max-width: 600px) {
+  .scope :global(.practice-focus-panel .card-heading) { flex-direction: column; }
+  .scope :global(.practice-focus-panel .chip-row) { align-items: stretch; flex-direction: column; }
+}
+.scope :global(.empty-state) { display: grid; justify-items: start; gap: 9px; }
+.scope :global(.empty-state > span) { color: var(--muted); }
 .toastUndo { margin-left: 10px; padding: 5px 9px; border: 1px solid rgba(255,255,255,.5); border-radius: 6px; background: transparent; color: white; font: inherit; font-weight: 700; cursor: pointer; }
 
 @media (max-width: 600px) {
   .scope :global(.cleanup-candidate-list label) { grid-template-columns: auto minmax(0, 1fr); }
   .scope :global(.cleanup-candidate-list small) { grid-column: 2; }
+  .scope :global(.coverage-dimensions) { grid-template-columns: 1fr; }
 }

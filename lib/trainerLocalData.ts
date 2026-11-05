@@ -1,6 +1,69 @@
 import type { Chord } from "../components/ChordDiagram";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+export type TrainerFeedbackDensity = "quiet" | "standard" | "detailed";
+export type TrainerRecapDetail = "brief" | "full";
+export type TrainerHandedness = "left" | "right";
+
+const DISPLAY_PREFERENCES_KEY = "chord-hero.trainer.display.v1";
+
+/** Local-only presentation preferences; keeping them outside progress means resets do not erase accessibility choices. */
+export function useTrainerDisplayPreferences() {
+  const [largeDiagrams, setLargeDiagrams] = useState(false);
+  const [displayPreference, setDisplayPreference] = useState<"full" | "light">("full");
+  const [displayHandedness, setDisplayHandedness] = useState<TrainerHandedness>("right");
+  const [textScale, setTextScale] = useState<"normal" | "large">("normal");
+  const [diagramVisibility, setDiagramVisibility] = useState<"visible" | "minimal">("visible");
+  const [simpleWorkspace, setSimpleWorkspace] = useState(true);
+  const [feedbackDensity, setFeedbackDensity] = useState<TrainerFeedbackDensity>("detailed");
+  const [recapDetail, setRecapDetail] = useState<TrainerRecapDetail>("full");
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem(DISPLAY_PREFERENCES_KEY);
+      if (stored) {
+        const prefs = JSON.parse(stored) as Record<string, unknown>;
+        if (prefs.density === "light" || prefs.density === "full") setDisplayPreference(prefs.density);
+        if (prefs.diagrams === "large" || prefs.diagrams === "normal") setLargeDiagrams(prefs.diagrams === "large");
+        if (prefs.simple === false || prefs.simple === true) setSimpleWorkspace(prefs.simple);
+        if (prefs.handedness === "left" || prefs.handedness === "right") setDisplayHandedness(prefs.handedness);
+        if (prefs.textScale === "large" || prefs.textScale === "normal") setTextScale(prefs.textScale);
+        if (prefs.diagramVisibility === "minimal" || prefs.diagramVisibility === "visible") setDiagramVisibility(prefs.diagramVisibility);
+        if (prefs.feedbackDensity === "quiet" || prefs.feedbackDensity === "standard" || prefs.feedbackDensity === "detailed") setFeedbackDensity(prefs.feedbackDensity);
+        if (prefs.recapDetail === "brief" || prefs.recapDetail === "full") setRecapDetail(prefs.recapDetail);
+      } else {
+        const legacy = window.localStorage.getItem("chord-hero.trainer.display");
+        if (legacy === "light" || legacy === "full") setDisplayPreference(legacy);
+      }
+    } catch { /* Keep usable defaults when storage is unavailable or malformed. */ }
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(DISPLAY_PREFERENCES_KEY, JSON.stringify({
+        density: displayPreference,
+        diagrams: largeDiagrams ? "large" : "normal",
+        simple: simpleWorkspace,
+        handedness: displayHandedness,
+        textScale,
+        diagramVisibility,
+        feedbackDensity,
+        recapDetail
+      }));
+    } catch { /* Accessibility preferences stay active in memory for this visit. */ }
+  }, [diagramVisibility, displayHandedness, displayPreference, feedbackDensity, hydrated, largeDiagrams, recapDetail, simpleWorkspace, textScale]);
+
+  return {
+    largeDiagrams, setLargeDiagrams, displayPreference, setDisplayPreference,
+    displayHandedness, setDisplayHandedness, textScale, setTextScale,
+    diagramVisibility, setDiagramVisibility, simpleWorkspace, setSimpleWorkspace,
+    feedbackDensity, setFeedbackDensity, recapDetail, setRecapDetail, hydrated
+  };
+}
+
 export type ChartIssueCategory = "wrong-fingering" | "wrong-harmony" | "unplayable" | "duplicate" | "other";
 export type ChartIssueReport = {
   id: string;

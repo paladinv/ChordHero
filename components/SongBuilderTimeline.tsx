@@ -16,8 +16,10 @@ type Props = {
     measureIndex: number;
     fraction: number;
   } | null;
+  selectedSectionId: string;
+  selectedMeasureIndex: number;
 };
-export default function SongBuilderTimeline({ hasSelection, onEdit, composition, onChange, onSelect, onMessage, position }: Props) {
+export default function SongBuilderTimeline({ hasSelection, onEdit, composition, onChange, onSelect, onMessage, position, selectedSectionId, selectedMeasureIndex }: Props) {
   const [zoom, setZoom] = useState(160);
   const bars = useMemo(() => composition.sections.flatMap(section => Array.from({ length: Math.max(1, ...Object.values(section.measuresByTrack).map(part => part.length)) }, (_, index) => ({ section, index, beats: measureBeats(composition, section.id, index) }))), [composition]);
   const drag = useRef<{
@@ -77,6 +79,16 @@ export default function SongBuilderTimeline({ hasSelection, onEdit, composition,
       </label>
     </div>
     <p>Drag notes between bars or tracks. Drag the right handle to resize; long notes split into tied fragments. Focus a note and use arrow keys to move it, or Shift+arrows to resize.</p>
+    <div className="builder-arrangement-overview" role="group" aria-label="Arrangement map">
+      {composition.sections.map((section) => {
+        const count = Math.max(0, ...composition.tracks.map((track) => section.measuresByTrack[track.id]?.length ?? 0));
+        return <section className="builder-arrangement-map-section" key={section.id} aria-label={`${section.title}, ${count} bars${section.repeats > 1 ? `, repeats ${section.repeats} times` : ""}`}>
+          <header><strong>{section.title}</strong><span>{count} bars{section.repeats > 1 ? ` · ×${section.repeats}` : ""}</span></header>
+          <div className="builder-arrangement-map-bars">{Array.from({ length: count }, (_, index) => <button type="button" key={`${section.id}-map-${index}`} className={selectedSectionId === section.id && selectedMeasureIndex === index ? "selected" : ""} aria-current={selectedSectionId === section.id && selectedMeasureIndex === index ? "location" : undefined} aria-label={`${section.title}, bar ${index + 1}${composition.tracks.map((track) => { const events = section.measuresByTrack[track.id]?.[index]?.events.filter((event) => event.kind !== "rest").length ?? 0; return `, ${track.name}: ${events} events`; }).join("")}`} title={`${section.title} · bar ${index + 1}`} onClick={() => onSelect(section.id, composition.tracks[0]?.id ?? "", index)}><strong>{index + 1}</strong><span>{composition.tracks.map((track, trackIndex) => { const total = section.measuresByTrack[track.id]?.[index]?.events.filter((event) => event.kind !== "rest").length ?? 0; return <i key={track.id} style={{ background: ["#1f7a74", "#d4573b", "#6c63a8", "#bf8e2d", "#39749b"][trackIndex % 5], opacity: total ? Math.min(1, 0.3 + total * 0.13) : 0.12 }} />; })}</span></button>)}</div>
+        </section>;
+      })}
+    </div>
+    <div className="builder-arrangement-map-legend" role="group" aria-label="Track color key">{composition.tracks.map((track, index) => <span key={track.id}><i style={{ background: ["#1f7a74", "#d4573b", "#6c63a8", "#bf8e2d", "#39749b"][index % 5] }} />{track.name}</span>)}</div>
     <div className="builder-timeline-scroll">
       <div style={{ width: 140 + bars.length * zoom }}>
         <div className="builder-timeline-row">

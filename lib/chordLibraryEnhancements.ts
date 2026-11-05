@@ -2,7 +2,7 @@ import { CHORD_LIBRARY, type ChordLibraryItem } from "./chords";
 import { chordQuality, CHORD_QUALITIES } from "./chordQualities";
 import { validateSoundingHarmony } from "./chordLibraryWorkflow";
 import type { ChordLabTuning } from "./chordLab";
-import { scoreTransition } from "./harmony";
+import { analyzeChordFunction, getFunctionOptions, scoreTransition, type HarmonyMode, type HarmonicRole } from "./harmony";
 import type { PersonalShapeRatings } from "./chordLibraryInsights";
 const LIBRARY_ID_SET = new Set(CHORD_LIBRARY.map(entry => entry.id));
 export type ChordCollection = { id: string; name: string; chordIds: string[]; updatedAt: string };
@@ -101,9 +101,18 @@ const QUALITY_ROOTS = ["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"] as 
 const INVERSION_DEGREES = ["root position","3rd in bass","5th in bass","7th in bass","other / slash bass"] as const;
 type CoverageValidationCounts = { pass: number; invalid: number; unverified: number };
 type CoverageDegreeCounts = CoverageValidationCounts & { total: number; validated: number };
-export function chordLibraryCoverage(entries: ChordLibraryItem[], tuning: ChordLabTuning, capo = 0) {
+export type ChordReviewPriority = {
+  favoriteIds?: readonly string[];
+  recentIds?: readonly string[];
+  practiceStats?: Record<string, { reps?: number; misses?: number }>;
+  chartFeedback?: Record<string, { hardToFret?: number; unclearChart?: number; soundsWrong?: number }>;
+};
+
+export function chordLibraryCoverage(entries: ChordLibraryItem[], tuning: ChordLabTuning, capo = 0, priority: ChordReviewPriority = {}) {
   const rows = entries.slice(0, 2000);
   const qualities = CHORD_QUALITIES.map(quality => quality.id);
+  const reviewCandidates: Array<{ id: string; name: string; status: "invalid" | "unverified"; reason: string }> = [];
+  const reviewCandidateIds = new Set<string>();
   const pitchClassByRoot: Record<string, number> = { C:0,"C#":1,Db:1,D:2,"D#":3,Eb:3,E:4,F:5,"F#":6,Gb:6,G:7,"G#":8,Ab:8,A:9,"A#":10,Bb:10,B:11 };
   const cells = QUALITY_ROOTS.flatMap(root => qualities.map(quality => {
     const rootPitch = pitchClassByRoot[root];
@@ -114,6 +123,10 @@ export function chordLibraryCoverage(entries: ChordLibraryItem[], tuning: ChordL
     for (const entry of matches) {
       const result = validateSoundingHarmony(entry, tuning, capo);
       validation[result.status] += 1;
+      if (result.status !== "pass" && !reviewCandidateIds.has(entry.id)) {
+        reviewCandidateIds.add(entry.id);
+        reviewCandidates.push({ id: entry.id, name: entry.chord.name, status: result.status, reason: result.message });
+      }
       const bass = "bassPitch" in result ? result.bassPitch : entry.chord.frets.length === 6 && tuning.semitoneOffsets.length === 6
         ? entry.chord.frets.reduce<number | null>((lowest, fret, string) => {
             if (!Number.isInteger(fret) || fret < 0 || fret > 24) return lowest;
@@ -133,7 +146,64 @@ export function chordLibraryCoverage(entries: ChordLibraryItem[], tuning: ChordL
     return { root, quality, count: matches.length, validation, byDegree, byDegreeValidation };
   }));
   const qualityLabels = Object.fromEntries(CHORD_QUALITIES.map(quality => [quality.id, quality.label]));
-  return { scanned: rows.length, roots: QUALITY_ROOTS.length, qualities, qualityLabels, cells };
+  const favorites = new Set((priority.favoriteIds ?? []).slice(0, 500));
+  const recents = new Set((priority.recentIds ?? []).slice(0, 500));
+  const boundedCount = (value: number | undefined) => Number.isFinite(value) ? Math.max(0, Math.min(100, Math.floor(value!))) : 0;
+  const prioritizedReviewCandidates = reviewCandidates.map((candidate, index) => {
+    const practice = priority.practiceStats?.[candidate.id];
+    const feedback = priority.chartFeedback?.[candidate.id];
+    const score = (favorites.has(candidate.id) ? 40 : 0)
+      + (recents.has(candidate.id) ? 20 : 0)
+      + Math.min(10, boundedCount(practice?.reps)) * 2
+      + Math.min(10, boundedCount(practice?.misses)) * 6
+      + Math.min(10, boundedCount(feedback?.soundsWrong)) * 10
+      + Math.min(10, boundedCount(feedback?.unclearChart)) * 3
+      + Math.min(10, boundedCount(feedback?.hardToFret)) * 2;
+    return { ...candidate, priorityScore: score, index };
+  }).sort((left, right) => right.priorityScore - left.priorityScore || left.index - right.index)
+    .slice(0, 20)
+    .map(({ priorityScore: _priorityScore, index: _index, ...candidate }) => candidate);
+  return { scanned: rows.length, roots: QUALITY_ROOTS.length, qualities, qualityLabels, cells, reviewCandidates: prioritizedReviewCandidates };
+}
+
+export type FunctionCoverageRow = {
+  role: HarmonicRole;
+  identityCount: number;
+  shapeCount: number;
+  passingShapes: number;
+  invalidShapes: number;
+  unverifiedShapes: number;
+};
+
+/** A bounded, identity-level view of function coverage for one selected key. */
+export function chordFunctionCoverage(entries: readonly ChordLibraryItem[], key: string, mode: HarmonyMode, tuning: ChordLabTuning, capo = 0): FunctionCoverageRow[] {
+  const grouped = new Map<string, ChordLibraryItem[]>();
+  for (const entry of entries.slice(0, 2000)) {
+    const id = `${entry.root}:${entry.quality}`;
+    const group = grouped.get(id) ?? [];
+    group.push(entry);
+    grouped.set(id, group);
+  }
+  const counts = new Map<HarmonicRole, FunctionCoverageRow>();
+  for (const group of grouped.values()) {
+    const functions = analyzeChordFunction({ key, mode, root: group[0].root, quality: group[0].quality });
+    const roles = new Set(functions.filter((fn) => fn.available).map((fn) => fn.role));
+    if (!roles.size) continue;
+    const validation = group.reduce((result, entry) => {
+      result[validateSoundingHarmony(entry, tuning, capo).status] += 1;
+      return result;
+    }, { pass: 0, invalid: 0, unverified: 0 });
+    for (const role of roles) {
+      const row = counts.get(role) ?? { role, identityCount: 0, shapeCount: 0, passingShapes: 0, invalidShapes: 0, unverifiedShapes: 0 };
+      row.identityCount += 1;
+      row.shapeCount += group.length;
+      row.passingShapes += validation.pass;
+      row.invalidShapes += validation.invalid;
+      row.unverifiedShapes += validation.unverified;
+      counts.set(role, row);
+    }
+  }
+  return getFunctionOptions(mode).map((role) => counts.get(role) ?? { role, identityCount: 0, shapeCount: 0, passingShapes: 0, invalidShapes: 0, unverifiedShapes: 0 });
 }
 
 export function buildChordQualityReport(entries: ChordLibraryItem[], tuning: ChordLabTuning, capo = 0) {

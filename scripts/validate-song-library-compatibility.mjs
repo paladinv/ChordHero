@@ -34,14 +34,14 @@ const legacyCollection = {
   updatedAt: "2026-08-09T17:00:00.000Z",
 };
 
-for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) {
+for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]) {
   const migrated = migrateSongLibraryState({
     version,
     songs: [legacySong],
     collections: [legacyCollection],
     recentSongIds: Array.from({ length: 20 }, (_, index) => `song-${index}`),
   });
-  assert.equal(migrated.version, 13, `v${version} input upgrades to the current version`);
+  assert.equal(migrated.version, 15, `v${version} input upgrades to the current version`);
   assert.equal(migrated.songs[0]?.id, legacySong.id, `v${version} preserves songs`);
   assert.equal(migrated.collections[0]?.songIds[0], legacySong.id, `v${version} preserves collection membership`);
   assert.equal(migrated.recentSongIds.length, 12, `v${version} applies the current recent-song bound`);
@@ -51,15 +51,15 @@ for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) {
   assert.equal(JSON.stringify(reloaded.collections), JSON.stringify(migrated.collections), `v${version} collections survive serialization and reload`);
 }
 
-for (const invalid of [null, {}, { schemaVersion: 7, songs: [legacySong], collections: [] }, { version: 14, songs: [legacySong], collections: [] }, { version: 8, songs: {}, collections: [] }]) {
+for (const invalid of [null, {}, { schemaVersion: 7, songs: [legacySong], collections: [] }, { version: 16, songs: [legacySong], collections: [] }, { version: 8, songs: {}, collections: [] }]) {
   const recovered = migrateSongLibraryState(invalid);
   const empty = emptySongLibraryState();
-  assert.equal(recovered.version, 13, "invalid input recovers to current empty state");
+  assert.equal(recovered.version, 15, "invalid input recovers to current empty state");
   assert.deepEqual(recovered.songs, empty.songs);
   assert.deepEqual(recovered.collections, empty.collections);
 }
 
-console.log("Song Library production migration is valid for versions v1-v13.");
+console.log("Song Library production migration is valid for versions v1-v15.");
 
 assert.deepEqual(chordFunctionLabels("Am", "C"), { nashville: "6m", roman: "vi", inKey: true, explanation: "The root fits the major scale for C." });
 assert.deepEqual(chordFunctionLabels("D/F#", "G"), { nashville: "5/7", roman: "V/VII", inKey: true, explanation: "The root fits the major scale for G." });
@@ -115,7 +115,7 @@ assert.ok(priorities[0].reasons.some((reason) => reason.includes("review")));
 assert.ok(priorities[0].reasons.some((reason) => reason.includes("needing work")));
 assert.deepEqual(suggestFamiliarChordAlternatives(recallSong, ["C"]), [{ original: "F", suggestion: "C" }]);
 const preferenceMigration = migrateSongLibraryState({ ...emptySongLibraryState(), version: 10, preferences: { familiarChords: ["C", "C", " G "], dashboardCards: ["health", "resume", "health"], onboarding: { instrument: "ukulele", goal: "learn-songs", completedAt: "2026-10-21T00:00:00.000Z" } } });
-assert.equal(preferenceMigration.version, 13);
+assert.equal(preferenceMigration.version, 15);
 assert.deepEqual(preferenceMigration.preferences.familiarChords, ["C", "G"]);
 assert.deepEqual(preferenceMigration.preferences.dashboardCards, ["health", "resume"]);
 assert.equal(preferenceMigration.preferences.onboarding.instrument, "ukulele");
@@ -147,7 +147,7 @@ assert.equal(songSecondsAtBookmark(mappedSong, { id: "bm", songId: mappedSong.id
 console.log("Learning tools: spelling, in-key explanations, tap tempo, measure alignment, arrangement audit, display/privacy preferences, and backing-track metadata passed.");
 
 const duplicate = { ...legacySong, id: "copy", variations: legacySong.variations.map(v => ({ ...v, id: "copy-open" })) };
-let careState = { ...emptySongLibraryState(), songs: [legacySong, duplicate], songAliases: { copy: ["Old chorus title"] }, sectionProvenance: { "copy:verse": { status: "verified", sourceLabel: "Archive", lastVerifiedAt: "2026-10-21T00:00:00.000Z" } }, practiceQueues: [{id:"q",name:"Q",songIds:[legacySong.id,"copy"],createdAt:"",updatedAt:""}], recordings: [{id:"audio",songId:"copy",durationMs:1000,mimeType:"audio/webm",createdAt:""}], practiceProgress: [{songId:legacySong.id,practiceCount:2,sectionsCompleted:[]},{songId:"copy",practiceCount:3,sectionsCompleted:["verse"]}] };
+let careState = { ...emptySongLibraryState(), songs: [legacySong, duplicate], libraryCare: { songs: [{ songId: legacySong.id, tags: ["acoustic"], fields: {} }, { songId: "copy", tags: ["campfire"], fields: {} }] }, songAliases: { copy: ["Old chorus title"] }, sectionProvenance: { "copy:verse": { status: "verified", sourceLabel: "Archive", lastVerifiedAt: "2026-10-21T00:00:00.000Z" } }, practiceQueues: [{id:"q",name:"Q",songIds:[legacySong.id,"copy"],createdAt:"",updatedAt:""}], recordings: [{id:"audio",songId:"copy",durationMs:1000,mimeType:"audio/webm",createdAt:""}], practiceProgress: [{songId:legacySong.id,practiceCount:2,sectionsCompleted:[]},{songId:"copy",practiceCount:3,sectionsCompleted:["verse"]}] };
 assert.equal(duplicatePairs(careState.songs).length,1);
 const merged = mergeDuplicateSongs(careState, legacySong, duplicate);
 assert.equal(merged.songs.length,1);
@@ -155,10 +155,12 @@ assert.equal(merged.recordings[0].id,"audio");
 assert.equal(merged.recordings[0].songId,legacySong.id);
 assert.deepEqual(merged.practiceQueues[0].songIds,[legacySong.id]);
 assert.equal(merged.practiceProgress[0].practiceCount,5);
+assert.deepEqual(merged.libraryCare.songs[0].tags.sort(), ["acoustic", "campfire"], "duplicate merge preserves personal tags from both records");
 assert.deepEqual(merged.songAliases[legacySong.id], ["Old chorus title"], "duplicate merge keeps aliases on the retained canonical record");
 assert.equal(merged.songAliases.copy, undefined);
 assert.equal(merged.sectionProvenance[`${legacySong.id}:verse`].status, "verified", "duplicate merge redirects section provenance");
 const carryover = duplicateMergeCarryover(legacySong,duplicate,careState);
+assert.deepEqual(carryover.addedPersonalTags, ["campfire"], "duplicate preview lists personal tags that will be retained");
 assert.equal(carryover.records.find(([label])=>label==="Recordings")?.[1],1);
 assert.equal(carryover.records.find(([label])=>label==="Queue memberships")?.[1],1);
 careState = updateSongCare(careState,legacySong.id,{privateNote:"private",sharedNote:"band",locked:true},"Approved");

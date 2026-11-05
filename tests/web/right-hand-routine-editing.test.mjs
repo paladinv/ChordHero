@@ -5,8 +5,12 @@ import {
   moveRoutineToken,
   removeRoutineToken,
   replaceRoutineToken,
+  editRightHandRoutinePattern,
+  rightHandRoutineEditorState,
   toggleRoutineTokenAccent,
+  undoRightHandRoutinePattern,
 } from "../../lib/rightHandRoutineEditing.ts";
+import { filterRightHandExercises } from "../../lib/rightHandExerciseDiscovery.ts";
 
 const pattern = ["D", "U", "X"];
 
@@ -36,5 +40,23 @@ assert.deepEqual(replaceRoutineToken(pattern, 1, "D!", "strumming"), ["D", "D!",
 assert.deepEqual(replaceRoutineToken(pattern, 1, "P6", "strumming"), pattern, "replace rejects a token from another technique");
 assert.deepEqual(toggleRoutineTokenAccent(pattern, 0, "strumming"), ["D!", "U", "X"], "accent toggle adds the grammar marker");
 assert.deepEqual(toggleRoutineTokenAccent(["D!", "U", "X"], 0, "strumming"), pattern, "accent toggle removes the grammar marker");
+
+let editor = rightHandRoutineEditorState(pattern);
+editor = editRightHandRoutinePattern(editor, insertRoutineToken(editor.pattern, "·", 1));
+assert.deepEqual(editor.pattern, ["D", "·", "U", "X"], "routine editor records its previous pattern before edits");
+assert.deepEqual(undoRightHandRoutinePattern(editor).pattern, pattern, "undo restores the exact previous token sequence");
+assert.deepEqual(undoRightHandRoutinePattern(rightHandRoutineEditorState(pattern)).pattern, pattern, "undo without edits is a safe no-op");
+for (let index = 0; index < 25; index += 1) editor = editRightHandRoutinePattern(editor, [...editor.pattern, index % 2 ? "D" : "U"]);
+assert.equal(editor.undo.length, 20, "routine editor bounds undo history");
+
+const catalogue = [
+  { id: "strum-a", technique: "strumming", difficulty: "beginner", title: "Downbeat pulse", focus: "Even quarter-note rhythm", coaching: "Relax your wrist", bpm: 70, subdivision: "Quarter notes", pattern: ["D", "D"] },
+  { id: "pick-b", technique: "plectrum", difficulty: "intermediate", title: "String crossing", focus: "Alternate picking", coaching: "Keep the pick shallow", bpm: 90, subdivision: "Eighth notes", pattern: ["5D", "4U"] },
+];
+assert.deepEqual(filterRightHandExercises(catalogue, "pick shallow", "all").map((item) => item.id), ["pick-b"], "search includes coaching cues");
+assert.deepEqual(filterRightHandExercises(catalogue, "5D", "all").map((item) => item.id), ["pick-b"], "search includes playable pattern tokens");
+assert.deepEqual(filterRightHandExercises(catalogue, "", "new", { "strum-a": { sessions: 1 } }).map((item) => item.id), ["pick-b"], "new filter excludes practiced drills");
+assert.deepEqual(filterRightHandExercises(catalogue, "", "clean", { "strum-a": { cleanSessions: 1 } }).map((item) => item.id), ["strum-a"], "clean filter follows the saved clean-round count");
+assert.deepEqual(filterRightHandExercises(catalogue, "rhythm shallow", "all").map((item) => item.id), [], "all search terms must match the same drill");
 
 console.log("Right-hand routine editing transformations passed.");

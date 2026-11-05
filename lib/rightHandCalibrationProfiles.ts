@@ -5,9 +5,19 @@ export const RIGHT_HAND_LEGACY_CALIBRATION_KEY = "chord-hero:right-hand:micropho
 export const DEFAULT_RIGHT_HAND_TUNING = "E A D G B E";
 export const CALIBRATION_STALE_DAYS = 30;
 
+/** Keep chord signatures separate for guitars that share a tuning but have different pickups or response. */
+export function rightHandChordCalibrationKey(setupId: string, instrument: GuitarInstrument, tuning: string) {
+  return JSON.stringify([setupId.trim().slice(0, 80), instrument, tuning.trim().replace(/\s+/g, " ").toUpperCase().slice(0, 48)]);
+}
+
+export function legacyRightHandChordCalibrationKey(instrument: GuitarInstrument, tuning: string) {
+  return `${instrument}:${tuning.trim().toUpperCase()}`;
+}
+
 export type RoomCalibration = {
   noiseFloor: number;
   calibratedAt: string;
+  /** Legacy field name: tap-response diagnostic, not measured microphone input latency. */
   timingOffsetMs?: number;
 };
 

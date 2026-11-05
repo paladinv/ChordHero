@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const page = readFileSync(new URL("../../app/song-library/page.tsx", import.meta.url), "utf8");
+const maintenance = readFileSync(new URL("../../components/SongLibraryCare.tsx", import.meta.url), "utf8");
+const insights = readFileSync(new URL("../../components/SongLibraryInsights.tsx", import.meta.url), "utf8");
+const tagSuggestions = readFileSync(new URL("../../components/SongLibraryTagSuggestions.tsx", import.meta.url), "utf8");
+const features = readFileSync(new URL("../../app/song-library/SongLibraryFeatures.module.css", import.meta.url), "utf8");
+
+assert.match(page, /className="song-library-count" role="status" aria-live="polite" aria-atomic="true"/, "result-count changes are announced to assistive technology");
+assert.match(page, /className="song-bulk-toolbar" role="group" aria-label="Bulk song actions"/, "bulk controls expose a named group");
+assert.match(page, /aria-label="Select all visible songs"/, "the select-all checkbox has an explicit accessible name");
+assert.match(page, /visible selected/, "bulk selection status clarifies that actions target visible filtered results");
+assert.match(page, /Clear selection/, "bulk selection can be cleared in one action");
+assert.match(page, /Export selected/, "visible selected songs can be exported together");
+assert.match(page, /createOfflineLibraryPack\(collection, songs, now\)/, "selected-song export uses the rights-aware offline pack contract");
+assert.match(tagSuggestions, /Suggested existing personal tags/, "personal tag reuse suggestions are presented as a named control group");
+assert.match(page, /dynamic\(\(\) => import\("\.\.\/\.\.\/components\/SongLibraryTagSuggestions"\)\)/, "personal tag suggestions load only when the bulk editor is opened");
+assert.match(page, /groove:shuffle fingerpicking/, "musical feel search syntax is discoverable");
+assert.match(page, /arrangement:fingerstyle/, "arrangement search syntax is discoverable");
+assert.match(page, /onFocus=\{\(\) => void loadSongSearch\(\)\}/, "the larger musical search engine loads only when a user starts searching");
+assert.match(page, /import\("\.\.\/\.\.\/lib\/songLibrarySearch"\)/, "musical search index code is split from the initial Song Library route");
+assert.match(page, /dynamic\(\(\) => import\("\.\.\/\.\.\/components\/SongLibraryPracticeFocus"\)/, "focused practice UI is code-split until the user opens it");
+assert.match(page, /data-practice-focus=\{practiceFocusMode \? "true" : "false"\}/, "focused practice has a dedicated page state for progressive disclosure");
+assert.match(page, /Arrangements for this song · source and practice history stay grouped/, "variations are presented as versions within their canonical song");
+assert.match(page, /className="song-library-list" role="list" aria-label="Song search results"/, "search results expose a named list");
+assert.match(page, /role="listitem" key=\{song\.id\}/, "individual search results expose list-item semantics");
+assert.match(page, /Clear all filters/, "empty search results offer a one-action recovery path");
+assert.match(page, /dynamic\(\(\) => import\("\.\.\/\.\.\/components\/SongLibraryInsights"\)\)/, "heavier practice insights remain interaction-lazy");
+assert.match(insights, /aria-labelledby="repertoire-coverage-title"/, "repertoire coverage is a named dashboard region");
+assert.match(insights, /aria-label=\{`\$\{item\.songs\} songs · \$\{item\.label\}`\}/, "coverage bars expose their values and category to assistive technology");
+assert.match(insights, /Practice picker/, "the time/setup-aware practice picker is discoverable");
+assert.match(page, /source link · online only/, "song rows distinguish online-only references from locally saved songs");
+assert.match(page, /createOfflineLibraryPack/, "collections can be exported as bounded offline packs");
+assert.match(page, /unresolvedLibraryHealth\(findings, careForFilters\.healthAcknowledgements\)/, "acknowledged intentional findings are excluded from unresolved health results");
+assert.match(page, /aria-labelledby="practice-wrap-up-title"/, "the practice wrap-up form has an accessible heading");
+assert.match(page, /role="status" aria-live="polite"[^>]*><strong>\{manualAuditIssues/, "manual draft review is announced politely");
+assert.match(page, /Large-print Song Coach/, "large-print practice mode remains discoverable");
+assert.match(page, /Hands-free controls, voice, and MIDI pedal/, "hands-free practice mode remains discoverable");
+assert.match(maintenance, /className="care-bulk-preview" aria-live="polite"/, "bulk metadata previews are announced politely");
+assert.match(maintenance, /disabled={!editable\|\|Boolean\(bulkPreview\.invalidReason\)\|\|!bulkPreview\.rows\.length}/, "bulk changes cannot be applied when invalid or unchanged");
+assert.match(features, /\.session-wrap-up > label\) \{ display: grid; gap: 5px; \}/, "wrap-up fields keep labels visually associated with controls");
+
+console.log("Song Library accessibility markup contracts passed.");

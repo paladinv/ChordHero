@@ -169,7 +169,7 @@ const server = http.createServer(async (request, response) => {
       const sessionID = typeof payload.sessionId === "string" ? payload.sessionId : "";
       if (!/^[A-Za-z0-9_-]{8,100}$/.test(sessionID) || typeof payload.active !== "boolean") return json(response, 400, { error: "A valid session ID and active state are required" });
       const sessions = activePresence.get(libraryID) ?? new Map();
-      const message = { type: "presence.updated", presence: { sessionId: sessionID, accountId: accountID, active: payload.active, songId: String(payload.songId ?? "").slice(0, 100), songTitle: String(payload.songTitle ?? "Song Builder").slice(0, 120), sectionTitle: String(payload.sectionTitle ?? "").slice(0, 120), measure: Number.isFinite(payload.measure) ? Math.max(1, Math.min(9999, Math.round(payload.measure))) : undefined, updatedAt: new Date().toISOString() } };
+      const message = { type: "presence.updated", presence: { sessionId: sessionID, accountId: accountID, active: payload.active, songId: String(payload.songId ?? "").slice(0, 100), songTitle: String(payload.songTitle ?? "Song Builder").slice(0, 120), sectionTitle: String(payload.sectionTitle ?? "").slice(0, 120), measure: Number.isFinite(payload.measure) ? Math.max(1, Math.min(9999, Math.round(payload.measure))) : undefined, trackName: String(payload.trackName ?? "").slice(0, 80), beat: Number.isFinite(payload.beat) ? Math.max(1, Math.min(17, Math.round(payload.beat * 100) / 100)) : undefined, selection: String(payload.selection ?? "").slice(0, 120), updatedAt: new Date().toISOString() } };
       if (payload.active) {
         sessions.set(sessionID, { ...message.presence, updatedAtMs: Date.now() });
         activePresence.set(libraryID, sessions);

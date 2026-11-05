@@ -28,6 +28,9 @@ const pureModule = async (file, replacements = []) => {
 };
 const { RIGHT_HAND_SESSION_KEY, readRightHandSession, validateRightHandSession, writeRightHandSession } = await pureModule("rightHandSessionContinuity");
 const exercise = content.exercises[0];
+assert.match(content.contentProvenance.source, /Chord Hero/i, "shared exercise content records its source");
+assert.match(content.contentProvenance.licenseScope, /external demonstrations/i, "license scope does not claim imported or external media");
+for (const difficulty of ["beginner", "intermediate", "expert"]) assert.ok(content.difficultyEntryCriteria[difficulty].length > 40, `${difficulty} has usable entry criteria`);
 assert.equal(validateRightHandSession({ version: 99, exerciseId: exercise.id }, content.exercises), null);
 assert.equal(validateRightHandSession({ version: 1, exerciseId: "unknown" }, content.exercises), null);
 const restored = validateRightHandSession({ version: 1, exerciseId: exercise.id, bpm: 999, loop: { start: -500, end: 1e9 }, lessonStep: 1e9 }, content.exercises);

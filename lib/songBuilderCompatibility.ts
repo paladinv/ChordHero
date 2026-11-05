@@ -1,0 +1,47 @@
+import type { LibrarySong } from "./songLibrary";
+
+export type SongExchangeFormat = "midi" | "musicxml" | "chordpro" | "portable";
+export type SongCompatibilityNotice = { level: "info" | "warning"; message: string };
+
+/** Explain the musical details that survive each Song Builder interchange format. */
+export function songCompatibilityReport(song: LibrarySong, format: SongExchangeFormat): SongCompatibilityNotice[] {
+  const composition = song.composition;
+  if (!composition) return [{ level: "warning", message: "Create a composition before exporting an exchange file." }];
+  if (format === "portable") return [{ level: "info", message: "Portable composition JSON preserves the structured arrangement, tracks, tunings, timed events, lyrics, and mix and playback settings." }];
+
+  const tracks = composition.tracks;
+  const sections = composition.sections;
+  const events = sections.flatMap((section) => tracks.flatMap((track) => (section.measuresByTrack[track.id] ?? []).flatMap((measure) => measure.events)));
+  const notices: SongCompatibilityNotice[] = [];
+  const warn = (message: string) => notices.push({ level: "warning", message });
+
+  if (format === "midi") {
+    if (events.some((event) => event.kind === "chord")) warn("Chord symbols and voicing labels become pitched MIDI notes; the chord names are not retained.");
+    if (events.some((event) => event.lyric) || sections.some((section) => section.lyrics?.trim())) warn("Lyrics are not included in the MIDI export.");
+    if (tracks.some((track) => ["guitar", "ukulele", "bass"].includes(track.instrument) && (track.capo > 0 || !track.tuningLabel.startsWith("Standard")))) warn("Custom tunings and capo labels are not encoded in the MIDI file; note pitches are exported as heard.");
+    if (sections.some((section) => section.repeats > 1 || section.linkedTo)) warn("Repeated and linked sections are expanded into the played sequence, so their editable repeat structure is not retained.");
+    if (sections.some((section) => section.notes?.trim() || section.cues?.length)) warn("Section rehearsal notes and arrangement cues are not included in the MIDI file.");
+    if (composition.swing || composition.humanize) warn("Swing and humanization affect exported timing and velocity, but their editable controls are not retained in MIDI.");
+    if (tracks.some((track) => track.sound && track.sound !== "clean" || (track.reverb ?? 0) > 0)) warn("Song Builder tone presets and reverb are replaced by standard MIDI instrument programs.");
+  } else if (format === "musicxml") {
+    if (sections.some((section) => section.repeats > 1 || section.linkedTo)) warn("Repeated and linked sections are written as the expanded played sequence rather than editable Song Builder repeats.");
+    if (sections.some((section) => section.notes?.trim() || section.cues?.length)) warn("Section rehearsal notes and arrangement cues are not represented in MusicXML.");
+    if (tracks.some((track) => track.sound && track.sound !== "clean" || (track.reverb ?? 0) > 0) || sections.some((section) => section.mixByTrack || section.mixAutomation?.length)) warn("Song Builder tone presets, reverb, and mix automation are not represented in MusicXML.");
+    if (sections.some((section) => section.lyrics?.trim()) && !events.some((event) => event.lyric)) warn("Section-level lyric blocks are not syllable-timed MusicXML lyrics; align lyrics to note events before exporting to preserve them.");
+    if (composition.swing || composition.humanize) warn("Swing and humanization settings are playback controls and are not stored as editable MusicXML settings.");
+  } else {
+    const chordTracks = tracks.filter((track) => track.instrument !== "percussion" && sections.some((section) => (section.measuresByTrack[track.id] ?? []).some((measure) => measure.events.some((event) => event.kind === "chord"))));
+    const lyricTracks = tracks.filter((track) => track.instrument === "vocals" && sections.some((section) => (section.measuresByTrack[track.id] ?? []).some((measure) => measure.events.some((event) => event.lyric))));
+    const hasNonChordNotes = sections.some((section) => tracks.some((track) => (section.measuresByTrack[track.id] ?? []).some((measure) => measure.events.some((event) => event.kind === "note"))));
+    if (chordTracks.length > 1) warn("ChordPro exports chord symbols from the first chord track only.");
+    if (lyricTracks.length > 1) warn("ChordPro exports lyrics from the first vocal track only.");
+    if (hasNonChordNotes) warn("Melodies, tablature, percussion, and other note-level parts are not represented in a ChordPro lead sheet.");
+    if (sections.some((section) => section.notes?.trim() || section.cues?.length)) warn("Section rehearsal notes and arrangement cues are not included in ChordPro.");
+    if (events.some((event) => event.kind === "chord")) warn("ChordPro keeps chord order and lyric alignment, but it cannot preserve exact beat positions or note durations.");
+    if (sections.some((section) => section.repeats > 1 || section.linkedTo)) warn("Song Builder repeat counts and linked-section behavior are not retained in ChordPro.");
+    if (sections.some((section) => section.bpm || section.timeSignature) || composition.sections.some((section) => Object.values(section.measuresByTrack).some((measures) => measures.some((measure) => measure.tempoChanges?.length)))) warn("Section-specific meter and tempo changes are reduced to the song-level header.");
+  }
+
+  if (!notices.length) notices.push({ level: "info", message: `This composition has no known ${format.toUpperCase()} compatibility losses in the fields the exporter supports.` });
+  return notices;
+}

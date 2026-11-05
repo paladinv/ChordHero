@@ -46,13 +46,26 @@ type ChordDiagramProps = {
   /** Optional fretboard contacts to mark as scale context on the diagram. */
   scaleContacts?: readonly ChordContact[];
   /** Optional theory labels for played contacts. Kept off unless a caller explicitly requests them. */
-  contactLabels?: readonly (ChordContact & { label: string; emphasis?: "root" | "third" | "fifth" | "seventh" | "color" })[];
+  contactLabels?: readonly (ChordContact & { label: string; ariaLabel?: string; emphasis?: "root" | "third" | "fifth" | "seventh" | "color" })[];
   /** Opt-in editor controls. Ordinary chart diagrams remain static when omitted. */
   interactiveEditor?: ChordDiagramEditor;
 };
 
 const STRING_COUNT = 6;
 const FRET_COUNT = 5; // includes nut/base line
+
+export const guitarStringNumber = (stringIndex: number) => STRING_COUNT - stringIndex;
+
+export function chordAccessibilitySummary(chord: Chord) {
+  return Array.from({ length: STRING_COUNT }, (_, stringIndex) => {
+    const rawFret = chord.frets[stringIndex];
+    const fret = typeof rawFret === "number" && Number.isFinite(rawFret) ? Math.max(-1, rawFret) : -1;
+    const position = fret < 0 ? "muted" : fret === 0 ? "open" : `fret ${fret}`;
+    const rawFinger = chord.fingers?.[stringIndex];
+    const finger = fret > 0 && rawFinger !== null && rawFinger !== undefined && [1, 2, 3, 4].includes(rawFinger) ? rawFinger : null;
+    return `String ${guitarStringNumber(stringIndex)}: ${position}${finger ? `, finger ${finger}` : ""}`;
+  }).join("; ") + ". Strings are numbered 6 (lowest) through 1 (highest).";
+}
 
 function getBaseFret(chord: Chord) {
   const positive = chord.frets.filter((fret) => fret > 0);
@@ -76,6 +89,7 @@ export default function ChordDiagram({ chord, orientation = "right", highContras
   const fretGap = gridHeight / (FRET_COUNT - 1);
   const editorBaseFret = interactiveEditor ? Math.max(1, Math.min(21, Math.round(interactiveEditor.baseFret))) : null;
   const baseFret = editorBaseFret ?? getBaseFret(chart);
+  const accessibilitySummary = chordAccessibilitySummary(chart);
   const selectContact = (string: number, fret: number) => {
     if (onContactSelect && fret >= 0) onContactSelect({ string, fret });
   };
@@ -101,10 +115,10 @@ export default function ChordDiagram({ chord, orientation = "right", highContras
       viewBox={`0 0 ${width} ${height}`}
       className={`diagram ${orientation === "left" ? "diagram-left-handed" : ""} ${highContrast ? "diagram-high-contrast" : ""} ${largeChart ? "diagram-large" : ""} ${simplifiedChart ? "diagram-simplified" : ""}`}
       role={interactiveEditor || onContactSelect ? "group" : "img"}
-      aria-label={interactiveEditor ? `Interactive chord shape editor for ${chart.name}. Use the focusable fret cells, open controls, and mute controls to choose each string position.` : `Chord diagram for ${chart.name}. ${orientation === "left" ? "Left-handed mirrored chart. " : ""}X means muted, O means open, and numbers show fingerings.`}
+      aria-label={interactiveEditor ? `Interactive chord shape editor for ${chart.name}. ${accessibilitySummary} Use the focusable fret cells, open controls, and mute controls to choose each string position.` : `Chord diagram for ${chart.name}. ${orientation === "left" ? "Left-handed mirrored chart. " : ""}${accessibilitySummary}`}
     >
       <title>{`Chord diagram for ${chart.name}`}</title>
-      <desc>{interactiveEditor ? "Keyboard-accessible four-fret editing window. Each cell exposes a string and fret and reports its pressed state." : `Six-string ${orientation === "left" ? "left-handed mirrored " : ""}guitar chart. X means muted, O means open, and numbers show recommended fingers.`}</desc>
+      <desc>{interactiveEditor ? `Keyboard-accessible four-fret editing window. ${accessibilitySummary}` : `Six-string ${orientation === "left" ? "left-handed mirrored " : ""}guitar chart. ${accessibilitySummary}`}</desc>
       <rect x="0" y="0" width={width} height={height} rx="18" className="diagram-bg" />
 
       {Array.from({ length: STRING_COUNT }).map((_, index) => {
@@ -160,7 +174,7 @@ export default function ChordDiagram({ chord, orientation = "right", highContras
         const x = paddingX + visualIndex * stringGap;
         const y = paddingY + (offset + 1) * fretGap - fretGap / 2;
         const selected = chart.frets[stringIndex] === fret;
-        return <g key={`editor-fret-${stringIndex}-${fret}`} role="button" tabIndex={0} aria-label={`String ${stringIndex + 1}, fret ${fret}`} aria-pressed={selected} onClick={() => interactiveEditor.onFretSelect(stringIndex, fret)} onKeyDown={(event) => editorKeyDown(event, () => interactiveEditor.onFretSelect(stringIndex, fret))}>
+        return <g key={`editor-fret-${stringIndex}-${fret}`} role="button" tabIndex={0} aria-label={`String ${guitarStringNumber(stringIndex)}, fret ${fret}`} aria-pressed={selected} onClick={() => interactiveEditor.onFretSelect(stringIndex, fret)} onKeyDown={(event) => editorKeyDown(event, () => interactiveEditor.onFretSelect(stringIndex, fret))}>
           <rect x={x - stringGap * 0.28} y={y - fretGap * 0.42} width={stringGap * 0.56} height={fretGap * 0.84} rx={5} className={selected ? "diagram-editor-cell diagram-editor-cell-selected" : "diagram-editor-cell"} />
         </g>;
       })) : null}
@@ -171,10 +185,10 @@ export default function ChordDiagram({ chord, orientation = "right", highContras
         const open = chart.frets[stringIndex] === 0;
         const muted = chart.frets[stringIndex] < 0;
         return <g key={`editor-open-mute-${stringIndex}`}>
-          <g role="button" tabIndex={0} aria-label={`String ${stringIndex + 1}, open`} aria-pressed={open} onClick={() => interactiveEditor.onOpenSelect(stringIndex)} onKeyDown={(event) => editorKeyDown(event, () => interactiveEditor.onOpenSelect(stringIndex))}>
+          <g role="button" tabIndex={0} aria-label={`String ${guitarStringNumber(stringIndex)}, open`} aria-pressed={open} onClick={() => interactiveEditor.onOpenSelect(stringIndex)} onKeyDown={(event) => editorKeyDown(event, () => interactiveEditor.onOpenSelect(stringIndex))}>
             <text x={x} y={paddingY - 12} className={open ? "diagram-open diagram-editor-control-selected" : "diagram-open"}>O</text>
           </g>
-          <g role="button" tabIndex={0} aria-label={`String ${stringIndex + 1}, muted`} aria-pressed={muted} onClick={() => interactiveEditor.onMuteSelect(stringIndex)} onKeyDown={(event) => editorKeyDown(event, () => interactiveEditor.onMuteSelect(stringIndex))}>
+          <g role="button" tabIndex={0} aria-label={`String ${guitarStringNumber(stringIndex)}, muted`} aria-pressed={muted} onClick={() => interactiveEditor.onMuteSelect(stringIndex)} onKeyDown={(event) => editorKeyDown(event, () => interactiveEditor.onMuteSelect(stringIndex))}>
             <text x={x} y={paddingY - 24} className={muted ? "diagram-mute diagram-editor-control-selected" : "diagram-mute"}>X</text>
           </g>
         </g>;
@@ -192,7 +206,7 @@ export default function ChordDiagram({ chord, orientation = "right", highContras
               className={isSelected(stringIndex, 0) ? "diagram-contact-selected" : undefined}
               role={onContactSelect ? "button" : undefined}
               tabIndex={onContactSelect ? 0 : undefined}
-              aria-label={`String ${stringIndex + 1}, open`}
+              aria-label={"String " + guitarStringNumber(stringIndex) + ", open" + (theoryLabel?.ariaLabel ? ", " + theoryLabel.ariaLabel : "")}
               style={isSelected(stringIndex, 0) ? { filter: "drop-shadow(0 0 3px #f4b350)" } : undefined}
               onClick={() => selectContact(stringIndex, 0)}
               onKeyDown={(event) => contactKeyDown(event, stringIndex, 0)}
@@ -204,7 +218,7 @@ export default function ChordDiagram({ chord, orientation = "right", highContras
         if (fret < 0) {
           if (interactiveEditor) return null;
           return (
-            <text key={`mute-${stringIndex}`} x={x} y={paddingY - 12} className={isSelected(stringIndex, fret) ? "diagram-mute diagram-contact-selected" : "diagram-mute"} aria-label={`String ${stringIndex + 1}, muted`} style={isSelected(stringIndex, fret) ? { fill: "#f4b350" } : undefined}>
+            <text key={`mute-${stringIndex}`} x={x} y={paddingY - 12} className={isSelected(stringIndex, fret) ? "diagram-mute diagram-contact-selected" : "diagram-mute"} aria-label={`String ${guitarStringNumber(stringIndex)}, muted`} style={isSelected(stringIndex, fret) ? { fill: "#f4b350" } : undefined}>
               X
             </text>
           );
@@ -223,17 +237,16 @@ export default function ChordDiagram({ chord, orientation = "right", highContras
             pointerEvents={interactiveEditor ? "none" : undefined}
             role={onContactSelect ? "button" : undefined}
             tabIndex={onContactSelect ? 0 : undefined}
-            aria-label={`String ${stringIndex + 1}, fret ${fret}${finger ? `, finger ${finger}` : ""}`}
+            aria-label={"String " + guitarStringNumber(stringIndex) + ", fret " + fret + (finger ? ", finger " + finger : "") + (theoryLabel?.ariaLabel ? ", " + theoryLabel.ariaLabel : "")}
             style={isSelected(stringIndex, fret) ? { filter: "drop-shadow(0 0 4px #f4b350)" } : undefined}
             onClick={() => selectContact(stringIndex, fret)}
             onKeyDown={(event) => contactKeyDown(event, stringIndex, fret)}
           >
             <circle cx={x} cy={y} r={11} className={`diagram-dot${theoryLabel ? ` diagram-tone-${theoryLabel.emphasis ?? "color"}` : ""}`} stroke={isSelected(stringIndex, fret) ? "#f4b350" : undefined} strokeWidth={isSelected(stringIndex, fret) ? 3 : undefined} />
-            {(theoryLabel || finger) && !simplifiedChart ? (
-              <text x={x} y={y + 4} className="diagram-finger">
-                {theoryLabel?.label ?? finger}
-              </text>
-            ) : null}
+            {(theoryLabel || finger) && !simplifiedChart ? <>
+              <text x={x} y={y + 4} className="diagram-finger">{theoryLabel?.label ?? finger}</text>
+              {theoryLabel && finger ? <text x={x + 13} y={y + 13} className="diagram-contact-finger">{finger}</text> : null}
+            </> : null}
           </g>
         );
       })}
@@ -242,7 +255,7 @@ export default function ChordDiagram({ chord, orientation = "right", highContras
         const x = paddingX + visualIndex * stringGap;
         const position = contact.fret - baseFret + 1;
         const y = contact.fret === 0 ? paddingY - 12 : paddingY + position * fretGap - fretGap / 2;
-        return <circle key={`scale-${contact.string}-${contact.fret}`} cx={x} cy={y} r={contact.fret === 0 ? 5 : 14} className="diagram-scale-marker" aria-label={`Scale tone on string ${contact.string + 1}, fret ${contact.fret}`} />;
+        return <circle key={`scale-${contact.string}-${contact.fret}`} cx={x} cy={y} r={contact.fret === 0 ? 5 : 14} className="diagram-scale-marker" aria-label={`Scale tone on string ${guitarStringNumber(contact.string)}, fret ${contact.fret}`} />;
       }) : null}
       {scaleMarker ? <text x={paddingX} y={height - 8} className="diagram-scale-label">Scale tones highlighted</text> : null}
       {contactLabels.length ? <text x={paddingX} y={height - 8} className="diagram-scale-label">R root · 3 third · 5 fifth · 7 seventh</text> : null}

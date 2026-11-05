@@ -4,8 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import styles from "./SongLibraryLearningTools.module.css";
 import { CHORD_LIBRARY } from "../lib/chords";
-import { auditSongArrangement, buildSongRecallPrompts, chordFunctionLabels, estimateTempoFromTaps, songSecondsAtBookmark, spellChordName, type RecallPrompt } from "../lib/songLibraryLearning";
-import type { LibrarySong, SongBackingTrack, SongBackingTrackInstrument, SongLibraryState, SongPlayabilityProfile } from "../lib/songLibrary";
+import { assessSongVoicingCompatibility, auditSongArrangement, buildSongRecallPrompts, chordFunctionLabels, estimateTempoFromTaps, songSecondsAtBookmark, spellChordName, type RecallPrompt } from "../lib/songLibraryLearning";
+import type { LibrarySong, SongBackingTrack, SongBackingTrackInstrument, SongLibraryState, SongPlayabilityProfile, SongVariation } from "../lib/songLibrary";
 import { deleteRecording, estimateBrowserStorage, inspectBackingTrackKeys, loadRecording, saveRecording } from "../lib/songRecording";
 
 type SpeechRecognitionResult = { isFinal: boolean; 0?: { transcript?: string } };
@@ -13,7 +13,7 @@ type SpeechRecognitionEvent = { results: ArrayLike<SpeechRecognitionResult> };
 type SpeechRecognitionLike = { lang: string; continuous: boolean; interimResults: boolean; onresult: ((event: SpeechRecognitionEvent) => void) | null; onerror: (() => void) | null; onend: (() => void) | null; start(): void; stop(): void };
 type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
 type SpeechWindow = Window & { SpeechRecognition?: SpeechRecognitionConstructor; webkitSpeechRecognition?: SpeechRecognitionConstructor };
-type Props = { song: LibrarySong; state: SongLibraryState; keyName: string; tempoBpm: number; displayChords: boolean; recording: boolean; canManageTracks: boolean; onStartRecording: () => void; onStopRecording: () => void; onChange: (next: SongLibraryState, description: string) => boolean | void };
+type Props = { song: LibrarySong; variation?: SongVariation; state: SongLibraryState; keyName: string; tempoBpm: number; displayChords: boolean; recording: boolean; canManageTracks: boolean; onStartRecording: () => void; onStopRecording: () => void; onChange: (next: SongLibraryState, description: string) => boolean | void };
 
 const MAX_TRACK_BYTES = 50_000_000;
 const instruments: SongBackingTrackInstrument[] = ["vocals", "guitar", "bass", "drums", "other"];
@@ -24,7 +24,7 @@ function chordNames(song: LibrarySong) {
   return [...new Set([...names, ...composition].map((name) => name.trim()).filter(Boolean))].slice(0, 64);
 }
 
-export default function SongLibraryLearningTools({ song, state, keyName, tempoBpm, displayChords, recording, canManageTracks, onStartRecording, onStopRecording, onChange }: Props) {
+export default function SongLibraryLearningTools({ song, variation, state, keyName, tempoBpm, displayChords, recording, canManageTracks, onStartRecording, onStopRecording, onChange }: Props) {
   const [harmonyMode, setHarmonyMode] = useState<"chords" | "nashville" | "roman">("chords");
   const [recallKind, setRecallKind] = useState<"lyrics" | "chords">("lyrics");
   const [recallSectionId, setRecallSectionId] = useState(song.sections[0]?.id ?? "");
@@ -103,6 +103,7 @@ export default function SongLibraryLearningTools({ song, state, keyName, tempoBp
     return { name, found: candidates.length, best: playable[0] };
   }), [allChords, profile]);
   const fittedCount = shapes.filter((shape) => shape.best).length;
+  const shapeCompatibility = assessSongVoicingCompatibility(variation, shapes.flatMap((shape) => shape.best ? [shape.best.chord] : []));
 
   const saveRecall = (remembered: boolean) => {
     if (!prompt) return;
@@ -285,7 +286,8 @@ export default function SongLibraryLearningTools({ song, state, keyName, tempoBp
     <details id="study-playability-details"><summary>Personal chord playability profile</summary>
       <p className="muted">Recommendations use known guitar chord shapes only. They do not alter the song arrangement or claim that an unverified fingering is playable.</p>
       <form className="study-profile-form" onSubmit={saveProfile}><label>Maximum fret span <input type="number" min="1" max="6" value={profile.maxFretSpan} onChange={(event) => setProfile({ ...profile, maxFretSpan: Math.max(1, Math.min(6, Number(event.target.value) || 1)) })}/></label><label>Highest fret <input type="number" min="1" max="24" value={profile.maxFret} onChange={(event) => setProfile({ ...profile, maxFret: Math.max(1, Math.min(24, Number(event.target.value) || 1)) })}/></label><label>Preferred voicing<select value={profile.preferredMode} onChange={(event) => setProfile({ ...profile, preferredMode: event.target.value as SongPlayabilityProfile["preferredMode"] })}><option value="open">Open</option><option value="partial-barre">Partial barre</option><option value="barre">Barre</option><option value="simplified">Simplified</option></select></label><label><input type="checkbox" checked={profile.avoidBarre} onChange={(event) => setProfile({ ...profile, avoidBarre: event.target.checked })}/>Avoid barre shapes</label><button type="submit" className="btn">Save my profile</button></form>
-      <p><strong>{fittedCount}/{shapes.length}</strong> listed chords have a catalog fingering within this profile.</p><ul className="study-playability-list">{shapes.map((shape) => <li key={shape.name}><b>{shape.name}</b>{shape.best ? ` · ${shape.best.position} (${shape.best.chord.frets.filter((fret) => fret > 0).length ? Math.max(...shape.best.chord.frets.filter((fret) => fret > 0)) : 0} highest fret)` : shape.found ? " · no catalog shape fits these limits" : " · no stored fingering to evaluate"}</li>)}</ul>
+      <p role="status">{shapeCompatibility.message} {variation?.capo ? `Capo ${variation.capo}: check physical fret reach separately.` : ""}</p>
+      {shapeCompatibility.status === "verified" ? <><p><strong>{fittedCount}/{shapes.length}</strong> listed chords have a catalog fingering within this profile.</p><ul className="study-playability-list">{shapes.map((shape) => <li key={shape.name}><b>{shape.name}</b>{shape.best ? ` · ${shape.best.position} (${shape.best.chord.frets.filter((fret) => fret > 0).length ? Math.max(...shape.best.chord.frets.filter((fret) => fret > 0)) : 0} highest fret)` : shape.found ? " · no catalog shape fits these limits" : " · no stored fingering to evaluate"}</li>)}</ul></> : <p className="muted">No compatibility claim is made for this arrangement. Check instrument-specific shapes and tuning manually.</p>}
     </details>
 
     <details id="study-tracks-details"><summary>User-provided backing tracks and stems ({tracks.length})</summary>

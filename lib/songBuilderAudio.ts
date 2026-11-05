@@ -20,6 +20,8 @@ export function createSongBuilderAudio(context: OfflineAudioContext): OfflineSon
 export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<SongBuilderAudio, "context"> & { context: AudioContext | OfflineAudioContext } {
   const context = provided ?? new AudioContext();
   const buffers = new Map<number, AudioBuffer | null>();
+  const modelledStrings = new Map<string, AudioBuffer>();
+  let mutedGuitarBuffer: AudioBuffer | null = null;
   let closedHatBuffer: AudioBuffer | null = null;
   const active = new Set<AudioScheduledSourceNode>();
   const mixers = new Map<string, { volume: GainNode; panner: StereoPannerNode; reverb: GainNode }>();
@@ -47,6 +49,26 @@ export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<Son
     if (cached !== undefined) return cached;
     const buffer = await loadRecordedAudio(context, `/samples/guitar/clean/${sampleMidi}.mp3`);
     buffers.set(sampleMidi, buffer);
+    return buffer;
+  };
+  const pluckedString = (midi: number, instrument: SongInstrument, sound: SongCompositionTrack["sound"]) => {
+    const key = `${instrument}:${sound ?? "default"}:${midi}`;
+    const cached = modelledStrings.get(key);
+    if (cached) return cached;
+    const sampleRate = context.sampleRate;
+    const frequency = 440 * 2 ** ((midi - 69) / 12);
+    const period = Math.max(2, Math.round(sampleRate / frequency));
+    const seconds = instrument === "bass" ? 2.8 : 1.65;
+    const buffer = context.createBuffer(1, Math.max(period + 2, Math.floor(sampleRate * seconds)), sampleRate);
+    const samples = buffer.getChannelData(0);
+    const decay = sound === "upright-bass" ? 0.994 : sound === "round-bass" ? 0.997 : 0.996;
+    for (let index = 0; index < period; index += 1) samples[index] = (Math.random() * 2 - 1) * (index / period < 0.08 ? 0.72 : 1);
+    for (let index = period; index < samples.length; index += 1) {
+      const delayed = index - period;
+      const previous = delayed === 0 ? period - 1 : delayed - 1;
+      samples[index] = ((samples[delayed] + samples[previous]) * 0.5) * decay;
+    }
+    modelledStrings.set(key, buffer);
     return buffer;
   };
   const playPercussion = (midi: number, when: number, accent: boolean, track?: SongCompositionTrack) => {
@@ -117,7 +139,7 @@ export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<Son
     async prepare(midiNotes, percussion = false, instruments) {
       const needsGuitarSamples = !instruments || instruments.some((instrument) => instrument === "guitar" || instrument === "ukulele");
       const samples = needsGuitarSamples ? [...new Set(midiNotes.filter(Number.isFinite).map(sampleFor))] : [];
-      await Promise.all([...samples.map(load), ...(percussion ? [loadRecordedAudio(context, "/audio/percussion/hi-hat-close.wav").then((buffer) => { closedHatBuffer = buffer; })] : [])]);
+      await Promise.all([...samples.map(load), ...(needsGuitarSamples ? [loadRecordedAudio(context, "/samples/guitar/muted.mp3").then((buffer) => { mutedGuitarBuffer = buffer; })] : []), ...(percussion ? [loadRecordedAudio(context, "/audio/percussion/hi-hat-close.wav").then((buffer) => { closedHatBuffer = buffer; })] : [])]);
       if (context instanceof AudioContext && context.state === "suspended") await context.resume();
     },
     play(midi, when, duration, instrument, accent = false, track, technique, expression) {
@@ -128,40 +150,51 @@ export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<Son
       const start = Math.max(context.currentTime, when);
       const end = start + Math.max(0.09, Math.min(64, technique === "palm-mute" ? duration * 0.35 : expression?.articulation === "staccato" ? duration * 0.5 : duration));
       const sampleMidi = sampleFor(midi);
-      const synthesized = ["synth", "electric", "organ", "bell"].includes(track?.sound ?? "");
-      const buffer = instrument === "bass" || instrument === "piano" || instrument === "vocals" || synthesized ? null : buffers.get(sampleMidi);
+      const synthesized = ["synth", "electric", "organ", "bell", "round-bass", "upright-bass", "soft-piano", "nylon", "overdrive", "chorus", "marimba", "synth-bass"].includes(track?.sound ?? "");
+      const modeledBass = instrument === "bass" && !["synth-bass", "electric", "overdrive", "organ", "bell", "marimba"].includes(track?.sound ?? "");
+      const modeledUkulele = instrument === "ukulele" && !["electric", "synth", "organ", "bell", "overdrive", "chorus", "marimba"].includes(track?.sound ?? "");
+      const buffer = modeledBass || modeledUkulele ? pluckedString(midi, instrument, track?.sound) : instrument === "bass" || instrument === "piano" || instrument === "vocals" || synthesized ? null : track?.sound === "muted" ? mutedGuitarBuffer : buffers.get(sampleMidi);
       const gain = context.createGain();
       const filter = context.createBiquadFilter();
       filter.type = instrument === "vocals" ? "bandpass" : "lowpass";
-      filter.frequency.setValueAtTime(track?.sound === "warm" ? 1800 : track?.sound === "bright" || track?.sound === "bell" ? 10000 : track?.sound === "electric" ? 3600 : instrument === "bass" ? 620 : instrument === "ukulele" ? 7600 : instrument === "vocals" ? 1450 : 5400, start);
+      const cutoff = track?.sound === "warm" ? 1800 : track?.sound === "bright" || track?.sound === "bell" || track?.sound === "picked" || track?.sound === "steel" ? 10000 : track?.sound === "electric" || track?.sound === "overdrive" ? 3600 : track?.sound === "round-bass" || track?.sound === "synth-bass" ? 520 : track?.sound === "upright-bass" ? 900 : track?.sound === "soft-piano" ? 2400 : track?.sound === "nylon" ? 2600 : track?.sound === "marimba" ? 4300 : track?.sound === "chorus" ? 6200 : track?.sound === "muted" ? 2100 : instrument === "bass" ? 620 : instrument === "ukulele" ? 7600 : instrument === "vocals" ? 1450 : 5400;
+      filter.frequency.setValueAtTime(cutoff, start);
       gain.gain.setValueAtTime(0.0001, start);
       const dynamics = { pp: .3, p: .45, mp: .6, mf: .75, f: .9, ff: 1 };
       const intensity = (expression?.velocity ?? .75) / .75 * (expression?.dynamic ? dynamics[expression.dynamic] : 1);
       const target = expression?.targetMidi ?? (technique === "slide" && expression?.slideToFret !== undefined && track && expression.string ? track.tuning[track.tuning.length - expression.string] + track.capo + expression.slideToFret : midi + (expression?.bendSemitones ?? 2));
       const shift = (technique === "hammer-on" || technique === "pull-off") && expression?.targetMidi === undefined ? 0 : target - midi;
       const legato = technique === "hammer-on" || technique === "pull-off";
+      const bassTone = track?.sound === "round-bass" || track?.sound === "upright-bass";
       const peak = (accent ? 0.26 : instrument === "bass" ? 0.22 : 0.2) * (legato ? 0.65 : 1) * intensity;
-      gain.gain.exponentialRampToValueAtTime(peak, start + (legato ? 0.025 : 0.012));
-      if (instrument === "bass") gain.gain.exponentialRampToValueAtTime(0.0001, Math.min(end, start + Math.max(0.16, Math.min(0.42, duration * 0.55))));
-      else gain.gain.setTargetAtTime(0.0001, instrument === "piano" ? Math.min(end, start + 0.13) : Math.max(start + 0.025, end - 0.12), instrument === "piano" ? 0.22 : 0.045);
+      gain.gain.exponentialRampToValueAtTime(peak, start + (legato ? 0.025 : track?.sound === "soft-piano" ? 0.035 : 0.012));
+      if (instrument === "bass" || bassTone) gain.gain.exponentialRampToValueAtTime(0.0001, Math.min(end, start + Math.max(0.16, Math.min(track?.sound === "upright-bass" ? 0.62 : 0.42, duration * (track?.sound === "upright-bass" ? 0.8 : 0.55)))));
+      else gain.gain.setTargetAtTime(0.0001, instrument === "piano" || track?.sound === "soft-piano" ? Math.min(end, start + 0.13) : Math.max(start + 0.025, end - 0.12), instrument === "piano" || track?.sound === "soft-piano" ? 0.22 : 0.045);
       filter.connect(gain);
       if (track) gain.connect(mixerFor(track).volume); else gain.connect(context.destination);
+      const shaper = track?.sound === "overdrive" ? context.createWaveShaper() : null;
+      if (shaper) {
+        const curve = new Float32Array(512);
+        for (let index = 0; index < curve.length; index += 1) { const x = index * 2 / (curve.length - 1) - 1; curve[index] = Math.max(-1, Math.min(1, x * 5)); }
+        shaper.curve = curve; shaper.oversample = "4x"; filter.connect(shaper); shaper.connect(gain);
+      } else filter.connect(gain);
       if (buffer) {
         const source = context.createBufferSource();
         source.buffer = buffer;
-        source.playbackRate.setValueAtTime(2 ** ((midi - sampleMidi) / 12), start);
-        if (technique === "bend" || technique === "slide" || legato) source.playbackRate.exponentialRampToValueAtTime(2 ** ((midi - sampleMidi + shift) / 12), start + Math.min(0.25, duration / 2));
-        if (technique === "vibrato") { const lfo = context.createOscillator(); const depth = context.createGain(); lfo.frequency.value = 5; depth.gain.value = 18; lfo.connect(depth); depth.connect(source.detune); trackSource(lfo); lfo.start(start); lfo.stop(end); }
+        const sourceRoot = modeledBass || modeledUkulele ? midi : track?.sound === "muted" ? 69 : sampleMidi;
+        source.playbackRate.setValueAtTime(2 ** ((midi - sourceRoot) / 12), start);
+        if (technique === "bend" || technique === "slide" || legato) source.playbackRate.exponentialRampToValueAtTime(2 ** ((midi - sourceRoot + shift) / 12), start + Math.min(0.25, duration / 2));
+        if (technique === "vibrato" || track?.sound === "chorus") { const lfo = context.createOscillator(); const depth = context.createGain(); lfo.frequency.value = track?.sound === "chorus" ? 0.7 : 5; depth.gain.value = track?.sound === "chorus" ? 5 : 18; lfo.connect(depth); depth.connect(source.detune); trackSource(lfo); lfo.start(start); lfo.stop(end); }
         source.connect(filter);
         trackSource(source);
         source.start(start);
         source.stop(end + 0.2);
       } else {
         const source = context.createOscillator();
-        source.type = track?.sound === "electric" || instrument === "vocals" || instrument === "bass" ? "sawtooth" : track?.sound === "organ" ? "square" : track?.sound === "bell" ? "sine" : "triangle";
+        source.type = track?.sound === "round-bass" || track?.sound === "soft-piano" || track?.sound === "nylon" || track?.sound === "marimba" ? "sine" : track?.sound === "upright-bass" ? "triangle" : track?.sound === "electric" || track?.sound === "overdrive" || track?.sound === "synth-bass" || instrument === "vocals" || instrument === "bass" ? "sawtooth" : track?.sound === "organ" ? "square" : track?.sound === "bell" ? "sine" : "triangle";
         source.frequency.setValueAtTime(440 * 2 ** ((midi - 69) / 12), start);
         if (technique === "bend" || technique === "slide" || legato) source.frequency.exponentialRampToValueAtTime(440 * 2 ** ((midi - 69 + shift) / 12), start + Math.min(0.25, duration / 2));
-        if (technique === "vibrato") { const lfo = context.createOscillator(); const depth = context.createGain(); lfo.frequency.value = 5; depth.gain.value = 18; lfo.connect(depth); depth.connect(source.detune); trackSource(lfo); lfo.start(start); lfo.stop(end); }
+        if (technique === "vibrato" || track?.sound === "chorus") { const lfo = context.createOscillator(); const depth = context.createGain(); lfo.frequency.value = track?.sound === "chorus" ? 0.7 : 5; depth.gain.value = track?.sound === "chorus" ? 5 : 18; lfo.connect(depth); depth.connect(source.detune); trackSource(lfo); lfo.start(start); lfo.stop(end); }
         source.connect(filter);
         trackSource(source);
         source.start(start);

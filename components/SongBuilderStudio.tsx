@@ -6,9 +6,13 @@ import { notationPageGroups } from "@/lib/songBuilderExport";
 import { editMeasure, pasteMeasures, suggestVoicings } from "@/lib/songBuilderEditing";
 import { generatePattern, generateStepGroove, generateStrumPattern, portableSong, RHYTHM_VALUES, suggestFingerings, writeAcrossBars, type PatternKind, type StepGroove, type StrumPattern } from "@/lib/songBuilderStudio";
 import { renderClickTrackWav, renderSetlistWav, renderSongWav } from "@/lib/songBuilderWav";
+import { renderSongStemsZip } from "@/lib/songBuilderStemBundle";
+import { createSongBuilderQrSvg } from "@/lib/songBuilderQr";
+import { encodeSongShareToken } from "@/lib/songBuilderShare";
 import { applyChordProgression, chordsForProgression, PROGRESSION_PATTERNS, type ProgressionPattern } from "@/lib/songBuilderProgressions";
 import SongBuilderCapture, { type CapturedSongChord, type CapturedSongNote } from "./SongBuilderCapture";
 import SongBuilderSync from "./SongBuilderSync";
+import SongBuilderProjectBundleExport from "./SongBuilderProjectBundleExport";
 import { addSongAnnotation, normalizeComposition } from "@/lib/songLibrary";
 const BUILDER_TEMPLATES_STORAGE_KEY = "chord-hero-song-builder-templates-v1";
 const BUILDER_GROOVES_STORAGE_KEY = "chord-hero-song-builder-grooves-v1";
@@ -140,6 +144,7 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
     ...(song.builderRevisions ?? []).map((item) => ({ id: `revision:${item.id}`, name: item.name, composition: item.composition, savedAt: item.savedAt })),
   ].slice().reverse(), [song.builderArrangements, song.builderRevisions]);
   const comparedVersion = versions.find((item) => item.id === compareId);
+  const comparedSection = comparedVersion?.composition.sections.find((item) => item.id === section.id);
   const barAnnotations = useMemo(() => library.annotations.filter((item) => item.songId === song.id && item.sectionId === section.id && item.marker?.measure === measureIndex + 1), [library.annotations, song.id, section.id, measureIndex]);
   const progressionPreview = useMemo(() => {
     try { return chordsForProgression(composition.key, progression).join(" · "); }
@@ -159,11 +164,33 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
     try { localStorage.setItem(BUILDER_TEMPLATES_STORAGE_KEY, JSON.stringify(personalTemplates.slice(-24))); }
     catch { onMessage("Personal templates could not be saved. Browser storage may be full."); }
   }, [personalTemplates, templatesLoaded, onMessage]);
+  function downloadTemplate(template: { name: string; composition: SongComposition }) {
+    const fileName = template.name.trim().replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "song-template";
+    onDownload(new Blob([JSON.stringify({ format: "chord-hero-song-template", version: 1, name: template.name, composition: template.composition }, null, 2)], { type: "application/json" }), fileName + ".song-template.json");
+    onMessage(`Downloaded ${template.name} as a portable Song Builder template.`);
+  }
+  async function importTemplate(file: File) {
+    if (file.size > 2_000_000) { onMessage("Template files must be smaller than 2 MB."); return; }
+    if (personalTemplates.length >= 24) { onMessage("Remove a personal template before importing another. This browser keeps up to 24 templates."); return; }
+    try {
+      const parsed: unknown = JSON.parse(await file.text());
+      const envelope = parsed && typeof parsed === "object" ? parsed as { name?: unknown; composition?: unknown } : null;
+      const normalized = normalizeComposition(envelope?.composition ?? parsed);
+      if (!normalized) throw new Error("This file does not contain a valid Song Builder composition.");
+      const importedName = typeof envelope?.name === "string" ? envelope.name.trim().slice(0, 80) : file.name.replace(/\.json$/i, "").slice(0, 80);
+      const template = { id: crypto.randomUUID(), name: importedName || "Imported template", savedAt: new Date().toISOString(), composition: normalized };
+      setPersonalTemplates((items) => [...items, template].slice(-24));
+      onMessage(`Imported ${template.name}. It is ready in personal templates.`);
+    } catch (error) { onMessage(error instanceof Error ? error.message : "Could not read this template file."); }
+  }
   const differences = useMemo(() => {
     if (!comparedVersion) return [];
     const previousComposition = comparedVersion.composition;
     const changes: Array<{ sectionId: string; trackId: string; measureIndex: number; label: string; current: string; previous: string; canLocate: boolean }> = [];
-    const eventLabel = (item: SongCompositionEvent) => item.kind === "rest" ? "rest" : item.kind === "chord" ? item.chord ?? "chord" : `${item.midiPitches?.join("/") ?? `${item.string ?? "?"}:${item.fret ?? "?"}`} note`;
+    const eventLabel = (item: SongCompositionEvent) => {
+      const pitch = item.kind === "rest" ? "rest" : item.kind === "chord" ? `${item.chord ?? "chord"}${item.voicing ? ` [${item.voicing.map((fret) => fret === null ? "x" : fret).join("-")}]` : ""}` : `${item.midiPitches?.join("/") ?? `${item.string ?? "?"}:${item.fret ?? "?"}`} note`;
+      return `${pitch} @ ${Number((item.startBeat + 1).toFixed(2))} · ${Number(item.durationBeats.toFixed(2))} beats${item.technique ? ` · ${item.technique}` : ""}${item.articulation ? ` · ${item.articulation}` : ""}${item.dynamic ? ` · ${item.dynamic}` : ""}${item.velocity === undefined ? "" : ` · vel ${Math.round(item.velocity * 100)}`}${item.lyric ? ` · “${item.lyric}”` : ""}${item.tie ? " · tied" : ""}`;
+    };
     const sectionIds = [...new Set([...composition.sections.map((item) => item.id), ...previousComposition.sections.map((item) => item.id)])];
     const trackIds = [...new Set([...composition.tracks.map((item) => item.id), ...previousComposition.tracks.map((item) => item.id)])];
     for (const sectionId of sectionIds) {
@@ -175,8 +202,8 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
         const currentMeasures = currentSection?.measuresByTrack[trackId] ?? [];
         const oldMeasures = oldSection?.measuresByTrack[trackId] ?? [];
         for (let index = 0; index < Math.max(currentMeasures.length, oldMeasures.length); index += 1) {
-          const current = currentMeasures[index]?.events.map((item) => `${eventLabel(item)} @ ${Number((item.startBeat + 1).toFixed(2))} · ${Number(item.durationBeats.toFixed(2))} beats`).join(", ") ?? "—";
-          const previousValue = oldMeasures[index]?.events.map((item) => `${eventLabel(item)} @ ${Number((item.startBeat + 1).toFixed(2))} · ${Number(item.durationBeats.toFixed(2))} beats`).join(", ") ?? "—";
+          const current = currentMeasures[index]?.events.map(eventLabel).join(", ") ?? "—";
+          const previousValue = oldMeasures[index]?.events.map(eventLabel).join(", ") ?? "—";
           if (current !== previousValue) changes.push({ sectionId, trackId, measureIndex: index, label: `${currentSection?.title ?? oldSection?.title ?? "Removed section"} · ${currentTrack?.name ?? oldTrack?.name ?? "Removed track"} · bar ${index + 1}`, current, previous: previousValue, canLocate: Boolean(currentSection && currentTrack) });
         }
       }
@@ -187,7 +214,28 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
     ["Key", composition.key, comparedVersion.composition.key],
     ["Tempo", `${composition.bpm} BPM`, `${comparedVersion.composition.bpm} BPM`],
     ["Meter", composition.timeSignature, comparedVersion.composition.timeSignature],
+    ["Groove", `${Math.round((composition.swing ?? 0) * 100)}% swing · ${composition.humanize ?? 0}% humanize`, `${Math.round((comparedVersion.composition.swing ?? 0) * 100)}% swing · ${comparedVersion.composition.humanize ?? 0}% humanize`],
+    ["Tracks", composition.tracks.map((item) => `${item.name} (${item.instrument}, ${item.tuningLabel}, capo ${item.capo})`).join("; "), comparedVersion.composition.tracks.map((item) => `${item.name} (${item.instrument}, ${item.tuningLabel}, capo ${item.capo})`).join("; ")],
+    ["Song form", composition.sections.map((item) => `${item.title} ×${item.repeats}${item.linkedTo ? " linked" : ""}`).join(" → "), comparedVersion.composition.sections.map((item) => `${item.title} ×${item.repeats}${item.linkedTo ? " linked" : ""}`).join(" → ")],
   ].filter(([, current, previous]) => current !== previous) : [];
+  function restoreComparedTrack() {
+    if (!comparedVersion || !comparedSection) return;
+    const savedMeasures = structuredClone(comparedSection.measuresByTrack[track.id] ?? []);
+    onChange({ ...composition, sections: composition.sections.map((item) => item.id === section.id ? { ...item, measuresByTrack: { ...item.measuresByTrack, [track.id]: savedMeasures } } : item) });
+    onMessage(`Restored ${track.name} in ${section.title} from ${comparedVersion.name}.`);
+  }
+  function restoreComparedSection() {
+    if (!comparedVersion || !comparedSection) return;
+    const restored = structuredClone(comparedSection);
+    restored.measuresByTrack = Object.fromEntries(composition.tracks.map((item) => [item.id, structuredClone(restored.measuresByTrack[item.id] ?? [])]));
+    const index = comparedVersion.composition.sections.findIndex((item) => item.id === section.id);
+    const sections = [...composition.sections];
+    const currentIndex = sections.findIndex((item) => item.id === section.id);
+    if (currentIndex >= 0) sections[currentIndex] = restored;
+    else sections.splice(Math.min(Math.max(0, index), sections.length), 0, restored);
+    onChange({ ...composition, sections });
+    onMessage(`Restored ${section.title} from ${comparedVersion.name}.`);
+  }
   useEffect(() => {
     try {
       let total = 0;
@@ -234,6 +282,12 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
     catch (error) { onMessage(error instanceof Error ? error.message : "Click-track export failed."); }
     finally { setWavBusy(false); }
   }
+  async function allStems() {
+    setWavBusy(true);
+    try { onDownload(await renderSongStemsZip(song), `${song.title.replace(/[^a-z0-9-]/gi, "-")}-stems.zip`); onMessage("Aligned WAV stems downloaded as a ZIP."); }
+    catch (error) { onMessage(error instanceof Error ? error.message : "Stem bundle export failed."); }
+    finally { setWavBusy(false); }
+  }
   const builderSetlists = library.setlists;
   const selectedBuilderSetlist = builderSetlists.find((item) => item.id === builderSetlistId);
   const compositionSongs = library.songs.filter((item) => item.composition);
@@ -277,18 +331,39 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
     } catch (error) { onMessage(error instanceof Error ? error.message : "Setlist audio export failed."); }
     finally { setBuilderSetlistBusy(false); }
   }
-  async function createReadOnlyShareLink() {
+  async function buildReadOnlyShareLink() {
     const payload = JSON.stringify({ format: "chord-hero-composition", version: 1, song: { title: song.title, artist: song.artist, composition } });
     const bytes = new TextEncoder().encode(payload);
-    if (bytes.length > 700_000) { onMessage("This composition is too large for a read-only link. Download the portable composition file to share it instead."); return; }
-    if (notationPageGroups(song, buildSongTimeline({ ...song, composition }).bars, "both").length > 80) { onMessage("This score is too long for a read-only link preview. Share the portable composition file or export a PDF instead."); return; }
-    let binary = "";
-    for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-    const encoded = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    if (bytes.length > 700_000) { onMessage("This composition is too large for a read-only link. Download the portable composition file to share it instead."); return ""; }
+    if (notationPageGroups(song, buildSongTimeline({ ...song, composition }).bars, "both").length > 80) { onMessage("This score is too long for a read-only link preview. Share the portable composition file or export a PDF instead."); return ""; }
+    const encoded = await encodeSongShareToken(payload);
     const link = `${window.location.origin}/song-builder/share#song=${encoded}`;
+    return link;
+  }
+  async function createReadOnlyShareLink() {
+    const link = await buildReadOnlyShareLink();
+    if (!link) return;
     setReadOnlyShareLink(link);
     try { await navigator.clipboard.writeText(link); onMessage("Read-only score link copied. Anyone with the link can view this snapshot; it does not grant edit access."); }
     catch { onMessage("Read-only score link created. Select and copy the link below to share this snapshot."); }
+  }
+  async function downloadRehearsalSheet() {
+    try {
+      const link = readOnlyShareLink || await buildReadOnlyShareLink();
+      if (!link) return;
+      if (!readOnlyShareLink) setReadOnlyShareLink(link);
+      const qr = createSongBuilderQrSvg(link);
+      const escape = (value: string) => value.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[character] ?? character));
+      const sections = composition.sections.map((item) => {
+        const bars = Math.max(0, ...composition.tracks.map((part) => item.measuresByTrack[part.id]?.length ?? 0));
+        const trackSummary = composition.tracks.map((part) => `${part.name}: ${item.measuresByTrack[part.id]?.reduce((sum, bar) => sum + bar.events.filter((event) => event.kind !== "rest").length, 0) ?? 0} events`).join(" · ");
+        return `<tr><th>${escape(item.title)}</th><td>${escape(item.kind)}${item.repeats > 1 ? ` · ${item.repeats} repeats` : ""}</td><td>${bars} bars</td><td>${escape(trackSummary)}</td><td>${escape(item.notes ?? "")}</td></tr>`;
+      }).join("");
+      const tunings = composition.tracks.map((part) => `<li><strong>${escape(part.name)}</strong> · ${escape(part.instrument)} · ${escape(part.tuningLabel)} · capo ${part.capo}</li>`).join("");
+      const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(song.title)} · rehearsal sheet</title><style>body{font:15px/1.45 Arial,sans-serif;color:#18252a;margin:36px auto;max-width:920px;padding:0 24px}header{border-bottom:3px solid #1f7a74;padding-bottom:14px}h1{font-size:30px;margin:4px 0}h2{font-size:18px;margin:26px 0 8px}small,.muted{color:#52656b}.qr{float:right;width:210px;margin:2px 0 16px 24px}.qr svg{width:100%;height:auto}.scan{font-weight:700;margin:8px 0}.link{font-size:10px;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border-bottom:1px solid #ccd5d6;padding:8px;text-align:left;vertical-align:top}th{white-space:nowrap}ul{padding-left:20px}button{background:#1f7a74;color:white;border:0;border-radius:6px;padding:10px 16px;font-weight:700}@media print{body{margin:0 auto;padding:10mm;max-width:none}button{display:none}.qr{width:190px}tr{break-inside:avoid}h2{break-after:avoid}}</style></head><body><header><div class="qr">${qr}<p class="scan">Scan to open the playable score</p></div><p class="muted">CHORD HERO · REHEARSAL SHEET</p><h1>${escape(song.title)}</h1><p>${escape(song.artist)} · Key ${escape(composition.key)} · ${composition.bpm} BPM · ${escape(composition.timeSignature)}</p><p>Scan the code to view, hear, and print this read-only arrangement snapshot.</p><p class="link"><a href="${escape(link)}">${escape(link)}</a></p><div style="clear:both"></div></header><h2>Parts and tuning</h2><ul>${tunings}</ul><h2>Arrangement</h2><table><thead><tr><th>Section</th><th>Feel</th><th>Length</th><th>Parts</th><th>Rehearsal notes</th></tr></thead><tbody>${sections}</tbody></table><p class="muted">This sheet links to a read-only snapshot. If the arrangement changes, create a new sheet to share the latest version.</p><button type="button" onclick="window.print()">Print / save as PDF</button></body></html>`;
+      onDownload(new Blob([html], { type: "text/html;charset=utf-8" }), `${song.title.replace(/[^a-z0-9-]/gi, "-").toLowerCase() || "song"}-rehearsal.html`);
+      onMessage("Rehearsal sheet downloaded with a QR link to the playable score. Open it in a browser and choose Print / save as PDF.");
+    } catch (error) { onMessage(error instanceof Error ? error.message : "Could not create the rehearsal sheet."); }
   }
   async function copyReadOnlyShareLink() {
     if (!navigator.clipboard?.writeText) { onMessage("Clipboard access is unavailable. Select the read-only link and copy it manually."); return; }
@@ -426,13 +501,13 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
       <details className="builder-personal-templates">
         <summary>Personal composition templates · {personalTemplates.length}</summary>
         <p>Save a reusable arrangement with its sections, tracks, tuning, tempo, and groove. Templates stay in this browser.</p>
-        <div className="song-builder-fields"><label>Template name<input maxLength={80} value={templateName} onChange={(event) => setTemplateName(event.target.value)} placeholder="My starting arrangement" /></label><button className="btn" type="button" disabled={personalTemplates.length >= 24} onClick={() => { const template = { id: crypto.randomUUID(), name: templateName.trim() || `${song.title} template`, savedAt: new Date().toISOString(), composition: structuredClone(composition) }; setPersonalTemplates((items) => [...items, template].slice(-24)); setTemplateName(""); onMessage(`Saved ${template.name} to personal templates.`); }}>Save current composition as template</button></div>
-        {personalTemplates.map((item) => <div className="builder-inline-actions" key={item.id}><strong>{item.name}</strong><span className="song-builder-muted">{item.composition.tracks.length} tracks · {item.composition.sections.length} sections · {item.composition.bpm} BPM</span><button className="btn" type="button" onClick={() => { onChange(structuredClone(item.composition)); onMessage(`Loaded ${item.name}. Undo restores the previous arrangement.`); }}>Load template</button><button className="text-button" type="button" onClick={() => setPersonalTemplates((items) => items.filter((template) => template.id !== item.id))}>Remove</button></div>)}
+        <div className="song-builder-fields"><label>Template name<input maxLength={80} value={templateName} onChange={(event) => setTemplateName(event.target.value)} placeholder="My starting arrangement" /></label><button className="btn" type="button" disabled={personalTemplates.length >= 24} onClick={() => { const template = { id: crypto.randomUUID(), name: templateName.trim() || `${song.title} template`, savedAt: new Date().toISOString(), composition: structuredClone(composition) }; setPersonalTemplates((items) => [...items, template].slice(-24)); setTemplateName(""); onMessage(`Saved ${template.name} to personal templates.`); }}>Save current composition as template</button><label className="btn builder-template-import">Import template<input type="file" accept=".json,application/json" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importTemplate(file); event.currentTarget.value = ""; }} /></label></div>
+        {personalTemplates.map((item) => <div className="builder-inline-actions" key={item.id}><strong>{item.name}</strong><span className="song-builder-muted">{item.composition.tracks.length} tracks · {item.composition.sections.length} sections · {item.composition.bpm} BPM</span><button className="btn" type="button" onClick={() => { onChange(structuredClone(item.composition)); onMessage(`Loaded ${item.name}. Undo restores the previous arrangement.`); }}>Load template</button><button className="btn" type="button" onClick={() => downloadTemplate(item)}>Download</button><button className="text-button" type="button" onClick={() => setPersonalTemplates((items) => items.filter((template) => template.id !== item.id))}>Remove</button></div>)}
       </details>
       <details className="builder-arrangement-compare">
         <summary>Compare with a saved arrangement or revision</summary>
         <label>Saved version<select value={compareId} onChange={(e) => setCompareId(e.target.value)}><option value="">Choose a saved version</option>{versions.map((item) => <option key={item.id} value={item.id}>{item.name}{item.savedAt ? ` · ${new Date(item.savedAt).toLocaleString()}` : ""}</option>)}</select></label>
-        {comparedVersion ? <><p>{metadataDifferences.length ? metadataDifferences.map(([label, current, previous]) => `${label}: ${previous} → ${current}`).join(" · ") : "Key, tempo, and meter match."} · {differences.length} changed {differences.length === 1 ? "bar" : "bars"} compared with {comparedVersion.name}.</p><div className="builder-inline-actions"><button className="btn" type="button" disabled={auditioning.startsWith("Rendering")} onClick={() => void audition(composition, "current")}>Hear current version</button><button className="btn" type="button" disabled={auditioning.startsWith("Rendering")} onClick={() => void audition(comparedVersion.composition, comparedVersion.name)}>Hear saved version</button><button className="text-button" type="button" disabled={!auditionRef.current && !auditioning} onClick={stopAudition}>Stop preview</button><span role="status" aria-live="polite">{auditioning}</span></div>{differences.length ? <ul>{differences.slice(0, 24).map((item) => <li key={`${item.sectionId}-${item.trackId}-${item.measureIndex}`}>{item.canLocate ? <button className="text-button" type="button" onClick={() => onLocate(item.sectionId, item.trackId, item.measureIndex)}>{item.label}</button> : <strong>{item.label}</strong>}<span><strong>Current:</strong> {item.current} <strong>Saved:</strong> {item.previous}</span></li>)}</ul> : <p>These arrangements have the same written events.</p>}</> : versions.length ? null : <p>Save an arrangement or revision to compare it with the current song.</p>}
+        {comparedVersion ? <><p>{metadataDifferences.length ? metadataDifferences.map(([label, current, previous]) => `${label}: ${previous} → ${current}`).join(" · ") : "Song settings, tracks, and form match."} · {differences.length} changed {differences.length === 1 ? "bar" : "bars"} compared with {comparedVersion.name}.</p><div className="builder-inline-actions">{comparedSection ? <><button className="btn" type="button" onClick={restoreComparedTrack}>Restore {track.name} in this section</button><button className="btn" type="button" onClick={restoreComparedSection}>Restore this section</button></> : null}<button className="btn" type="button" disabled={auditioning.startsWith("Rendering")} onClick={() => void audition(composition, "current")}>Hear current version</button><button className="btn" type="button" disabled={auditioning.startsWith("Rendering")} onClick={() => void audition(comparedVersion.composition, comparedVersion.name)}>Hear saved version</button><button className="text-button" type="button" disabled={!auditionRef.current && !auditioning} onClick={stopAudition}>Stop preview</button><span role="status" aria-live="polite">{auditioning}</span></div>{differences.length ? <ul className="builder-version-differences">{differences.slice(0, 24).map((item) => <li key={`${item.sectionId}-${item.trackId}-${item.measureIndex}`}>{item.canLocate ? <button className="text-button" type="button" onClick={() => onLocate(item.sectionId, item.trackId, item.measureIndex)}>{item.label}</button> : <strong>{item.label}</strong>}<span><strong>Current:</strong> {item.current} <strong>Saved:</strong> {item.previous}</span>{item.canLocate ? <button className="btn" type="button" onClick={() => { const savedSection = comparedVersion.composition.sections.find((entry) => entry.id === item.sectionId); const savedMeasure = savedSection?.measuresByTrack[item.trackId]?.[item.measureIndex]; onChange({ ...composition, sections: composition.sections.map((entry) => { if (entry.id !== item.sectionId) return entry; const measures = [...(entry.measuresByTrack[item.trackId] ?? [])]; while (measures.length <= item.measureIndex) measures.push({ id: crypto.randomUUID(), events: [] }); measures[item.measureIndex] = savedMeasure ? structuredClone(savedMeasure) : { ...measures[item.measureIndex], events: [] }; return { ...entry, measuresByTrack: { ...entry.measuresByTrack, [item.trackId]: measures } }; }) }); onMessage(`Restored ${item.label} from ${comparedVersion.name}.`); }}>Restore bar</button> : null}</li>)}</ul> : <p>These arrangements have the same written events.</p>}</> : versions.length ? null : <p>Save an arrangement or revision to compare it with the current song.</p>}
       </details>
       </> : null}
     {workspace === "export" ? <>
@@ -452,6 +527,7 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
           <option value="">Current mix</option>{composition.tracks.map(item => <option value={item.id} key={item.id}>{item.name} stem</option>)}</select>
         </label>
         <button className="btn" type="button" disabled={wavBusy} onClick={() => void wav()}>{wavBusy ? "Rendering audio…" : "Download WAV"}</button>
+        <button className="btn" type="button" disabled={wavBusy || composition.tracks.every((item) => item.muted)} onClick={() => void allStems()}>{wavBusy ? "Rendering stems…" : "Download all track stems · ZIP"}</button>
         <button className="btn" type="button" disabled={wavBusy} onClick={() => void clickWav()}>{wavBusy ? "Rendering audio…" : "Download click track WAV"}</button>
         <button className="btn" type="button" onClick={() => {
           onDownload(new Blob([JSON.stringify(portableSong(song), null, 2)], { type: "application/json" }), `${song.title.replace(/[^a-z0-9-]/gi, "-")}.chordsong.json`); const now = new Date().toISOString(); try {
@@ -467,13 +543,15 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
           } catch (error) { if (error instanceof Error && error.name !== "AbortError") onMessage("Could not open the share sheet. Download the portable composition instead."); }
         }}>Share composition file</button>
         <button className="btn" type="button" onClick={() => void createReadOnlyShareLink()}>Create read-only score link</button>
+        <button className="btn" type="button" onClick={() => void downloadRehearsalSheet()}>Download rehearsal sheet with QR</button>
       </div>
+      <SongBuilderProjectBundleExport song={song} backingTracks={library.backingTracks.filter((item) => item.songId === song.id)} onDownload={onDownload} onMessage={onMessage} />
       {readOnlyShareLink ? <div className="builder-share-link"><label>Read-only score snapshot<input readOnly value={readOnlyShareLink} onFocus={(event) => event.currentTarget.select()} /></label><p>Anyone with this link can view and print this snapshot. The song data is stored in the link itself and does not grant Song Library or edit access. Edits do not update this link; create another one to share a newer version.</p><button className="btn" type="button" onClick={() => void copyReadOnlyShareLink()}>Copy link</button></div> : null}
       <p>Composition files include phrases and arrangement variations. Recorded takes are downloaded separately. Audio and click-track WAV exports render up to ten minutes. MusicXML from Composition tools imports into Guitar Pro and other notation editors.</p>
       <h3>Storage and backups</h3>
       <p>Local text data: {(bytes / 1048576).toFixed(2)} MB. {quota}</p>
       <p>{lastBackup ? `Last composition backup: ${new Date(lastBackup).toLocaleString()}` : "No composition backup downloaded yet."}</p>{!lastBackup || Date.now() - Date.parse(lastBackup) > 7 * 86400000 ? <p role="status">Download a composition file or Song Library backup to keep a copy outside this browser.</p> : null}<a className="btn" href="/song-library">Open library backups</a>
     </> : null}
-    <SongBuilderSync library={library} location={{ songId: song.id, songTitle: song.title, sectionTitle: section.title, measure: measureIndex + 1 }} onApply={onApplyLibrary} onMessage={onMessage} />
+    <SongBuilderSync library={library} location={{ songId: song.id, songTitle: song.title, sectionTitle: section.title, measure: measureIndex + 1, trackName: track.name, beat: startBeat + 1, selection: event ? `${event.kind}${event.chord ? ` · ${event.chord}` : event.lyric ? ` · ${event.lyric}` : ""}` : undefined }} onApply={onApplyLibrary} onMessage={onMessage} />
   </section>;
 }

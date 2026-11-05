@@ -11,18 +11,34 @@ import { assistanceStage, compareRoundContexts, evidenceLabel, shapeSignature } 
 import { buildNeckLadder, compareTransitionRatings, crossDayConsistency, GrowthCriteria, GrowthRound, namedSectionChunk, shapeFitsPosition, sharedFrettedPositions, transitionBreakdown } from "../../lib/trainerGrowth";
 import { previousComparableBenchmark, retentionComparison as compareRetention } from "../../lib/trainerEvidence";
 import { adaptTrainerPace } from "../../lib/trainerAdaptive";
+import { buildNamedTrainerSequence as buildNamedSequence, buildSurpriseTrainerSequence as buildSurpriseSequence, buildTrainerSequence as buildSequence, shuffleTrainerRoute, shiftedTrainerBeatIndex, summarizeTrainerFeedback as summarizeFeedback, trainerRoundComparisonDetail as roundComparisonDetail, trainerShareVisualBits as shareVisualBits } from "../../lib/trainerRoundQuality";
+import { buildTrainerHistoryView, matchedExperimentRoute, readTrainerExperimentArm, type ExperimentArm } from "../../lib/trainerLearningReview";
 import { cleanRatingInterval, readFingeringChoices, writeFingeringChoice, buildWeeklyPlansFromRounds, type FingeringChoice } from "../../lib/trainerFeatures";
-import { buildRecommendationSignals, buildScreenReaderAnnouncement, parseChartIssues, recommendationReason, type ChartIssueReport, useTrainerAccessibility } from "../../lib/trainerLocalData";
-import TrainerEnhancementPanel from "../../components/TrainerEnhancementPanel";
-import { countDistinctSupportedShapes, trainerChoice } from "../../lib/trainerEnhancements";
+import { buildRecommendationSignals, buildScreenReaderAnnouncement, parseChartIssues, recommendationReason, type ChartIssueReport, useTrainerAccessibility, useTrainerDisplayPreferences } from "../../lib/trainerLocalData";
+import { findReliableTrainerPace } from "../../lib/trainerReliablePace";
+import { combineTrainerConfidence } from "../../lib/trainerConfidence";
+import { buildFocusedTrainerSpan, isTrainerDiagnosticTag, normalizeTrainerDiagnosticTags, type TrainerDiagnosticTag } from "../../lib/trainerDiagnosticTags";
+import { normalizeTrainerTransitionExclusions } from "../../lib/trainerTransitionExclusions";
+import { DAY_LABELS, FAMILY_LABELS, GENRE_PACKS, INTENSITY_PRESETS, MILESTONE_LABELS, MISTAKE_LABELS, PROGRESSIONS, RATING_LABEL, RATING_SCORE, REFERENCE_WAVEFORM, SESSION_INTENT_RECOMMENDATIONS, SPEED_LADDER, STRUMMING_PROMPTS, TICK_MS, TUNINGS } from "../../lib/trainerCatalogs";
+import TrainerPrintablePracticeSheet from "../../components/TrainerPrintablePracticeSheet";
+import { countDistinctSupportedShapes, prioritizeRetentionQueue, trainerChoice, trainerOnboardingStep, trainerStatusText, updateRetentionQueue, type RetentionQueueAction } from "../../lib/trainerEnhancements";
 const DeferredDetails = dynamic(() => import("../../components/DeferredDetails"), { ssr: false });
+const TrainerEnhancementPanel = dynamic(() => import("../../components/TrainerEnhancementPanel"));
+const LazyTrainerDisplayPreferences = dynamic(() => import("../../components/TrainerDisplayPreferences"), { ssr: false });
 const LazyTrainerEvidence = dynamic(() => import("../../components/TrainerEvidenceComparisons"), { ssr: false });
 const LazyMissTags = dynamic(() => import("../../components/TrainerSelfReportTools").then((m) => m.MissTagPicker), { ssr: false });
 const LazyTransitionProbe = dynamic(() => import("../../components/TrainerSelfReportTools").then((m) => m.TransitionProbe), { ssr: false });
 const LazyBenchmarkResult = dynamic(() => import("../../components/TrainerSelfReportTools").then((m) => m.BenchmarkResult), { ssr: false });
-const LazyRetentionResult = dynamic(() => import("../../components/TrainerSelfReportTools").then((m) => m.RetentionResult), { ssr: false });
 const LazyTrainerCompanionPanel = dynamic(() => import("../../components/TrainerCompanionPanel"), { ssr: false });
 const LazyTrainerDelayedRecall = dynamic(() => import("../../components/TrainerDelayedRecall"), { ssr: false });
+const LazyTrainerRatingControls = dynamic(() => import("../../components/TrainerRatingControls"), { ssr: false });
+const LazyTrainerRetentionQueue = dynamic(() => import("../../components/TrainerRetentionQueue"), { ssr: false });
+const LazyTrainerSequenceOptions = dynamic(() => import("../../components/TrainerSequenceOptions"), { ssr: false });
+const LazyTrainerMetronomeControls = dynamic(() => import("../../components/TrainerMetronomeControls"), { ssr: false });
+const LazyTrainerExperimentPanel = dynamic(() => import("../../components/TrainerExperimentPanel"), { ssr: false });
+const LazyTrainerRoundRecap = dynamic(() => import("../../components/TrainerRoundRecap"), { ssr: false });
+const LazyTrainerChartTransitionLaunch = dynamic(() => import("../../components/TrainerChartTransitionLaunch"), { ssr: false });
+const LazyTrainerTransitionMap = dynamic(() => import("../../components/TrainerTransitionMap"), { ssr: false });
 
 type TrainerStatus = "idle" | "preview" | "countIn" | "running" | "paused" | "complete";
 type FeedbackRating = "clean" | "missed" | "needsWork";
@@ -44,7 +60,7 @@ type MilestoneId = "firstCleanBarre" | "sevenDayStreak" | "songReady";
 type ChecklistKey = "tuning" | "capo" | "warmUp" | "songOrder" | "difficultTransition";
 type RehearsalSection = "verse" | "chorus" | "bridge" | "turnaround";
 type TransitionTension = "relaxed" | "tense";
-type MissTag = "late" | "muted" | "fingerMovement" | "tensionFatigue";
+type MissTag = TrainerDiagnosticTag;
 type RecoveryMethod = "rest" | "slowerPace" | "focusedDrill";
 type VoicingLock = "any" | "open" | "closed";
 type InstrumentProfile = "acoustic" | "electric" | "classical" | "reducedString";
@@ -134,9 +150,9 @@ type TrainerSetup = {
   landingCheckpoint: boolean;
 };
 type RoundClarityContext = { version: 1; shapeSignature: string; assistance: "off" | "stage1" | "stage2" | "legacy"; assistanceTrail: string; challenge: ChallengeMode; diagram: "full" | "light"; diagramVisibility: "visible" | "minimal"; preview: boolean; landing: boolean; warmUp: boolean; adaptive: boolean; adaptivePace: string; rhythm: boolean; bpm: number | null; tuning: string; capo: number; instrumentProfile?: string; position?: string; setupKnown?: boolean };
-type CompletedRound = GrowthRound & { id: string; date: string; drill: string; song: string; pace: Pace; note: string; sequence: string[]; ratings: { clean: number; missed: number; needsWork: number }; sessionId?: string; effort?: EffortRating | null; freshCount?: number | null; repeatCount?: number | null; freshClean?: number | null; repeatClean?: number | null; ratedCoverage?: number; tensionChecks?: Record<number, TransitionTension>; missTags?: Record<number, MissTag[]>; retentionSourceId?: string; retentionIntervalDays?: 1 | 7; clarity?: RoundClarityContext; setupSnapshot?: TrainerSetup };
-type RetentionEntry = { id: string; due: string; label: string; setup: TrainerSetup; sourceId?: string; intervalDays?: 1 | 7; sequence?: string[]; shapeIds?: string[]; pace?: number };
-type InterruptedRound = { sequence: string[]; shapeIds?: string[]; currentIndex: number; feedback: Record<number, FeedbackRating>; secondsLeft: number; remainingMs: number; elapsedSeconds: number; config: RoundConfig; setup: TrainerSetup; roundId: string; savedAt: number; pausedFrom: "countIn" | "running"; countInBeat: number; exposureTransitions?: string[]; exposureRecovered?: number[]; exposureKinds?: Record<number, "fresh" | "repeat">; freshCount?: number; repeatCount?: number; freshClean?: number; repeatClean?: number; effort?: EffortRating | null; placementConfirmed?: boolean };
+type CompletedRound = GrowthRound & { id: string; date: string; drill: string; song: string; pace: Pace; note: string; sequence: string[]; ratings: { clean: number; missed: number; needsWork: number }; sessionId?: string; effort?: EffortRating | null; freshCount?: number | null; repeatCount?: number | null; freshClean?: number | null; repeatClean?: number | null; ratedCoverage?: number; skippedIndices?: number[]; experimentArm?: "A" | "B"; tensionChecks?: Record<number, TransitionTension>; missTags?: Record<number, MissTag[]>; retentionSourceId?: string; retentionIntervalDays?: 1 | 7; clarity?: RoundClarityContext; setupSnapshot?: TrainerSetup };
+type RetentionEntry = { id: string; due: string; label: string; setup: TrainerSetup; sourceId?: string; intervalDays?: 1 | 7; sequence?: string[]; shapeIds?: string[]; pace?: number; pinned?: boolean };
+type InterruptedRound = { sequence: string[]; shapeIds?: string[]; currentIndex: number; feedback: Record<number, FeedbackRating>; skippedIndices?: number[]; experimentArm?: "A" | "B"; secondsLeft: number; remainingMs: number; elapsedSeconds: number; config: RoundConfig; setup: TrainerSetup; roundId: string; savedAt: number; pausedFrom: "countIn" | "running"; countInBeat: number; exposureTransitions?: string[]; exposureRecovered?: number[]; exposureKinds?: Record<number, "fresh" | "repeat">; freshCount?: number; repeatCount?: number; freshClean?: number; repeatClean?: number; effort?: EffortRating | null; placementConfirmed?: boolean };
 type UndoSnapshot = {
   persistence: TrainerPersistence;
   feedback: Record<number, FeedbackRating>;
@@ -211,6 +227,7 @@ type TrainerPersistence = {
   onboardingComplete: boolean;
   favorites: FavoriteSetup[];
   shapeExclusions: ShapeExclusion[];
+  ignoredTransitions: string[];
   roundEvidence: RoundEvidence[];
   timeline: TimelineEvent[];
   trainerSessionId: string;
@@ -272,6 +289,7 @@ const DEFAULT_PERSISTENCE: TrainerPersistence = {
   onboardingComplete: false,
   favorites: [],
   shapeExclusions: [],
+  ignoredTransitions: [],
   roundEvidence: [],
   timeline: [],
   trainerSessionId: "",
@@ -283,16 +301,13 @@ const LazySectionDrillControls=dynamic(()=>import("../../components/TrainerOptio
 const LazyPositionQuizCard=dynamic(()=>import("../../components/TrainerOptionalTools").then(m=>m.PositionQuizCard),{ssr:false})
 const LazyHistoryPanel=dynamic(()=>import("../../components/TrainerOptionalTools").then(m=>m.HistoryPanel),{ssr:false})
 const LazyTransitionTensionCheck=dynamic(()=>import("../../components/TrainerOptionalTools").then(m=>m.TransitionTensionCheck),{ssr:false})
-const LazySectionCheckpoint=dynamic(()=>import("../../components/TrainerOptionalTools").then(m=>m.SectionCheckpoint),{ssr:false})
 const LazyVoicePromptToggle=dynamic(()=>import("../../components/TrainerOptionalTools").then(m=>m.VoicePromptToggle),{ssr:false})
-const LazyTensionSummary=dynamic(()=>import("../../components/TrainerOptionalTools").then(m=>m.TensionSummary),{ssr:false})
 const LazySectionPreviewCheckpoint=dynamic(()=>import("../../components/TrainerOptionalTools").then(m=>m.SectionPreviewCheckpoint),{ssr:false})
 const LazyConfidenceControl=dynamic(()=>import("../../components/TrainerGrowthTools").then(m=>m.ConfidenceControl),{ssr:false})
 const LazyTransitionCriteria=dynamic(()=>import("../../components/TrainerGrowthTools").then(m=>m.TransitionCriteria),{ssr:false})
 const LazySetRevisionControl=dynamic(()=>import("../../components/TrainerGrowthTools").then(m=>m.SetRevisionControl),{ssr:false})
 const LazyIssueFocus=dynamic(()=>import("../../components/TrainerGrowthTools").then(m=>m.IssueFocus),{ssr:false})
 const LazyFingerPlacementGuide=dynamic(()=>import("../../components/TrainerGrowthTools").then(m=>m.FingerPlacementGuide),{ssr:false})
-const LazyRoundGrowthRecap=dynamic(()=>import("../../components/TrainerGrowthTools").then(m=>m.RoundGrowthRecap),{ssr:false})
 const LazyRecommendationEvidence=dynamic(()=>import("../../components/TrainerSummaryCards").then(m=>m.RecommendationEvidence),{ssr:false})
 const LazyStartHereCard=dynamic(()=>import("../../components/TrainerSummaryCards").then(m=>m.StartHereCard),{ssr:false})
 const LazyPracticeEvidenceStrip=dynamic(()=>import("../../components/TrainerSummaryCards").then(m=>m.PracticeEvidenceStrip),{ssr:false})
@@ -300,11 +315,9 @@ const LazyChordInputCheck=dynamic(()=>import("../../components/TrainerChordInput
 const LazyFingeringPreferencePanel=dynamic(()=>import("../../components/TrainerPracticePlanPanels").then(m=>m.FingeringPreferencePanel),{ssr:false})
 const LazyWeeklyPlanPanel=dynamic(()=>import("../../components/TrainerPracticePlanPanels").then(m=>m.WeeklyPlanPanel),{ssr:false})
 const LazyPerformanceConfidenceCard=dynamic(()=>import("../../components/TrainerPracticePlanPanels").then(m=>m.PerformanceConfidenceCard),{ssr:false})
-const LazyFingeringRouteSummary=dynamic(()=>import("../../components/TrainerPracticePlanPanels").then(m=>m.FingeringRouteSummary),{ssr:false})
 const LazyTrainerRoundPreview=dynamic(()=>import("../../components/TrainerRoundPreview"),{ssr:false})
 const IssueReporter=dynamic(()=>import("../../components/TrainerChartIssueReporter"))
 const StorageControls=dynamic(()=>import("../../components/TrainerStorageControls"))
-const AccessControls=dynamic(()=>import("../../components/TrainerAccessibilityControls"))
 const LazyTrainerLatencyEstimate=dynamic(()=>import("../../components/TrainerLatencyEstimate"),{ssr:false})
 
 const INSTRUMENT_PROFILES: Record<InstrumentProfile, { label: string; detail: string; strings: number }> = {
@@ -320,13 +333,6 @@ const CURRICULA: Record<CurriculumId, { label: string; steps: string[]; preset: 
   barreReady: { label: "Barre foundation", steps: ["Relaxed index placement", "Partial barre", "Barre transitions"], preset: { drill: "barre", pace: 6, length: 5 } },
   performanceReady: { label: "Performance ready", steps: ["Targeted weak changes", "Song-section run", "No-prompt graduation"], preset: { drill: "song", pace: 3, length: 20 } }
 };
-const INTENSITY_PRESETS = {
-  1: { label: "Gentle", pace: 8, length: 5, feedback: "Pause and notice one comfortable movement." },
-  2: { label: "Steady", pace: 6, length: 5, feedback: "Rate each change when you are ready." },
-  3: { label: "Focused", pace: 4, length: 10, feedback: "Rate every change to sharpen the next round." },
-  4: { label: "Challenging", pace: 3, length: 20, feedback: "Use quick, honest ratings without overcorrecting." },
-  5: { label: "Performance", pace: 2, length: 20, feedback: "Keep moving; recover after the phrase, not inside it." }
-} as const;
 const CHECKLIST_LABELS: Record<ChecklistKey, string> = {
   tuning: "Tuning checked",
   capo: "Capo position confirmed",
@@ -339,68 +345,8 @@ const RECOVERY_LABELS: Record<RecoveryMethod, string> = {
   slowerPace: "Slower pace",
   focusedDrill: "Focused drill"
 };
-const TUNINGS: Record<Exclude<TuningId, "custom">, { label: string; notes: string[] }> = {
-  standard: { label: "Standard · E A D G B E", notes: ["E2", "A2", "D3", "G3", "B3", "E4"] },
-  dropD: { label: "Drop D · D A D G B E", notes: ["D2", "A2", "D3", "G3", "B3", "E4"] },
-  dadgad: { label: "DADGAD · D A D G A D", notes: ["D2", "A2", "D3", "G3", "A3", "D4"] },
-  openG: { label: "Open G · D G D G B D", notes: ["D2", "G2", "D3", "G3", "B3", "D4"] }
-};
-const SESSION_INTENT_RECOMMENDATIONS: Record<SessionIntent, string> = {
-  rehearsal: "Use rehearsal count-in, stage mode, and a familiar song set before adding speed.",
-  song: "Import the song, isolate its weakest transition, then finish with one full progression.",
-  barre: "Start with the relaxation motion, keep the thumb light, and stop before fatigue changes your form."
-};
-const MILESTONE_LABELS: Record<MilestoneId, { title: string; detail: string }> = {
-  firstCleanBarre: { title: "First clean barre round", detail: "A fully clean round containing a barre shape." },
-  sevenDayStreak: { title: "Seven-day practice streak", detail: "Seven consecutive local practice dates." },
-  songReady: { title: "First song ready", detail: "Every item on the song-readiness checklist completed." }
-};
-const REFERENCE_WAVEFORM = [28, 52, 36, 74, 46, 88, 42, 66, 34, 82, 48, 92, 44, 70, 30, 62, 38, 78, 50, 86, 40, 68, 32, 76];
-const SPEED_LADDER = [8, 6, 5, 4, 3, 2] as const;
 const CAPTURE_DURATION_MS = 45_000;
 const CAPTURE_SIZE_LIMIT = 8_000_000;
-const MISTAKE_LABELS: Record<MistakePattern, string> = {
-  late: "Late changes",
-  muted: "Unintended muted strings",
-  barreFatigue: "Barre-hand fatigue",
-  tension: "Hand or shoulder tension"
-};
-const GENRE_PACKS: Record<GenrePackId, { label: string; names: string[]; strum: StrummingPrompt }> = {
-  acousticPop: { label: "Acoustic pop", names: ["G", "D", "Em", "C"], strum: "island" },
-  blues: { label: "Blues rhythm", names: ["A7", "D7", "E7", "A", "D", "E"], strum: "shuffle" },
-  rock: { label: "Rock power chords", names: ["E5", "G5", "A5", "C5", "D5"], strum: "down" },
-  jazz: { label: "Jazz comping", names: ["Dm7", "G7", "Cmaj7", "Am7", "D", "G", "C"], strum: "downUp" },
-  worship: { label: "Worship", names: ["G", "D", "Em", "C", "A", "E", "F#m"], strum: "island" }
-};
-const RATING_SCORE: Record<FeedbackRating, number> = { clean: 1, needsWork: 0.45, missed: 0 };
-const RATING_LABEL: Record<FeedbackRating, string> = {
-  clean: "Clean",
-  missed: "Missed",
-  needsWork: "Needs work"
-};
-const TICK_MS = 120;
-const DAY_LABELS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const FAMILY_LABELS: Record<ChordFamily, string> = {
-  majorMinor: "Major / minor pairs",
-  seventh: "Seventh chords",
-  suspended: "Suspended chords",
-  power: "Power chords"
-};
-const STRUMMING_PROMPTS: Record<StrummingPrompt, string> = {
-  none: "No strumming prompt",
-  down: "↓  ↓  ↓  ↓",
-  downUp: "↓ ↑ ↓ ↑ ↓ ↑ ↓ ↑",
-  island: "↓  ↓↑  ↑↓↑",
-  shuffle: "↓ · ↑  ↓ · ↑"
-};
-const PROGRESSIONS: Record<ProgressionId, { label: string; roles: number[] }> = {
-  oneFiveSixFour: { label: "I–V–vi–IV", roles: [0, 1, 4, 2] },
-  blues: { label: "12-bar blues", roles: [0, 0, 0, 0, 2, 2, 0, 0, 1, 2, 0, 1] },
-  folk: { label: "Folk · I–IV–V–I", roles: [0, 2, 1, 0] },
-  pop: { label: "Pop · vi–IV–I–V", roles: [4, 2, 0, 1] },
-  jazz: { label: "Jazz · ii–V–I", roles: [3, 1, 0] }
-};
-
 function clampNumber(value: unknown, minimum: number, maximum: number, fallback: number) {
   return typeof value === "number" && Number.isFinite(value)
     ? Math.min(maximum, Math.max(minimum, value))
@@ -667,6 +613,7 @@ function parsePersistence(raw: string | null): TrainerPersistence {
       if (!entry || typeof entry !== "object") return [];
       const item = entry as Partial<CompletedRound>;
       if (typeof item.id !== "string" || typeof item.date !== "string" || typeof item.drill !== "string" || !Array.isArray(item.sequence)) return [];
+      const sequenceLength = item.sequence.length;
       const ratings = item.ratings && typeof item.ratings === "object" ? item.ratings as Partial<CompletedRound["ratings"]> : {};
       const nullableCount = (value: unknown) => value === null || value === undefined ? null : clampNumber(value, 0, 100, 0);
       const effort = ["comfortable", "working", "exhausting"].includes(String(item.effort)) ? item.effort as EffortRating : null;
@@ -708,8 +655,10 @@ function parsePersistence(raw: string | null): TrainerPersistence {
         freshClean: nullableCount(item.freshClean),
         repeatClean: nullableCount(item.repeatClean),
         ratedCoverage: clampNumber(item.ratedCoverage, 0, 100, 0),
+        skippedIndices: Array.isArray(item.skippedIndices) ? [...new Set(item.skippedIndices.filter((index): index is number => typeof index === "number" && Number.isInteger(index) && index >= 0 && index < sequenceLength))].slice(0, 40) : undefined,
+        experimentArm: item.experimentArm === "A" || item.experimentArm === "B" ? item.experimentArm : undefined,
         shapeIds: Array.isArray(item.shapeIds) ? item.shapeIds.slice(0, 40).filter((id): id is string => typeof id === "string").map((id) => id.slice(0, 100)) : undefined,
-        missTags: item.missTags && typeof item.missTags === "object" ? Object.fromEntries(Object.entries(item.missTags).slice(0, 40).flatMap(([index, values]) => { const i = Number(index); if (!Number.isInteger(i) || i < 0 || i > 39 || !Array.isArray(values)) return []; const tags = [...new Set(values.filter((tag): tag is MissTag => ["late", "muted", "fingerMovement", "tensionFatigue"].includes(String(tag))))].slice(0, 4); return tags.length ? [[i, tags]] : []; })) as Record<number, MissTag[]> : undefined,
+        missTags: item.missTags && typeof item.missTags === "object" ? Object.fromEntries(Object.entries(item.missTags).slice(0, 40).flatMap(([index, values]) => { const i = Number(index); if (!Number.isInteger(i) || i < 0 || i > 39 || !Array.isArray(values)) return []; const tags = normalizeTrainerDiagnosticTags(values.filter(isTrainerDiagnosticTag)); return tags.length ? [[i, tags]] : []; })) as Record<number, MissTag[]> : undefined,
         retentionSourceId: typeof item.retentionSourceId === "string" ? item.retentionSourceId.slice(0, 80) : undefined,
         retentionIntervalDays: item.retentionIntervalDays === 1 || item.retentionIntervalDays === 7 ? item.retentionIntervalDays : undefined,
         tensionChecks: item.tensionChecks && typeof item.tensionChecks === "object"
@@ -729,11 +678,12 @@ function parsePersistence(raw: string | null): TrainerPersistence {
     const draftSequence = draftNames.length >= 2 && draftNames.every((name) => typeof name === "string" && Boolean(CHORD_LOOKUP.get(name))) ? draftNames.map((name) => CHORD_LOOKUP.get(name as string)!.name) : [];
     const draftFeedback: Record<number, FeedbackRating> = {};
     if (draftSource?.feedback && typeof draftSource.feedback === "object") Object.entries(draftSource.feedback).slice(0, 40).forEach(([key, value]) => { const index = Number(key); if (Number.isInteger(index) && index >= 0 && index < draftSequence.length && ["clean", "missed", "needsWork"].includes(String(value))) draftFeedback[index] = value as FeedbackRating; });
+    const draftSkipped = Array.isArray(draftSource?.skippedIndices) ? [...new Set(draftSource.skippedIndices.filter((index): index is number => typeof index === "number" && Number.isInteger(index) && index >= 0 && index < draftSequence.length))].slice(0, 40) : [];
     const draftSetup = sanitizeTrainerSetup(draftSource?.setup, fallbackSetup) ?? fallbackSetup;
     const interruptedRound: InterruptedRound | null = draftSource && draftSequence.length >= 2 && draftSource.config && typeof draftSource.config === "object"
-      ? { sequence: draftSequence, shapeIds: draftShapeIds, currentIndex: Math.floor(clampNumber(draftSource.currentIndex, -1, draftSequence.length - 1, 0)), feedback: draftFeedback, secondsLeft: clampNumber(draftSource.secondsLeft, 0, 3600, 0), remainingMs: clampNumber(draftSource.remainingMs, 0, 3_600_000, 0), elapsedSeconds: clampNumber(draftSource.elapsedSeconds, 0, 86_400, 0), config: { length: draftSequence.length, pace: (draftSource.config as RoundConfig).pace === "manual" ? "manual" : clampNumber((draftSource.config as RoundConfig).pace, 2, 8, 3), drillLabel: typeof (draftSource.config as RoundConfig).drillLabel === "string" ? (draftSource.config as RoundConfig).drillLabel.slice(0, 80) : "Saved round", pacePlan: Array.isArray((draftSource.config as RoundConfig).pacePlan) ? (draftSource.config as RoundConfig).pacePlan.slice(0, 40).map((value) => clampNumber(value, 2, 8, 3)) : [] }, setup: draftSetup, roundId: typeof draftSource.roundId === "string" ? draftSource.roundId.slice(0, 80) : "saved-round", savedAt: clampNumber(draftSource.savedAt, 0, Date.now(), Date.now()), pausedFrom: draftSource.pausedFrom === "countIn" ? "countIn" : "running", countInBeat: Math.floor(clampNumber(draftSource.countInBeat, 1, 4, 3)), exposureTransitions: Array.isArray(draftSource.exposureTransitions) ? draftSource.exposureTransitions.slice(0, 100).filter((value): value is string => typeof value === "string").map((value) => value.slice(0, 100)) : undefined, exposureRecovered: Array.isArray(draftSource.exposureRecovered) ? draftSource.exposureRecovered.slice(0, 40).map((value) => Math.floor(clampNumber(value, 0, 39, 0))) : undefined, exposureKinds: draftSource.exposureKinds && typeof draftSource.exposureKinds === "object" ? Object.fromEntries(Object.entries(draftSource.exposureKinds).slice(0, 40).flatMap(([key, value]) => [value === "fresh" || value === "repeat" ? [key, value] : []])) as Record<number, "fresh" | "repeat"> : undefined, freshCount: clampNumber(draftSource.freshCount, 0, 100, 0), repeatCount: clampNumber(draftSource.repeatCount, 0, 100, 0), freshClean: clampNumber(draftSource.freshClean, 0, 100, 0), repeatClean: clampNumber(draftSource.repeatClean, 0, 100, 0), effort: draftSource.effort === "comfortable" || draftSource.effort === "working" || draftSource.effort === "exhausting" ? draftSource.effort : null, placementConfirmed: draftSource.placementConfirmed === true }
+      ? { sequence: draftSequence, shapeIds: draftShapeIds, currentIndex: Math.floor(clampNumber(draftSource.currentIndex, -1, draftSequence.length - 1, 0)), feedback: draftFeedback, skippedIndices: draftSkipped, experimentArm: draftSource.experimentArm === "A" || draftSource.experimentArm === "B" ? draftSource.experimentArm : undefined, secondsLeft: clampNumber(draftSource.secondsLeft, 0, 3600, 0), remainingMs: clampNumber(draftSource.remainingMs, 0, 3_600_000, 0), elapsedSeconds: clampNumber(draftSource.elapsedSeconds, 0, 86_400, 0), config: { length: draftSequence.length, pace: (draftSource.config as RoundConfig).pace === "manual" ? "manual" : clampNumber((draftSource.config as RoundConfig).pace, 2, 8, 3), drillLabel: typeof (draftSource.config as RoundConfig).drillLabel === "string" ? (draftSource.config as RoundConfig).drillLabel.slice(0, 80) : "Saved round", pacePlan: Array.isArray((draftSource.config as RoundConfig).pacePlan) ? (draftSource.config as RoundConfig).pacePlan.slice(0, 40).map((value) => clampNumber(value, 2, 8, 3)) : [] }, setup: draftSetup, roundId: typeof draftSource.roundId === "string" ? draftSource.roundId.slice(0, 80) : "saved-round", savedAt: clampNumber(draftSource.savedAt, 0, Date.now(), Date.now()), pausedFrom: draftSource.pausedFrom === "countIn" ? "countIn" : "running", countInBeat: Math.floor(clampNumber(draftSource.countInBeat, 1, 4, 3)), exposureTransitions: Array.isArray(draftSource.exposureTransitions) ? draftSource.exposureTransitions.slice(0, 100).filter((value): value is string => typeof value === "string").map((value) => value.slice(0, 100)) : undefined, exposureRecovered: Array.isArray(draftSource.exposureRecovered) ? draftSource.exposureRecovered.slice(0, 40).map((value) => Math.floor(clampNumber(value, 0, 39, 0))) : undefined, exposureKinds: draftSource.exposureKinds && typeof draftSource.exposureKinds === "object" ? Object.fromEntries(Object.entries(draftSource.exposureKinds).slice(0, 40).flatMap(([key, value]) => [value === "fresh" || value === "repeat" ? [key, value] : []])) as Record<number, "fresh" | "repeat"> : undefined, freshCount: clampNumber(draftSource.freshCount, 0, 100, 0), repeatCount: clampNumber(draftSource.repeatCount, 0, 100, 0), freshClean: clampNumber(draftSource.freshClean, 0, 100, 0), repeatClean: clampNumber(draftSource.repeatClean, 0, 100, 0), effort: draftSource.effort === "comfortable" || draftSource.effort === "working" || draftSource.effort === "exhausting" ? draftSource.effort : null, placementConfirmed: draftSource.placementConfirmed === true }
       : null;
-    const retentionQueue: RetentionEntry[] = Array.isArray(source.retentionQueue) ? source.retentionQueue.slice(0, 20).flatMap((entry) => {
+    const retentionQueue = prioritizeRetentionQueue(Array.isArray(source.retentionQueue) ? source.retentionQueue.slice(0, 99).flatMap((entry) => {
       if (!entry || typeof entry !== "object") return [];
       const item = entry as Partial<RetentionEntry>;
       if (typeof item.id !== "string" || typeof item.due !== "string" || typeof item.label !== "string" || !item.setup || typeof item.setup !== "object") return [];
@@ -742,8 +692,8 @@ function parsePersistence(raw: string | null): TrainerPersistence {
       if (!safeSetup) return [];
       const names = Array.isArray(item.sequence) ? item.sequence.slice(0, 40).filter((name): name is string => typeof name === "string").map((name) => name.slice(0, 24)) : undefined;
       const shapes = Array.isArray(item.shapeIds) ? item.shapeIds.slice(0, 40).filter((id): id is string => typeof id === "string").map((id) => id.slice(0, 100)) : undefined;
-      return [{ id: item.id.slice(0, 80), due: item.due.slice(0, 10), label: item.label.slice(0, 120), setup: safeSetup, sourceId: typeof item.sourceId === "string" ? item.sourceId.slice(0, 80) : undefined, intervalDays: item.intervalDays === 1 || item.intervalDays === 7 ? item.intervalDays : undefined, sequence: names, shapeIds: shapes, pace: typeof item.pace === "number" ? clampNumber(item.pace, 2, 8, 3) : undefined }];
-    }) : [];
+      return [{ id: item.id.slice(0, 80), due: item.due.slice(0, 10), label: item.label.slice(0, 120), setup: safeSetup, sourceId: typeof item.sourceId === "string" ? item.sourceId.slice(0, 80) : undefined, intervalDays: item.intervalDays === 1 || item.intervalDays === 7 ? item.intervalDays : undefined, sequence: names, shapeIds: shapes, pace: typeof item.pace === "number" ? clampNumber(item.pace, 2, 8, 3) : undefined, pinned: item.pinned === true }];
+    }) : []);
     const effortValues: EffortRating[] = ["comfortable", "working", "exhausting"];
     const shapeExclusions: ShapeExclusion[] = Array.isArray((source as { shapeExclusions?: unknown }).shapeExclusions)
       ? ((source as { shapeExclusions: unknown[] }).shapeExclusions).slice(0, 50).flatMap((entry) => {
@@ -752,6 +702,7 @@ function parsePersistence(raw: string | null): TrainerPersistence {
         if (typeof item.key !== "string" || typeof item.libraryId !== "string" || typeof item.harmony !== "string" || typeof item.label !== "string") return [];
         return [{ key: item.key.slice(0, 140), libraryId: item.libraryId.slice(0, 100), harmony: item.harmony.slice(0, 50), label: item.label.slice(0, 80), date: typeof item.date === "string" ? item.date.slice(0, 10) : localDateKey(), replacementId: typeof item.replacementId === "string" ? item.replacementId.slice(0, 100) : undefined }];
       }) : [];
+    const ignoredTransitions = normalizeTrainerTransitionExclusions(source.ignoredTransitions, CHORD_LOOKUP);
     const favorites: FavoriteSetup[] = Array.isArray((source as { favorites?: unknown }).favorites)
       ? ((source as { favorites: unknown[] }).favorites).slice(0, 2).flatMap((entry, index) => {
         if (!entry || typeof entry !== "object") return [];
@@ -779,7 +730,7 @@ function parsePersistence(raw: string | null): TrainerPersistence {
     const preferredSource = (source as { preferredShapes?: unknown }).preferredShapes;
     if (preferredSource && typeof preferredSource === "object") Object.entries(preferredSource).slice(0, 50).forEach(([key, value]) => { if (typeof value === "string" && key.length <= 80 && CHORD_ITEM_LOOKUP.has(value)) preferredShapes[key.slice(0, 80)] = value.slice(0, 100); });
     const benchmarkRoute = Array.isArray((source as { benchmarkRoute?: unknown }).benchmarkRoute) ? ((source as { benchmarkRoute: unknown[] }).benchmarkRoute).slice(0, 60).filter((id): id is string => typeof id === "string").map((id) => id.slice(0, 100)) : undefined;
-    return { version: 10, transitions, chords, stats, history, notes, rotation, reflections, realWorldGoal, mistakePatterns, readiness, sessions, performanceReflections, datedPracticeGoal, snapshots, speedLadder, milestones, performanceChecklist, rehearsalNotes, recoveryHistory, achievementSettings, mastery, recipes, instrumentProfile, cloudBackupConsent, lastSetup: setup, interruptedRound, completedRounds, retentionQueue, onboardingComplete: source.onboardingComplete === true, favorites, shapeExclusions, roundEvidence, timeline, chartIssues, trainerSessionId: typeof (source as { trainerSessionId?: unknown }).trainerSessionId === "string" ? (source as { trainerSessionId: string }).trainerSessionId.slice(0, 80) : "", preferredShapes, benchmarkRoute: benchmarkRoute?.length === 60 ? benchmarkRoute : undefined };
+    return { version: 10, transitions, chords, stats, history, notes, rotation, reflections, realWorldGoal, mistakePatterns, readiness, sessions, performanceReflections, datedPracticeGoal, snapshots, speedLadder, milestones, performanceChecklist, rehearsalNotes, recoveryHistory, achievementSettings, mastery, recipes, instrumentProfile, cloudBackupConsent, lastSetup: setup, interruptedRound, completedRounds, retentionQueue, onboardingComplete: source.onboardingComplete === true, favorites, shapeExclusions, ignoredTransitions, roundEvidence, timeline, chartIssues, trainerSessionId: typeof (source as { trainerSessionId?: unknown }).trainerSessionId === "string" ? (source as { trainerSessionId: string }).trainerSessionId.slice(0, 80) : "", preferredShapes, benchmarkRoute: benchmarkRoute?.length === 60 ? benchmarkRoute : undefined };
   } catch {
     return DEFAULT_PERSISTENCE;
   }
@@ -960,92 +911,9 @@ function transitionKey(previous: Chord | null, current: Chord) {
   return `${previous?.name ?? "Start"} → ${current.name}`;
 }
 
-function weightedChoice(chords: Chord[], previous: Chord, records: Record<string, TransitionRecord>) {
-  const candidates = chords.filter((chord) => chord.name !== previous.name);
-  const pool = candidates.length ? candidates : chords;
-  const weighted = pool.map((chord) => {
-    const record = records[transitionKey(previous, chord)];
-    if (!record) return { chord, weight: 1.5 };
-    const attempts = record.clean + record.missed + record.needsWork;
-    const difficulty = attempts ? (record.missed * 1.25 + record.needsWork * 0.7) / attempts : 0.5;
-    return { chord, weight: Math.max(0.35, 0.55 + difficulty * 4 + (1 - record.score)) };
-  });
-  const total = weighted.reduce((sum, item) => sum + item.weight, 0);
-  let target = Math.random() * total;
-  for (const item of weighted) {
-    target -= item.weight;
-    if (target <= 0) return item.chord;
-  }
-  return weighted[weighted.length - 1].chord;
-}
-
-function buildSequence(
-  chords: Chord[],
-  length: number,
-  records: Record<string, TransitionRecord>,
-  pair: [Chord, Chord] | null
-) {
-  if (pair) return Array.from({ length }, (_, index) => pair[index % 2]);
-  if (!chords.length) return [];
-  const sequence = [chords[Math.floor(Math.random() * chords.length)]];
-  while (sequence.length < length) {
-    sequence.push(weightedChoice(chords, sequence[sequence.length - 1], records));
-  }
-  return sequence;
-}
-
-function summarizeFeedback(feedback: Record<number, FeedbackRating>) {
-  return Object.values(feedback).reduce(
-    (summary, rating) => ({ ...summary, [rating]: summary[rating] + 1 }),
-    { clean: 0, missed: 0, needsWork: 0 }
-  );
-}
-
-function roundComparisonDetail(round: CompletedRound) {
-  const effort = round.effort ? `effort ${round.effort}` : "effort not reported";
-  if (round.freshCount === null || round.freshCount === undefined || round.repeatCount === null || round.repeatCount === undefined) return `${effort} · fresh/repeat unknown`;
-  return `${effort} · fresh ${round.freshClean ?? "unknown"}/${round.freshCount} clean · repeat ${round.repeatClean ?? "unknown"}/${round.repeatCount} clean`;
-}
-
-function buildNamedSequence(chords: Chord[], names: string[], length: number) {
-  const available = new Map(chords.map((chord) => [chord.name, chord]));
-  const pack = names.flatMap((name) => available.get(name) ? [available.get(name)!] : []);
-  const usable = Array.from(new Map(pack.map((chord) => [chord.name, chord])).values());
-  if (usable.length < 2) return null;
-  return Array.from({ length }, (_, index) => usable[index % usable.length]);
-}
-
-function buildSurpriseSequence(chords: Chord[], length: number, records: Record<string, TransitionRecord>) {
-  if (!chords.length) return [];
-  const ranked = Object.entries(records)
-    .filter(([key]) => !key.startsWith("Start "))
-    .sort(([, left], [, right]) => left.score - right.score);
-  const weakNames = ranked.slice(0, 4).flatMap(([key]) => key.split(" → "));
-  const familiarNames = ranked.slice(-4).flatMap(([key]) => key.split(" → "));
-  const selected = [...familiarNames, ...weakNames]
-    .flatMap((name) => chords.find((chord) => chord.name === name) ?? [])
-    .filter((chord, index, list) => list.findIndex((item) => item.name === chord.name) === index);
-  const pool = selected.length >= 2 ? selected : chords;
-  return buildSequence(pool, length, records, null);
-}
-
-function shareVisualBits(value: string) {
-  let seed = 2166136261;
-  for (let index = 0; index < value.length; index += 1) seed = Math.imul(seed ^ value.charCodeAt(index), 16777619) >>> 0;
-  return Array.from({ length: 21 }, (_, row) => Array.from({ length: 21 }, (_, column) => {
-    const inFinder = (row < 7 && column < 7) || (row < 7 && column > 13) || (row > 13 && column < 7);
-    if (inFinder) {
-      const localRow = row < 7 ? row : row - 14;
-      const localColumn = column < 7 ? column : column - 14;
-      return localRow === 0 || localRow === 6 || localColumn === 0 || localColumn === 6 || (localRow >= 2 && localRow <= 4 && localColumn >= 2 && localColumn <= 4);
-    }
-    seed = Math.imul(seed ^ (row * 31 + column), 2246822519) >>> 0;
-    return (seed & 3) === 0;
-  }));
-}
-
 export default function TrainerPage() {
   const { formatDate, formatPercent, formatNumber, t } = useLocale();
+  const { largeDiagrams, setLargeDiagrams, displayPreference, setDisplayPreference, displayHandedness, setDisplayHandedness, textScale, setTextScale, diagramVisibility, setDiagramVisibility, simpleWorkspace, setSimpleWorkspace, feedbackDensity, setFeedbackDensity, recapDetail, setRecapDetail, hydrated: displayPrefsHydrated } = useTrainerDisplayPreferences();
   const [status, setStatus] = useState<TrainerStatus>("idle");
   const [levelIndex, setLevelIndex] = useState(0);
   const [roundLength, setRoundLength] = useState(10);
@@ -1062,16 +930,20 @@ export default function TrainerPage() {
   const [songSetId, setSongSetId] = useState("");
   const [songImportMessage, setSongImportMessage] = useState("Import saved local songs when you need them.");
   const [previewEnabled, setPreviewEnabled] = useState(false);
+  const [chartLaunchRequested, setChartLaunchRequested] = useState(false);
   const [previewAudioCue, setPreviewAudioCue] = useState(false);
   const [voicePrompts, setVoicePrompts] = useState(false);
   const [voicePromptSupportKnown, setVoicePromptSupportKnown] = useState(false);
   const [voicePromptSupported, setVoicePromptSupported] = useState(false);
   const [adaptivePacing, setAdaptivePacing] = useState(false);
   const [adaptivePreference, setAdaptivePreference] = useState<"comfort" | "challenge">("comfort");
+  const [sequenceVariation, setSequenceVariation] = useState(false);
+  const [balanceTransitions, setBalanceTransitions] = useState(false);
+  const [transitionRepeatLimit, setTransitionRepeatLimit] = useState(2);
   useEffect(() => { try { const preference = window.localStorage.getItem("chord-hero.trainer.adaptive-preference.v1"); if (preference === "comfort" || preference === "challenge") setAdaptivePreference(preference); } catch {} }, []);
+  useEffect(() => { if (new URLSearchParams(window.location.search).has("trainerFrom")) setChartLaunchRequested(true); }, []);
   useEffect(() => { try { window.localStorage.setItem("chord-hero.trainer.adaptive-preference.v1", adaptivePreference); } catch {} }, [adaptivePreference]);
   const [warmUp, setWarmUp] = useState(false);
-  const [largeDiagrams, setLargeDiagrams] = useState(false);
   const [handedness, setHandedness] = useState<Handedness>("right");
   const [challengeMode, setChallengeMode] = useState<ChallengeMode>("standard");
   const [recallRevealed, setRecallRevealed] = useState(false);
@@ -1113,6 +985,7 @@ export default function TrainerPage() {
   const [countInBeat, setCountInBeat] = useState<number>(3);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [feedback, setFeedback] = useState<Record<number, FeedbackRating>>({});
+  const [skippedIndices, setSkippedIndices] = useState<number[]>([]);
   const [missTags, setMissTags] = useState<Record<number, MissTag[]>>({});
   const [selectedHistoryIndex, setSelectedHistoryIndex] = useState<number | null>(null);
   const [persistence, setPersistence] = useState<TrainerPersistence>(DEFAULT_PERSISTENCE);
@@ -1199,22 +1072,16 @@ export default function TrainerPage() {
   const [performanceLostTime, setPerformanceLostTime] = useState("");
   const [performanceRevisit, setPerformanceRevisit] = useState("");
   const [warmUpTemplate, setWarmUpTemplate] = useState<InstrumentProfile>("acoustic");
-  const [displayPreference, setDisplayPreference] = useState<"full" | "light">("full");
-  const [displayHandedness, setDisplayHandedness] = useState<Handedness>("right");
-  const [textScale, setTextScale] = useState<"normal" | "large">("normal");
-  const [diagramVisibility, setDiagramVisibility] = useState<"visible" | "minimal">("visible");
   const [setupHydrationReady, setSetupHydrationReady] = useState(false);
-  const [simpleWorkspace, setSimpleWorkspace] = useState(true);
   const [assistanceEnabled, setAssistanceEnabled] = useState(false);
   const [assistanceRevealed, setAssistanceRevealed] = useState(false);
   const [reviewMode, setReviewMode] = useState<"closed" | "setup" | "paused">("closed");
   const [finishEarly, setFinishEarly] = useState(false);
   const [comparisonMessage, setComparisonMessage] = useState("");
   const [nextPracticeSaved, setNextPracticeSaved] = useState(false);
-  const [displayPrefsHydrated, setDisplayPrefsHydrated] = useState(false);
   const [historySearch, setHistorySearch] = useState("");
   const [historyDrillFilter, setHistoryDrillFilter] = useState("all");
-  const [historyResultFilter, setHistoryResultFilter] = useState<"all" | "clean" | "flagged">("all");
+  const [historyResultFilter, setHistoryResultFilter] = useState<"all" | "clean" | "flagged" | "incomplete">("all");
   const [transferPair, setTransferPair] = useState<[string, string] | null>(null);
   const [effortRating, setEffortRating] = useState<EffortRating | null>(null);
   const [neckLock, setNeckLock] = useState<NeckPositionLock>("off");
@@ -1240,12 +1107,16 @@ export default function TrainerPage() {
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const transitionTimerRef = useRef<number | null>(null);
+  const earlyClickTimerRef = useRef<number | null>(null);
+  const earlyClickIndexRef = useRef(-1);
   const deadlineRef = useRef(0);
   const resumeRemainingRef = useRef<number | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const persistenceRef = useRef(DEFAULT_PERSISTENCE);
   const persistenceLoadedRef = useRef(false);
   const feedbackRef = useRef<Record<number, FeedbackRating>>({});
+  const skippedIndicesRef = useRef<number[]>([]);
+  const roundExperimentArmRef = useRef<ExperimentArm>("off");
   const retentionSourceRef = useRef<{ id: string; days: 1 | 7 } | null>(null);
   const ratedIndicesRef = useRef(new Set<number>());
   const roundFinishedRef = useRef(false);
@@ -1261,7 +1132,7 @@ export default function TrainerPage() {
   const exposureRef = useRef<{ transitions: Set<string>; recovered: Set<number>; kinds: Record<number, "fresh" | "repeat">; fresh: number; repeat: number; freshClean: number; repeatClean: number }>({ transitions: new Set(), recovered: new Set(), kinds: {}, fresh: 0, repeat: 0, freshClean: 0, repeatClean: 0 });
   const effortRef = useRef<EffortRating | null>(null);
   const roundIdRef = useRef("");
-  const metronomeRef = useRef({ on: true, subdivision: "change" as Subdivision, volume: 0.25 });
+  const metronomeRef = useRef({ on: true, subdivision: "change" as Subdivision, volume: 0.25, offsetMs: 0 });
   const rhythmRef = useRef({ aware: false, bpm: 60, changeBeat: 1, groove: false });
   const challengeFileRef = useRef<HTMLInputElement | null>(null);
   const offlinePackFileRef = useRef<HTMLInputElement | null>(null);
@@ -1286,8 +1157,8 @@ export default function TrainerPage() {
   const setupSignatureRef = useRef("");
   const setupHydratedRef = useRef(false);
   const saveInterruptedRoundRef = useRef<() => void>(() => undefined);
-  const displayPrefsRef = useRef(false);
   const assistanceTrailRef = useRef<string[]>([]);
+  const fullRouteReturnRef = useRef<{ sequence: Chord[]; setup: TrainerSetup } | null>(null);
   const voicePromptRef = useRef<SpeechSynthesis | null>(null);
   const cancelTransitionPreview = useCallback(() => {
     if (transitionTimerRef.current !== null) {
@@ -1314,11 +1185,13 @@ export default function TrainerPage() {
     : chordNames.find((name) => name !== effectiveKeepFrom) ?? effectiveKeepFrom;
   const currentChord = currentIndex >= 0 ? sequence[currentIndex] ?? null : null;
   const previousChord = currentIndex > 0 ? sequence[currentIndex - 1] : null;
-  const nextChord = currentIndex >= 0 ? sequence[currentIndex + 1] ?? null : sequence[0] ?? null;
+  const coldTransferRound = roundConfig.drillLabel.startsWith("Cold transfer");
+  const nextChord = currentIndex >= 0 ? coldTransferRound ? null : sequence[currentIndex + 1] ?? null : sequence[0] ?? null;
   const history = currentIndex >= 0 ? sequence.slice(0, currentIndex + 1) : [];
   const selectedChord = selectedHistoryIndex === null ? null : sequence[selectedHistoryIndex] ?? null;
   const settingsLocked = status !== "idle";
   const excludedShapeKeys = useMemo(() => new Set(persistence.shapeExclusions.map((item) => item.key)), [persistence.shapeExclusions]);
+  const ignoredTransitionKeys = useMemo(() => new Set(persistence.ignoredTransitions), [persistence.ignoredTransitions]);
   const availableLevelChords = useMemo(() => constrainedLevelChords(activeLevel.chords, excludedShapeKeys, persistence.preferredShapes, neckLock, customNeckMin, customNeckMax), [activeLevel.chords, customNeckMax, customNeckMin, excludedShapeKeys, neckLock, persistence.preferredShapes]);
   const currentSetup = useMemo<TrainerSetup>(() => ({
     level: levelIndex, drill: drillMode, pairFrom: effectivePairFrom, pairTo: effectivePairTo, keepFrom: effectiveKeepFrom, keepTo: effectiveKeepTo, progression: progressionId,
@@ -1349,6 +1222,7 @@ export default function TrainerPage() {
   const assistanceCleanStreak = useMemo(() => Object.entries(feedback).sort(([left], [right]) => Number(left) - Number(right)).reduce((streak, [, rating]) => rating === "clean" ? streak + 1 : 0, 0), [feedback]);
   const assistanceLevel = assistanceStage(assistanceCleanStreak, 0, assistanceEnabled && !assistanceRevealed);
   const targetGuideVisible = !(challengeMode === "recall" && !recallRevealed);
+  const threeDViewActive = threeDHandVisible && challengeMode === "standard" && assistanceLevel === 0 && targetGuideVisible;
   useEffect(() => {
     if (!["countIn", "running", "paused"].includes(status)) return;
     const token = `${currentIndex}:${assistanceEnabled ? "on" : "off"}:${assistanceRevealed ? "revealed" : "auto"}:${assistanceLevel}:${displayPreference}:${diagramVisibility}`;
@@ -1356,18 +1230,12 @@ export default function TrainerPage() {
     assistanceTrailRef.current = [...assistanceTrailRef.current, token].slice(-80);
   }, [assistanceEnabled, assistanceLevel, assistanceRevealed, currentIndex, diagramVisibility, displayPreference, status]);
   const showUpcomingDiagram = assistanceLevel < 1;
-  const showCurrentDiagram = assistanceLevel < 2;
-  const completedHistory = useMemo(() => {
-    const query = historySearch.trim().toLowerCase();
-    return persistence.completedRounds.filter((round) => {
-      const result = round.ratings.missed > 0 || round.ratings.needsWork > 0 ? "flagged" : "clean";
-      const matchesQuery = !query || [round.drill, round.song, round.note, round.pace === "manual" ? "manual" : `${round.pace}s`, ...round.sequence, ...round.sequence.slice(0, -1).map((name, index) => `${name} → ${round.sequence[index + 1]}`)].some((field) => field.toLowerCase().includes(query));
-      return matchesQuery && (historyDrillFilter === "all" || round.drill === historyDrillFilter) && (historyResultFilter === "all" || result === historyResultFilter);
-    });
-  }, [historyDrillFilter, historyResultFilter, historySearch, persistence.completedRounds]);
-  const historyDrillOptions = useMemo(() => Array.from(new Set(persistence.completedRounds.map((round) => round.drill))).slice(0, 20), [persistence.completedRounds]);
-  const dueRetention = useMemo(() => persistence.retentionQueue.filter((item) => item.due <= localDateKey()), [persistence.retentionQueue]);
-  const retentionResult = useMemo(() => compareRetention(persistence.completedRounds), [persistence.completedRounds]);
+  const showCurrentDiagram = assistanceLevel < 2 && !threeDViewActive;
+  const historyView = useMemo(() => buildTrainerHistoryView(persistence.completedRounds, historySearch, historyDrillFilter, historyResultFilter), [historyDrillFilter, historyResultFilter, historySearch, persistence.completedRounds]);
+  const routineRounds = historyView.routine;
+  const completedHistory = historyView.filtered;
+  const historyDrillOptions = historyView.drills;
+  const retentionResult = useMemo(() => compareRetention(routineRounds), [routineRounds]);
   const selectedSongSet = songSets.find((set) => set.id === songSetId) ?? songSets[0] ?? null;
   const displayLadderSteps = useMemo(() => buildNeckLadder(buildProgression(CHORD_LIBRARY.map((item) => item.chord), progressionId, 4), CHORD_LIBRARY, sameHarmony), [progressionId]);
   const threeDGuideChord = currentChord
@@ -1397,10 +1265,10 @@ export default function TrainerPage() {
   }, [activeLevel.chords, effectiveKeepFrom, effectiveKeepTo]);
   const transitionMap = useMemo(() => {
     const grouped: Record<TransitionBand, Array<[string, TransitionRecord]>> = { strong: [], improving: [], weak: [] };
-    Object.entries(persistence.transitions).filter(([key]) => !key.startsWith("Start ")).slice(-120).forEach((entry) => grouped[transitionBand(entry[1])].push(entry));
+    Object.entries(persistence.transitions).filter(([key]) => !key.startsWith("Start ") && !ignoredTransitionKeys.has(key)).slice(-120).forEach((entry) => grouped[transitionBand(entry[1])].push(entry));
     (Object.keys(grouped) as TransitionBand[]).forEach((band) => grouped[band].sort(([, left], [, right]) => right.score - left.score).splice(12));
     return grouped;
-  }, [persistence.transitions]);
+  }, [ignoredTransitionKeys, persistence.transitions]);
   const levelWeakPair = useMemo<[string, string] | null>(() => {
     const pair = transitionMap.weak.map(([key]) => key.split(" → ")).find(([from, to]) => Boolean(from && to && activeLevel.chords.some((chord) => chord.name === from) && activeLevel.chords.some((chord) => chord.name === to)));
     return pair?.length === 2 ? [pair[0], pair[1]] : null;
@@ -1426,13 +1294,14 @@ export default function TrainerPage() {
     ? CHORD_LIBRARY.find((item) => item.chord.name === currentChord.name)?.nearbyAlternatives.find((item) => item.type === "capo") ?? null
     : null;
   const replayKeys = Object.entries(persistence.transitions)
-    .filter(([key, record]) => !key.startsWith("Start ") && transitionBand(record) !== "strong")
+    .filter(([key, record]) => !key.startsWith("Start ") && !ignoredTransitionKeys.has(key) && transitionBand(record) !== "strong")
     .sort(([, left], [, right]) => left.score - right.score)
     .slice(0, 30)
     .map(([key]) => key);
   const previousSession = persistence.sessions[0] ?? null;
   const readinessDone = Object.values(persistence.readiness.checks).filter(Boolean).length;
   const ladderPace = SPEED_LADDER[persistence.speedLadder.unlockedIndex];
+  const reliablePace = useMemo(() => findReliableTrainerPace(persistence.completedRounds), [persistence.completedRounds]);
   const mistakeRanking = (Object.entries(persistence.mistakePatterns) as Array<[MistakePattern, number]>).sort(([, left], [, right]) => right - left);
   const weakTransitionCount = transitionMap.weak.length;
   const skillTree = [
@@ -1527,21 +1396,21 @@ export default function TrainerPage() {
   const liveFeedbackSummary = useMemo(() => summarizeFeedback(feedback), [feedback]);
   const performanceConfidence = useMemo(() => {
     const rated = liveFeedbackSummary.clean + liveFeedbackSummary.needsWork + liveFeedbackSummary.missed;
-    const transition = rated ? (liveFeedbackSummary.clean / rated) * 100 : 0;
     const rhythmSession = persistence.sessions.find((session) => session.id.startsWith("rhythm-") || /rhythm|strum/i.test(session.tension));
-    const rhythm = rhythmAware || strummingPrompt !== "none" ? (rated ? ((liveFeedbackSummary.clean + liveFeedbackSummary.needsWork * 0.45) / rated) * 100 : 0) : rhythmSession?.accuracy ?? 0;
+    const transition = rated ? (liveFeedbackSummary.clean / rated) * 100 : null;
+    const rhythm = rhythmAware || strummingPrompt !== "none" ? (rated ? ((liveFeedbackSummary.clean + liveFeedbackSummary.needsWork * 0.45) / rated) * 100 : null) : rhythmSession?.accuracy ?? null;
     const tensionPenalty = discomfort === "strong" ? 80 : discomfort === "moderate" ? 55 : discomfort === "mild" ? 25 : persistence.mistakePatterns.tension ? Math.min(60, persistence.mistakePatterns.tension * 8) : 0;
     const tensionEvidence = discomfort !== "none" || persistence.mistakePatterns.tension > 0;
-    const tension = tensionEvidence ? Math.max(0, 100 - tensionPenalty) : 0;
-    const checklist = (Object.values(persistence.performanceChecklist).filter(Boolean).length / 5) * 100;
-    const hasEvidence = rated > 0 || Boolean(rhythmSession) || tensionEvidence || checklist > 0;
-    const score = hasEvidence ? Math.round(transition * 0.35 + rhythm * 0.25 + tension * 0.15 + checklist * 0.25) : 0;
+    const tension = tensionEvidence ? Math.max(0, 100 - tensionPenalty) : null;
+    const checklistDone = Object.values(persistence.performanceChecklist).filter(Boolean).length;
+    const readiness = checklistDone > 0 ? (checklistDone / 5) * 100 : null;
+    const confidence = combineTrainerConfidence({ transition, rhythm, tension, readiness });
     const interval = cleanRatingInterval(liveFeedbackSummary.clean, rated);
-    return { score, hasEvidence, transition: Math.round(transition), rhythm: Math.round(rhythm), tension: Math.round(tension), checklist: Math.round(checklist), clean: liveFeedbackSummary.clean, rated, interval };
+    return { ...confidence, transition: transition === null ? null : Math.round(transition), rhythm: rhythm === null ? null : Math.round(rhythm), tension: tension === null ? null : Math.round(tension), checklist: readiness === null ? null : Math.round(readiness), clean: liveFeedbackSummary.clean, rated, interval };
   }, [discomfort, liveFeedbackSummary, persistence.mistakePatterns.tension, persistence.performanceChecklist, persistence.sessions, rhythmAware, strummingPrompt]);
   const weeklyPlans = useMemo(() => {
-    return buildWeeklyPlansFromRounds(persistence.completedRounds.slice(0, 10), transitionMap.weak.length, discomfort === "moderate" || discomfort === "strong" || persistence.mistakePatterns.barreFatigue > 0);
-  }, [discomfort, persistence.completedRounds, persistence.mistakePatterns.barreFatigue, transitionMap.weak.length]);
+    return buildWeeklyPlansFromRounds(routineRounds.slice(0, 10), transitionMap.weak.length, discomfort === "moderate" || discomfort === "strong" || persistence.mistakePatterns.barreFatigue > 0);
+  }, [discomfort, persistence.mistakePatterns.barreFatigue, routineRounds, transitionMap.weak.length]);
   const voicingMapEntries = useMemo(() => {
     const target = currentChord ?? threeDGuideChord ?? activeLevel.chords[0];
     if (!target) return [];
@@ -1576,7 +1445,7 @@ export default function TrainerPage() {
     return target ?? null;
   }, [exploreChordName, exploreVoicingId]);
   const explorationVariants = useMemo(() => explorationTarget ? CHORD_LIBRARY.filter((item) => item.root === explorationTarget.root && item.quality === explorationTarget.quality).slice(0, 6) : [], [explorationTarget]);
-  const sessionRounds = useMemo(() => persistence.completedRounds.filter((round) => round.sessionId && round.sessionId === (sessionIdRef.current || persistence.trainerSessionId)).slice().reverse(), [persistence.completedRounds, persistence.trainerSessionId]);
+  const sessionRounds = useMemo(() => routineRounds.filter((round) => round.sessionId && round.sessionId === (sessionIdRef.current || persistence.trainerSessionId)).slice().reverse(), [persistence.trainerSessionId, routineRounds]);
   const comparableSessionPair = useMemo(() => {
     const candidates = sessionRounds.filter((round) => round.clarity && (round.ratedCoverage ?? 0) >= 80);
     for (let index = 0; index < candidates.length; index += 1) {
@@ -1587,17 +1456,17 @@ export default function TrainerPage() {
     return { first: null, last: null, excluded: sessionRounds.length };
   }, [sessionRounds]);
   const masteryEvidence = useMemo(() => {
-    return crossDayConsistency(persistence.completedRounds);
-  }, [persistence.completedRounds]);
+    return crossDayConsistency(routineRounds);
+  }, [routineRounds]);
   const sameDrillComparison = useMemo(() => {
-    const current = persistence.completedRounds.find((round) => round.id === roundIdRef.current);
+    const current = routineRounds.find((round) => round.id === roundIdRef.current);
     if (!current) return null;
-    const previous = persistence.completedRounds.find((round) => round.id !== current.id && round.shapeIds?.join("|") === current.shapeIds?.join("|") && round.clarity?.tuning === current.clarity?.tuning && round.clarity?.capo === current.clarity?.capo && round.clarity?.challenge === current.clarity?.challenge);
+    const previous = routineRounds.find((round) => round.id !== current.id && round.shapeIds?.join("|") === current.shapeIds?.join("|") && round.clarity?.tuning === current.clarity?.tuning && round.clarity?.capo === current.clarity?.capo && round.clarity?.challenge === current.clarity?.challenge);
     return compareTransitionRatings(current, previous);
-  }, [persistence.completedRounds]);
+  }, [routineRounds]);
 
   useEffect(() => {
-    metronomeRef.current = { on: metronomeOn, subdivision, volume };
+    metronomeRef.current = { on: metronomeOn, subdivision, volume, offsetMs: metronomeRef.current.offsetMs };
   }, [metronomeOn, subdivision, volume]);
 
   const { hapticMetronome, setHapticMetronome, hapticSupported, announcementMode, setAnnouncementMode, pulseHaptic } = useTrainerAccessibility(silentPractice, status);
@@ -1740,6 +1609,8 @@ export default function TrainerPage() {
         ...next.interruptedRound,
         sequence: next.interruptedRound.sequence.slice(0, 40),
         feedback: Object.fromEntries(Object.entries(next.interruptedRound.feedback).slice(0, 40)),
+        skippedIndices: next.interruptedRound.skippedIndices?.filter((index) => Number.isInteger(index) && index >= 0 && index < 40).slice(0, 40),
+        experimentArm: next.interruptedRound.experimentArm === "A" || next.interruptedRound.experimentArm === "B" ? next.interruptedRound.experimentArm : undefined,
         exposureTransitions: next.interruptedRound.exposureTransitions?.slice(0, 100),
         exposureRecovered: next.interruptedRound.exposureRecovered?.slice(0, 40),
         exposureKinds: next.interruptedRound.exposureKinds ? Object.fromEntries(Object.entries(next.interruptedRound.exposureKinds).slice(0, 40)) : undefined,
@@ -1754,6 +1625,8 @@ export default function TrainerPage() {
       completedRounds: next.completedRounds.slice(0, 100).map((round) => ({
         ...round,
         sequence: round.sequence.slice(0, 40),
+        skippedIndices: round.skippedIndices?.filter((index) => Number.isInteger(index) && index >= 0 && index < 40).slice(0, 40),
+        experimentArm: round.experimentArm === "A" || round.experimentArm === "B" ? round.experimentArm : undefined,
         shapeIds: round.shapeIds?.slice(0, 40),
         effort: round.effort === "comfortable" || round.effort === "working" || round.effort === "exhausting" ? round.effort : null,
         freshCount: round.freshCount === null || round.freshCount === undefined ? null : clampNumber(round.freshCount, 0, 100, 0),
@@ -1773,10 +1646,11 @@ export default function TrainerPage() {
           bpm: round.clarity.bpm === null ? null : clampNumber(round.clarity.bpm, 40, 120, 60)
         } : undefined
       })),
-      retentionQueue: next.retentionQueue.slice(0, 20),
+      retentionQueue: prioritizeRetentionQueue(next.retentionQueue),
       onboardingComplete: next.onboardingComplete === true,
       favorites: next.favorites.slice(0, 2).map((favorite, index) => ({ id: favorite.id.slice(0, 80) || `favorite-${index}`, name: favorite.name.trim().slice(0, 60) || `Favorite ${index + 1}`, setup: favorite.setup })),
       shapeExclusions: next.shapeExclusions.slice(0, 50).map((item) => ({ key: item.key.slice(0, 140), libraryId: item.libraryId.slice(0, 100), harmony: item.harmony.slice(0, 50), label: item.label.slice(0, 80), date: item.date.slice(0, 10), replacementId: item.replacementId?.slice(0, 100) })),
+      ignoredTransitions: normalizeTrainerTransitionExclusions(next.ignoredTransitions, CHORD_LOOKUP),
       roundEvidence: next.roundEvidence.slice(0, 100),
       timeline: next.timeline.slice(0, 100),
       trainerSessionId: next.trainerSessionId.slice(0, 80),
@@ -1813,33 +1687,6 @@ export default function TrainerPage() {
     try { window.localStorage.setItem(SECTION_PACE_STORAGE_KEY, JSON.stringify({ paces: sectionPaces, needs: sectionNeedsPractice })); } catch {}
   }, [sectionNeedsPractice, sectionPaces, sectionPacesHydrated]);
 
-  useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem("chord-hero.trainer.display.v1");
-      if (stored) {
-        const prefs = JSON.parse(stored) as { density?: unknown; diagrams?: unknown; simple?: unknown; handedness?: unknown; textScale?: unknown; diagramVisibility?: unknown };
-        if (prefs.density === "light" || prefs.density === "full") setDisplayPreference(prefs.density);
-        if (prefs.diagrams === "large" || prefs.diagrams === "normal") setLargeDiagrams(prefs.diagrams === "large");
-        if (prefs.simple === false || prefs.simple === true) setSimpleWorkspace(prefs.simple);
-        if (prefs.handedness === "left" || prefs.handedness === "right") setDisplayHandedness(prefs.handedness);
-        if (prefs.textScale === "large" || prefs.textScale === "normal") setTextScale(prefs.textScale);
-        if (prefs.diagramVisibility === "minimal" || prefs.diagramVisibility === "visible") setDiagramVisibility(prefs.diagramVisibility);
-      } else {
-        const legacy = window.localStorage.getItem("chord-hero.trainer.display");
-        if (legacy === "light" || legacy === "full") setDisplayPreference(legacy);
-      }
-    } catch {}
-    displayPrefsRef.current = true;
-    setDisplayPrefsHydrated(true);
-  }, []);
-
-  useEffect(() => {
-    if (!displayPrefsHydrated || !displayPrefsRef.current) return;
-    try {
-      window.localStorage.setItem("chord-hero.trainer.display.v1", JSON.stringify({ density: displayPreference, diagrams: largeDiagrams ? "large" : "normal", simple: simpleWorkspace, handedness: displayHandedness, textScale, diagramVisibility }));
-    } catch {}
-  }, [diagramVisibility, displayHandedness, displayPreference, displayPrefsHydrated, largeDiagrams, simpleWorkspace, textScale]);
-
   const persistSetup = useCallback((setup: TrainerSetup) => {
     const loaded = ensurePersistenceLoaded();
     savePersistence({ ...loaded, lastSetup: setup });
@@ -1866,8 +1713,9 @@ export default function TrainerPage() {
     cancelTransitionPreview();
   }, [cancelTransitionPreview, currentChord?.name, threeDGuideChord?.name]);
   useEffect(() => {
+    if (challengeMode !== "standard" && threeDHandVisible) setThreeDHandVisible(false);
     if (!targetGuideVisible || assistanceLevel > 0 || displayPreference !== "full" || !threeDHandVisible) cancelTransitionPreview();
-  }, [assistanceLevel, cancelTransitionPreview, displayPreference, targetGuideVisible, threeDHandVisible]);
+  }, [assistanceLevel, cancelTransitionPreview, challengeMode, displayPreference, targetGuideVisible, threeDHandVisible]);
 
   const restoreSetup = useCallback((setup: TrainerSetup | null = persistence.lastSetup) => {
     if (!setup || settingsLocked) return;
@@ -1904,7 +1752,7 @@ export default function TrainerPage() {
     const loaded = ensurePersistenceLoaded();
     const remaining = status === "running" || status === "countIn" ? Math.max(0, deadlineRef.current - Date.now()) : Math.max(0, resumeRemainingRef.current ?? secondsLeft * 1000);
     const savedPhase: "countIn" | "running" = status === "countIn" ? "countIn" : status === "running" ? "running" : pausedFrom;
-    savePersistence({ ...loaded, interruptedRound: { sequence: sequence.map((chord) => chord.name), shapeIds: sequence.map((chord) => libraryItemForChord(chord)?.id ?? "").slice(0, 40), currentIndex, feedback: feedbackRef.current, secondsLeft, remainingMs: remaining, elapsedSeconds: roundStartedAtRef.current ? Math.max(0, Math.round((Date.now() - roundStartedAtRef.current) / 1000)) : 0, config: roundConfig, setup: currentSetup, roundId: roundIdRef.current, savedAt: Date.now(), pausedFrom: savedPhase, countInBeat, exposureTransitions: Array.from(exposureRef.current.transitions).slice(0, 100), exposureRecovered: Array.from(exposureRef.current.recovered).slice(0, 40), exposureKinds: exposureRef.current.kinds, freshCount: exposureRef.current.fresh, repeatCount: exposureRef.current.repeat, freshClean: exposureRef.current.freshClean, repeatClean: exposureRef.current.repeatClean, effort: effortRef.current, placementConfirmed }, lastSetup: currentSetup });
+    savePersistence({ ...loaded, interruptedRound: { sequence: sequence.map((chord) => chord.name), shapeIds: sequence.map((chord) => libraryItemForChord(chord)?.id ?? "").slice(0, 40), currentIndex, feedback: feedbackRef.current, skippedIndices: skippedIndicesRef.current, experimentArm: roundExperimentArmRef.current === "off" ? undefined : roundExperimentArmRef.current, secondsLeft, remainingMs: remaining, elapsedSeconds: roundStartedAtRef.current ? Math.max(0, Math.round((Date.now() - roundStartedAtRef.current) / 1000)) : 0, config: roundConfig, setup: currentSetup, roundId: roundIdRef.current, savedAt: Date.now(), pausedFrom: savedPhase, countInBeat, exposureTransitions: Array.from(exposureRef.current.transitions).slice(0, 100), exposureRecovered: Array.from(exposureRef.current.recovered).slice(0, 40), exposureKinds: exposureRef.current.kinds, freshCount: exposureRef.current.fresh, repeatCount: exposureRef.current.repeat, freshClean: exposureRef.current.freshClean, repeatClean: exposureRef.current.repeatClean, effort: effortRef.current, placementConfirmed }, lastSetup: currentSetup });
   }, [benchmarkActive, countInBeat, currentIndex, currentSetup, ensurePersistenceLoaded, pausedFrom, placementConfirmed, roundConfig, savePersistence, secondsLeft, sequence, status]);
 
   saveInterruptedRoundRef.current = saveInterruptedRound;
@@ -1947,13 +1795,15 @@ export default function TrainerPage() {
   }, []);
 
   const playClick = useCallback(
-    async (accent = false) => {
+    async (accent = false, offsetMs = metronomeRef.current.offsetMs) => {
       if (silentPracticeRef.current) return;
       const settings = metronomeRef.current;
       if (!settings.on) return;
       try {
         const context = await ensureAudioContext();
-        const played = await playRecordedClick(context, { accent, volume: settings.volume });
+        const correction = Math.max(0, Math.min(200, offsetMs)) / 1000;
+        const when = context.currentTime + correction;
+        const played = await playRecordedClick(context, { accent, volume: settings.volume, when });
         if (played) return;
         const oscillator = context.createOscillator();
         const gain = context.createGain();
@@ -1962,7 +1812,7 @@ export default function TrainerPage() {
         gain.gain.value = 0.0001;
         oscillator.connect(gain);
         gain.connect(context.destination);
-        const now = context.currentTime;
+        const now = context.currentTime + correction;
         gain.gain.exponentialRampToValueAtTime(Math.max(0.02, settings.volume), now + 0.01);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
         oscillator.start(now);
@@ -1995,6 +1845,8 @@ export default function TrainerPage() {
   const clearTimer = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = null;
+    if (earlyClickTimerRef.current !== null) window.clearTimeout(earlyClickTimerRef.current);
+    earlyClickTimerRef.current = null;
   }, []);
 
   const classifyExposure = useCallback((index: number, forceRepeat = false) => {
@@ -2048,8 +1900,10 @@ export default function TrainerPage() {
       seconds: (priorDay?.seconds ?? 0) + elapsedSeconds,
       clean: (priorDay?.clean ?? 0) + summary.clean
     };
-    const successful = summary.missed === 0 && summary.clean >= Math.ceil(roundConfig.length * 0.8);
-    const perfect = summary.clean === roundConfig.length;
+    const experimentArm = roundExperimentArmRef.current;
+    const experimental = experimentArm !== "off";
+    const successful = !experimental && summary.missed === 0 && summary.clean >= Math.ceil(roundConfig.length * 0.8);
+    const perfect = !experimental && summary.clean === roundConfig.length;
     const ladderEligible = perfect && typeof roundConfig.pace === "number" && roundConfig.pace <= SPEED_LADDER[current.speedLadder.unlockedIndex];
     const ladderCleanRounds = ladderEligible ? current.speedLadder.cleanRoundsAtRung + 1 : current.speedLadder.cleanRoundsAtRung;
     const unlockNext = ladderCleanRounds >= 2 && current.speedLadder.unlockedIndex < SPEED_LADDER.length - 1;
@@ -2065,7 +1919,7 @@ export default function TrainerPage() {
     const weekId = `week:${snapshotWeekKey()}`;
     const monthId = `month:${day.slice(0, 7)}`;
     const snapshotBase = { date: day, accuracy: snapshotAccuracy, clean: summary.clean, pace: typeof roundConfig.pace === "number" ? roundConfig.pace : null, confidence: snapshotConfidence, readiness: Object.values(current.readiness.checks).filter(Boolean).length };
-    const nextSnapshots = [
+    const nextSnapshots = experimental ? current.snapshots : [
       ...(!current.snapshots.some((snapshot) => snapshot.id === weekId) ? [{ id: weekId, period: "week" as const, ...snapshotBase }] : []),
       ...(!current.snapshots.some((snapshot) => snapshot.id === monthId) ? [{ id: monthId, period: "month" as const, ...snapshotBase }] : []),
       ...current.snapshots
@@ -2081,12 +1935,14 @@ export default function TrainerPage() {
       pace: roundConfig.pace,
       note: "",
       sequence: sequence.slice(0, 40).map((chord) => chord.name),
+      skippedIndices: skippedIndicesRef.current.slice(0, 40),
+      experimentArm: experimental ? experimentArm : undefined,
       ratings: summary,
       predictedCleanRate,
       criteria: cleanCriteria.slice(0, 3),
       criteriaChecks: Object.fromEntries(Object.entries(criteriaChecks).slice(0, 40)),
       transitionResults: Object.entries(feedbackRef.current).slice(0, 40).flatMap(([rawIndex, rating]) => { const index = Number(rawIndex); const chord = sequence[index]; return chord ? [{ key: transitionKey(sequence[index - 1] ?? null, chord), rating }] : []; }),
-      missTags: Object.fromEntries(Object.entries(missTags).slice(0, 40).map(([index, tags]) => [index, tags.slice(0, 4)])),
+      missTags: Object.fromEntries(Object.entries(missTags).slice(0, 40).map(([index, tags]) => [index, normalizeTrainerDiagnosticTags(tags)])),
       retentionSourceId: retentionSourceRef.current?.id,
       retentionIntervalDays: retentionSourceRef.current?.days,
       sessionId: sessionIdRef.current || `session-${Date.now()}`,
@@ -2100,6 +1956,8 @@ export default function TrainerPage() {
       tensionChecks: Object.fromEntries(Object.entries(tensionChecks).slice(0, 40)),
       clarity: {
         ...currentClarityContext,
+        adaptive: experimental ? false : currentClarityContext.adaptive,
+        preview: coldTransferRound ? false : currentClarityContext.preview,
         assistanceTrail: assistanceTrailRef.current.join("|"),
         shapeSignature: shapeSignature(sequence, sequence.map((chord) => libraryItemForChord(chord)?.id ?? "")),
         assistance: assistanceEnabled ? (assistanceStage(summary.clean, summary.missed, true) === 2 ? "stage2" : assistanceStage(summary.clean, summary.missed, true) === 1 ? "stage1" : "off") : "off"
@@ -2127,25 +1985,25 @@ export default function TrainerPage() {
       ...current,
       stats: {
         ...current.stats,
-        bestCleanRound: Math.max(current.stats.bestCleanRound, summary.clean),
+        bestCleanRound: experimental ? current.stats.bestCleanRound : Math.max(current.stats.bestCleanRound, summary.clean),
         bestPaceSeconds
       },
-      speedLadder: {
+      speedLadder: experimental ? current.speedLadder : {
         unlockedIndex: unlockNext ? current.speedLadder.unlockedIndex + 1 : current.speedLadder.unlockedIndex,
         cleanRoundsAtRung: unlockNext ? 0 : Math.min(2, ladderCleanRounds)
       },
       history: nextHistory,
       snapshots: nextSnapshots,
-      milestones: mergeMilestones(current.milestones, milestoneCandidates),
+      milestones: experimental ? current.milestones : mergeMilestones(current.milestones, milestoneCandidates),
       completedRounds: [completedRound, ...current.completedRounds.filter((round) => round.id !== completedRound.id)].slice(0, 100),
-      roundEvidence: [evidence, ...current.roundEvidence.filter((item) => item.id !== evidence.id)].slice(0, 100),
+      roundEvidence: experimental ? current.roundEvidence : [evidence, ...current.roundEvidence.filter((item) => item.id !== evidence.id)].slice(0, 100),
       timeline: [{ id: `event-${Date.now()}`, kind: "finish" as const, at: Date.now(), durationSeconds: elapsedSeconds, detail: roundConfig.drillLabel, sessionId: sessionIdRef.current }, ...current.timeline].slice(0, 100),
       trainerSessionId: sessionIdRef.current || current.trainerSessionId || `session-${Date.now()}`,
       interruptedRound: null
     });
     setPredictedCleanRate(null);
     if (Date.now() - sessionStartedAtRef.current >= 20 * 60 * 1000) setRestPrompt("You have practiced for about 20 minutes. Take two minutes to loosen your hands and shoulders.");
-  }, [assistanceEnabled, cleanCriteria, criteriaChecks, currentClarityContext, currentSetup, missTags, predictedCleanRate, roundConfig.drillLabel, roundConfig.length, roundConfig.pace, savePersistence, selectedSongSet, sequence, status, strummingPrompt, tensionChecks]);
+  }, [assistanceEnabled, cleanCriteria, criteriaChecks, currentClarityContext, currentSetup, coldTransferRound, missTags, predictedCleanRate, roundConfig.drillLabel, roundConfig.length, roundConfig.pace, savePersistence, selectedSongSet, sequence, status, strummingPrompt, tensionChecks]);
 
   useEffect(() => {
     clearTimer();
@@ -2153,7 +2011,14 @@ export default function TrainerPage() {
       const duration = resumeRemainingRef.current ?? 1000;
       resumeRemainingRef.current = null;
       deadlineRef.current = Date.now() + duration;
-      void playClick(countInBeat === 3);
+      void playClick(countInBeat === 3, 0);
+      if (countInBeat === 1 && currentIndex < 0 && metronomeRef.current.on && !silentPracticeRef.current && metronomeRef.current.offsetMs < 0) {
+        const lead = Math.min(200, -metronomeRef.current.offsetMs);
+        earlyClickTimerRef.current = window.setTimeout(() => {
+          earlyClickIndexRef.current = 0;
+          void playClick(true, 0);
+        }, Math.max(0, duration - lead));
+      }
       pulseHaptic();
       const tick = () => {
         const remaining = deadlineRef.current - Date.now();
@@ -2215,7 +2080,9 @@ export default function TrainerPage() {
     let lastDisplayedSecond = Math.ceil(duration / 1000);
     let lastSubdivisionBeat = 0;
     setSecondsLeft(lastDisplayedSecond);
-    void playClick(!rhythmSettings.aware || rhythmSettings.changeBeat === 1);
+    const clickWasPreplayed = earlyClickIndexRef.current === currentIndex;
+    if (clickWasPreplayed) earlyClickIndexRef.current = -1;
+    else void playClick(!rhythmSettings.aware || rhythmSettings.changeBeat === 1);
     pulseHaptic();
     void playGroove(true);
 
@@ -2231,14 +2098,21 @@ export default function TrainerPage() {
       const division = metronomeRef.current.subdivision;
       const beatDuration = rhythmSettings.aware ? musicalBeatDuration : division === "eighth" ? 500 : division === "quarter" ? 1000 : 0;
       if (beatDuration) {
-        const beat = Math.floor((now - startedAt) / beatDuration);
+        const beat = shiftedTrainerBeatIndex(now - startedAt, beatDuration, metronomeRef.current.offsetMs);
         if (beat > lastSubdivisionBeat) {
           lastSubdivisionBeat = beat;
           const beatInBar = beat % 4 + 1;
-          void playClick(rhythmSettings.aware && beatInBar === rhythmSettings.changeBeat);
+          void playClick(rhythmSettings.aware && beatInBar === rhythmSettings.changeBeat, 0);
           pulseHaptic();
           void playGroove(beatInBar === 1);
         }
+      }
+
+      const nextIndex = currentIndex + 1;
+      const offset = metronomeRef.current.offsetMs;
+      if (!rhythmSettings.aware && division === "change" && metronomeRef.current.on && !silentPracticeRef.current && offset < 0 && nextIndex < sequence.length && remaining <= Math.min(200, -offset) && earlyClickIndexRef.current !== nextIndex) {
+        earlyClickIndexRef.current = nextIndex;
+        void playClick(true, 0);
       }
 
       if (remaining <= 0) {
@@ -2265,7 +2139,10 @@ export default function TrainerPage() {
     setStatus("countIn");
   }, [rehearsalMode]);
 
-  const startRound = useCallback(async (explicitSetup?: Partial<TrainerSetup>, reviewOnly = false, sectionOverride?: { section: RehearsalSection; chunkSize: 4 | 8 }, exactRoute?: Chord[]) => {
+  const startRound = useCallback(async (explicitSetup?: Partial<TrainerSetup>, reviewOnly = false, sectionOverride?: { section: RehearsalSection; chunkSize: 4 | 8 }, exactRoute?: Chord[], coldTransfer = false, experimentOverride?: ExperimentArm, roundLabelOverride?: string) => {
+    if (!roundLabelOverride?.startsWith("Focused segment")) fullRouteReturnRef.current = null;
+    roundExperimentArmRef.current = experimentOverride ?? readTrainerExperimentArm(window.localStorage);
+    if (roundExperimentArmRef.current !== "off") setAdaptivePacing(false);
     const setup = { ...currentSetup, ...explicitSetup };
     if (explicitSetup) {
       setLevelIndex(setup.level); setDrillMode(setup.drill); setPairFrom(setup.pairFrom); setPairTo(setup.pairTo); setKeepFrom(setup.keepFrom); setKeepTo(setup.keepTo);
@@ -2317,19 +2194,22 @@ export default function TrainerPage() {
     const sectionPool = selectedSection && setupSongSet
       ? namedSectionChunk(songPool, selectedSection.section, selectedSection.chunkSize)
       : [];
-    const nextSequence = exactRoute ?? transferredSequence ?? (setup.drill === "neckLadder"
+    const sequenceOptions = { balanceTransitions, repeatLimit: transitionRepeatLimit, excludedTransitions: new Set(saved.ignoredTransitions) };
+    const generatedSequence = exactRoute ?? transferredSequence ?? (setup.drill === "neckLadder"
       ? ladderSequence
       : vocabularyRound
-      ? buildSequence(vocabularyChords, setup.length, saved.transitions, null)
+      ? buildSequence(vocabularyChords, setup.length, saved.transitions, null, sequenceOptions)
       : setup.drill === "progression"
       ? transposed?.sequence ?? buildProgression(lockedChords, setup.progression, setup.length)
       : setup.drill === "genre"
         ? genreSequence ?? buildSequence(lockedChords, setup.length, saved.transitions, null)
       : setup.drill === "surprise"
-        ? buildSurpriseSequence(lockedChords, setup.length, saved.transitions)
+        ? buildSurpriseSequence(lockedChords, setup.length, saved.transitions, sequenceOptions)
       : setup.drill === "song" && setupSongSet
         ? selectedSection ? sectionPool.slice(0, selectedSection.chunkSize) : buildSequence(songPool, setup.length, saved.transitions, null)
-      : buildSequence(drillChords, setup.length, saved.transitions, pair ?? keepDrillPair ?? goalPair));
+      : buildSequence(drillChords, setup.length, saved.transitions, pair ?? keepDrillPair ?? goalPair, sequenceOptions));
+    const canVaryRoute = sequenceVariation && !exactRoute && !transferredSequence && !pair && !keepDrillPair && !goalPair && ["random", "barre", "family", "surprise"].includes(setup.drill);
+    const nextSequence = canVaryRoute ? shuffleTrainerRoute(generatedSequence) : generatedSequence;
     if (setup.drill === "pair" && !pair) { setShareMessage("This pair is unavailable under the current neck lock or shape exclusions; choose another pair."); return; }
     if (setup.drill === "keepFingers" && !keepDrillPair) { setShareMessage("Keep-fingers drill unavailable: the selected physical shapes do not share a fretted anchor under this lock."); return; }
     if (setup.drill === "family" && familyChords.length < 2) { setShareMessage("This chord family has fewer than two available shapes under the current lock."); return; }
@@ -2366,8 +2246,9 @@ export default function TrainerPage() {
               : "Adaptive random level";
     if (!nextSequence.length) return;
     const effectiveLength = nextSequence.length;
+    const finalDrillLabel = roundLabelOverride ?? (coldTransfer ? `Cold transfer · ${drillLabel}` : drillLabel);
     if (selectedSection) setRoundLength(effectiveLength);
-    const nextConfig = { length: effectiveLength, pace: setup.pace, drillLabel, pacePlan: buildPacePlan(effectiveLength, setup.pace, setup.warmUp) };
+    const nextConfig = { length: effectiveLength, pace: setup.pace, drillLabel: finalDrillLabel, pacePlan: buildPacePlan(effectiveLength, setup.pace, setup.warmUp) };
     setRoundConfig(nextConfig);
     setSequence(nextSequence);
     assistanceTrailRef.current = [];
@@ -2376,11 +2257,13 @@ export default function TrainerPage() {
     setCurrentIndex(-1);
     setFeedback({});
     feedbackRef.current = {};
+    setSkippedIndices([]); skippedIndicesRef.current = [];
     setMissTags({});
     ratedIndicesRef.current = new Set();
     roundFinishedRef.current = false;
     roundPersistedRef.current = false;
     undoSnapshotRef.current = null;
+    earlyClickIndexRef.current = -1;
     runtimePaceRef.current = typeof setup.pace === "number" ? setup.pace : 3;
     adaptivePaceHistoryRef.current = [runtimePaceRef.current];
     cleanRecoveryRef.current = 0;
@@ -2410,11 +2293,36 @@ export default function TrainerPage() {
     setSessionSaved(false);
     setSelectedHistoryIndex(null);
     setSecondsLeft(0);
-    if (reviewOnly || previewEnabled) setStatus("preview");
+    if (reviewOnly || (!coldTransfer && previewEnabled)) setStatus("preview");
     else beginCountIn();
-  }, [activeLevel, backingGroove, beginCountIn, currentSetup, effectiveGoalFrom, effectiveGoalTo, ensureAudioContext, ensurePersistenceLoaded, metronomeOn, persistSetup, personalVocabulary, previewEnabled, rehearsalSection, sectionChunkSize, sectionDrillOn, selectedSongSet, silentPractice, songSets, transferPair, transitionGoalOn, vocabularyOnly]);
+  }, [activeLevel, backingGroove, balanceTransitions, beginCountIn, currentSetup, effectiveGoalFrom, effectiveGoalTo, ensureAudioContext, ensurePersistenceLoaded, metronomeOn, persistSetup, personalVocabulary, previewEnabled, rehearsalSection, sectionChunkSize, sectionDrillOn, selectedSongSet, sequenceVariation, silentPractice, songSets, transferPair, transitionGoalOn, transitionRepeatLimit, vocabularyOnly]);
 
-  const startChoice = (choice: "warmup" | "transition" | "full") => void startRound(trainerChoice(choice, currentSetup, effectivePairFrom, effectivePairTo));
+  const startFocusedSegment = useCallback((index: number) => {
+    const route = buildFocusedTrainerSpan(sequence, index);
+    if (route.length < 2) { setShareMessage("This flagged change has no two-chord context to loop."); return; }
+    fullRouteReturnRef.current = { sequence: [...sequence], setup: currentSetup };
+    void startRound({ ...currentSetup, length: route.length, warmUp: false }, false, undefined, route, false, undefined, `Focused segment · ${route.map((chord) => chord.name).join(" → ")}`);
+  }, [currentSetup, sequence, startRound]);
+  const returnToFullRoute = useCallback(() => {
+    const saved = fullRouteReturnRef.current;
+    if (!saved) return;
+    fullRouteReturnRef.current = null;
+    void startRound({ ...saved.setup, length: saved.sequence.length, warmUp: false }, false, undefined, saved.sequence, false, undefined, "Full route after focused segment");
+  }, [startRound]);
+  const startChordLibraryPair = useCallback((from: Chord, to: Chord, level: number) => {
+    setChartLaunchRequested(false);
+    const route = [from, to, from, to, from];
+    void startRound({ ...currentSetup, level: level >= 0 ? level : currentSetup.level, drill: level >= 0 ? "pair" : "random", pairFrom: from.name, pairTo: to.name, length: route.length, pace: 6 }, false, undefined, route, false, undefined, `Chord Library · ${from.name} → ${to.name}`);
+  }, [currentSetup, startRound]);
+  const startChoice = (choice: "warmup" | "transition" | "calibration" | "full") => { if (choice === "calibration") { setAdaptivePacing(true); setAdaptivePreference("comfort"); setShareMessage("Calibration loaded: preview selected pair; rate five changes. Not learned yet never counts as a miss."); } void startRound(trainerChoice(choice, currentSetup, effectivePairFrom, effectivePairTo), choice === "calibration"); };
+
+  const startMatchedExperimentRoute = useCallback((arm: "A" | "B") => {
+    const route = matchedExperimentRoute(persistence.completedRounds, arm, (id) => CHORD_ITEM_LOOKUP.get(id)?.chord);
+    if (!route) { setShareMessage("Finish an available A/B route first; its exact shape route can then be repeated in the other arm."); return; }
+    try { window.localStorage.setItem("chord-hero.trainer.experiment-arm.v1", arm); } catch {}
+    roundExperimentArmRef.current = arm;
+    void startRound({ ...currentSetup, length: route.length, warmUp: false }, false, undefined, route, false, arm);
+  }, [currentSetup, persistence.completedRounds, startRound]);
 
   const startSectionDrill = useCallback(() => {
     if (!selectedSongSet || settingsLocked) return;
@@ -2481,6 +2389,12 @@ export default function TrainerPage() {
     const harmony = `${item.root} ${item.quality}`;
     savePersistence({ ...loaded, shapeExclusions: [{ key, libraryId: item.id, harmony, label: `${item.chord.name} · ${item.position}`, date: localDateKey() }, ...loaded.shapeExclusions].slice(0, 50) });
     setShareMessage(`${item.chord.name} · ${item.position} excluded from future rounds; harmony remains available if another shape exists.`);
+  }, [ensurePersistenceLoaded, savePersistence, settingsLocked]);
+
+  const updateIgnoredTransitions = useCallback((ignoredTransitions: string[]) => {
+    if (settingsLocked) return;
+    const loaded = ensurePersistenceLoaded();
+    savePersistence({ ...loaded, ignoredTransitions });
   }, [ensurePersistenceLoaded, savePersistence, settingsLocked]);
 
   const preferShape = useCallback((item: { id: string; chord: Chord; root: string; quality: string }) => {
@@ -2550,7 +2464,7 @@ export default function TrainerPage() {
     const [from, to] = weakKey.split(" → ");
     const canUsePair = from && to && activeLevel.chords.some((chord) => chord.name === from) && activeLevel.chords.some((chord) => chord.name === to);
     setRoundLength(5);
-    setPace(performanceConfidence.score < 55 ? 6 : 4);
+    setPace(performanceConfidence.score === null || performanceConfidence.score < 55 ? 6 : 4);
     setWarmUp(true);
     setAdaptivePacing(true);
     if (canUsePair) { setPairFrom(from); setPairTo(to); setDrillMode("pair"); }
@@ -2603,7 +2517,7 @@ export default function TrainerPage() {
     setSequence(restored);
     setRoundConfig({ length: restored.length, pace: round.pace, drillLabel: `Replay · ${round.drill}`, pacePlan: buildPacePlan(restored.length, round.pace, false) });
     setPace(round.pace);
-    setCurrentIndex(-1); setFeedback({}); setMissTags({}); feedbackRef.current = {}; ratedIndicesRef.current = new Set();
+    setCurrentIndex(-1); setFeedback({}); setSkippedIndices([]); skippedIndicesRef.current = []; setMissTags({}); feedbackRef.current = {}; ratedIndicesRef.current = new Set(); roundExperimentArmRef.current = round.experimentArm ?? "off";
     setTensionChecks({});
     if (round.setupSnapshot) restoreSetup(round.setupSnapshot);
     const clarity = round.clarity;
@@ -2620,7 +2534,7 @@ export default function TrainerPage() {
     runtimePaceRef.current = typeof round.pace === "number" ? round.pace : 3;
     setStatus("preview");
     setShareMessage(exact.length === round.sequence.length && exact.every(Boolean) ? "Exact shape replay loaded; review before starting." : "Legacy replay loaded by names; exact shapes unavailable. Review before starting.");
-  }, [clearTimer, restoreSetup, status]);
+  }, [clearTimer, restoreSetup, setDiagramVisibility, setDisplayPreference, status]);
 
   const loadRetention = useCallback((entry: RetentionEntry) => {
     if (entry.sequence || entry.shapeIds) {
@@ -2636,6 +2550,9 @@ export default function TrainerPage() {
     restoreSetup(entry.setup);
     setShareMessage(`${entry.label} is a legacy setup-only reminder. It may generate a new route when started.`);
   }, [restoreSetup, startRound]);
+
+  const loadRetentionId = useCallback((id: string) => { const entry = persistenceRef.current.retentionQueue.find((item) => item.id === id); if (entry) loadRetention(entry); }, [loadRetention]);
+  const editRetention = useCallback((id: string, action: RetentionQueueAction) => { const loaded = ensurePersistenceLoaded(); savePersistence({ ...loaded, retentionQueue: updateRetentionQueue(loaded.retentionQueue, id, action) }); }, [ensurePersistenceLoaded, savePersistence]);
 
   const transferMasteredPair = useCallback(() => {
     const strongest = Object.entries(persistence.transitions)
@@ -2662,6 +2579,7 @@ export default function TrainerPage() {
 
   const startBenchmark = useCallback(() => {
     if (settingsLocked || !availableLevelChords.length) return;
+    roundExperimentArmRef.current = "off";
     const saved = ensurePersistenceLoaded();
     const benchmarkChords = constrainedLevelChords(LEVELS[levelIndex].chords, new Set(saved.shapeExclusions.map((item) => item.key)), saved.preferredShapes, neckLock, customNeckMin, customNeckMax);
     if (benchmarkChords.length < 2) { setShareMessage("Benchmark unavailable: the current neck lock and shape exclusions leave fewer than two shapes."); return; }
@@ -2679,6 +2597,7 @@ export default function TrainerPage() {
     setCurrentIndex(-1);
     setFeedback({});
     feedbackRef.current = {};
+    setSkippedIndices([]); skippedIndicesRef.current = [];
     setMissTags({});
     ratedIndicesRef.current = new Set();
     roundFinishedRef.current = false;
@@ -2727,6 +2646,7 @@ export default function TrainerPage() {
 
   const resetRound = useCallback(() => {
     clearTimer();
+    earlyClickIndexRef.current = -1;
     resumeRemainingRef.current = null;
     benchmarkDeadlineRef.current = 0;
     roundFinishedRef.current = false;
@@ -2739,6 +2659,8 @@ export default function TrainerPage() {
     setSecondsLeft(0);
     setFeedback({});
     feedbackRef.current = {};
+    setSkippedIndices([]); skippedIndicesRef.current = [];
+    roundExperimentArmRef.current = "off";
     setMissTags({});
     ratedIndicesRef.current = new Set();
     setSelectedHistoryIndex(null);
@@ -2764,6 +2686,8 @@ export default function TrainerPage() {
     setCountInBeat(draft.countInBeat);
     setFeedback(draft.feedback);
     feedbackRef.current = draft.feedback;
+    setSkippedIndices(draft.skippedIndices ?? []); skippedIndicesRef.current = draft.skippedIndices ?? [];
+    roundExperimentArmRef.current = draft.experimentArm ?? "off";
     ratedIndicesRef.current = new Set(Object.keys(draft.feedback).map(Number));
     roundIdRef.current = draft.roundId;
     roundStartedAtRef.current = Date.now() - draft.elapsedSeconds * 1000;
@@ -2801,6 +2725,15 @@ export default function TrainerPage() {
     setShareMessage("Saved round restored. Press Resume to restart its timer.");
   }, [persistence.interruptedRound, restoreSetup, settingsLocked]);
 
+  const restartInterruptedRound = useCallback(() => {
+    const draft = persistence.interruptedRound;
+    if (!draft || settingsLocked || !window.confirm("Restart this saved round from chord one? Ratings from the unfinished round will be discarded.")) return;
+    const route = draft.sequence.flatMap((name, index) => draft.shapeIds?.[index] && CHORD_ITEM_LOOKUP.has(draft.shapeIds[index]) ? [CHORD_ITEM_LOOKUP.get(draft.shapeIds[index])!.chord] : CHORD_LOOKUP.has(name) ? [CHORD_LOOKUP.get(name)!] : []);
+    if (route.length < 2) { setShareMessage("This saved route no longer has two available chord shapes; resume review or discard it instead."); return; }
+    savePersistence({ ...ensurePersistenceLoaded(), interruptedRound: null });
+    void startRound({ ...draft.setup, length: route.length, pace: draft.config.pace }, false, undefined, route, draft.config.drillLabel.startsWith("Cold transfer"));
+  }, [ensurePersistenceLoaded, persistence.interruptedRound, savePersistence, settingsLocked, startRound]);
+
   const reviewInterruptedSetup = useCallback(() => {
     const draft = persistence.interruptedRound;
     if (!draft || settingsLocked) return;
@@ -2818,6 +2751,7 @@ export default function TrainerPage() {
 
   const pauseRound = useCallback(() => {
     if (status !== "running" && status !== "countIn") return;
+    earlyClickIndexRef.current = -1;
     resumeRemainingRef.current = Math.max(1, deadlineRef.current - Date.now());
     if (benchmarkActive) benchmarkDeadlineRef.current = 0;
     window.setTimeout(() => saveInterruptedRoundRef.current(), 0);
@@ -2828,12 +2762,22 @@ export default function TrainerPage() {
 
   const resumeRound = useCallback(() => { recordTimelineEvent("resume", pausedFrom); setStatus(pausedFrom); }, [pausedFrom, recordTimelineEvent]);
 
-  const advanceChord = useCallback(() => {
-    if (status !== "running" || (landingCheckpoint && !placementConfirmed)) return;
+  const skipCurrentChange = useCallback(() => {
+    if (status !== "running" || benchmarkActive) return;
+    if (currentIndex < 0) { setCurrentIndex(0); return; }
+    if (feedbackRef.current[currentIndex] || skippedIndicesRef.current.includes(currentIndex)) return;
+    const nextSkipped = [...skippedIndicesRef.current, currentIndex].slice(-40);
+    skippedIndicesRef.current = nextSkipped;
+    setSkippedIndices(nextSkipped);
+    undoSnapshotRef.current = null;
+    setShareMessage(`Change ${currentIndex + 1} skipped without a rating; it will not count as a miss.`);
+    window.setTimeout(() => saveInterruptedRoundRef.current(), 0);
     setRecallRevealed(false);
     if (currentIndex + 1 < sequence.length) { classifyExposure(currentIndex + 1); setCurrentIndex((index) => index + 1); setPlacementConfirmed(!landingCheckpoint); }
     else finishRound();
-  }, [classifyExposure, currentIndex, finishRound, landingCheckpoint, placementConfirmed, sequence.length, status]);
+  }, [benchmarkActive, classifyExposure, currentIndex, finishRound, landingCheckpoint, sequence.length, status]);
+
+  const advanceChord = skipCurrentChange;
 
   const inspectPreviousChord = useCallback(() => {
     if (currentIndex <= 0) return;
@@ -2871,8 +2815,20 @@ export default function TrainerPage() {
     setShareMessage(`Slowed the ${currentChord?.name ?? "next"} change to ${nextPace}s for this round. Manual clear: pace returns to setup on the next round.`);
   }, [currentChord?.name, rhythmAware, roundConfig.pace, status]);
 
+  const learnCurrentChord = useCallback(() => {
+    if (!currentChord || currentIndex < 0 || status !== "running" || ratedIndicesRef.current.has(currentIndex) || skippedIndicesRef.current.includes(currentIndex)) return;
+    resumeRemainingRef.current = Math.max(1, deadlineRef.current - Date.now());
+    window.setTimeout(() => saveInterruptedRoundRef.current(), 0);
+    recordTimelineEvent("pause", `learning ${currentChord.name}; unscored`);
+    setPausedFrom("running");
+    setRecallRevealed(true);
+    setThreeDHandVisible(true);
+    setShareMessage(`${currentChord.name} unscored. Review, retry.`);
+    setStatus("paused");
+  }, [currentChord, currentIndex, recordTimelineEvent, status]);
+
   const rateCurrentChord = (rating: FeedbackRating) => {
-    if (!currentChord || currentIndex < 0 || ratedIndicesRef.current.has(currentIndex) || (landingCheckpoint && !placementConfirmed)) return;
+    if (!currentChord || currentIndex < 0 || ratedIndicesRef.current.has(currentIndex) || skippedIndicesRef.current.includes(currentIndex) || (landingCheckpoint && !placementConfirmed)) return;
     const loaded = ensurePersistenceLoaded();
     const key = transitionKey(previousChord, currentChord);
     const exposureKindBefore = exposureRef.current.kinds[currentIndex];
@@ -2921,6 +2877,7 @@ export default function TrainerPage() {
       else if (exposureKind === "fresh") exposureRef.current.freshClean += rating === "clean" ? 1 : 0;
     }
     ratedIndicesRef.current.add(currentIndex);
+    const experimental = roundExperimentArmRef.current !== "off";
     const oldRecord = loaded.transitions[key] ?? {
       clean: 0,
       missed: 0,
@@ -2943,7 +2900,7 @@ export default function TrainerPage() {
       missed: oldChordRecord.missed + (rating === "missed" ? 1 : 0),
       needsWork: oldChordRecord.needsWork + (rating === "needsWork" ? 1 : 0)
     };
-    const nextPersistence: TrainerPersistence = {
+    const nextPersistence: TrainerPersistence = experimental ? loaded : {
       ...loaded,
       version: 10,
       transitions: { ...loaded.transitions, [key]: nextRecord },
@@ -2977,7 +2934,7 @@ export default function TrainerPage() {
       consecutiveMissesRef.current = 0;
     }
 
-    if (adaptivePacing && typeof roundConfig.pace === "number") {
+    if (!experimental && adaptivePacing && typeof roundConfig.pace === "number") {
       const next = adaptTrainerPace(runtimePaceRef.current, cleanRecoveryRef.current, rating, adaptivePreference, roundConfig.pace);
       runtimePaceRef.current = next.pace;
       cleanRecoveryRef.current = next.recovery;
@@ -3046,7 +3003,7 @@ export default function TrainerPage() {
   }, [ensurePersistenceLoaded, roundConfig.pace, savePersistence]);
 
   const rateAndAdvance = (rating: FeedbackRating) => {
-    if (status !== "running" || feedbackRef.current[currentIndex] || (landingCheckpoint && !placementConfirmed)) return;
+    if (status !== "running" || feedbackRef.current[currentIndex] || skippedIndicesRef.current.includes(currentIndex) || (landingCheckpoint && !placementConfirmed)) return;
     rateCurrentChord(rating);
     window.setTimeout(() => saveInterruptedRoundRef.current(), 0);
     setRecallRevealed(false);
@@ -3118,7 +3075,7 @@ export default function TrainerPage() {
   }, [ensurePersistenceLoaded]);
 
   const resetTrainerData = useCallback(() => {
-    if (!window.confirm("Reset all Trainer ratings, records, history, and notes on this device?")) return;
+    if (!window.confirm("Reset local Trainer progress? This clears ratings, records, goals, history, notes, retention reminders, and the interrupted round. Display/accessibility preferences, separately saved practice sets and fingering preferences, Song Library data, and this tab's recordings are kept.")) return;
     savePersistence(DEFAULT_PERSISTENCE);
     try { window.localStorage.removeItem(STORAGE_KEY); } catch {}
     setTransitionGoalProgress(0);
@@ -3604,20 +3561,8 @@ export default function TrainerPage() {
     void startRound({ drill: currentSetup.drill, length: faster ? currentSetup.length : Math.min(20, currentSetup.length + 5), pace: faster ? fasterPace : currentSetup.pace });
   }, [actionableFlaggedTransitions, activeLevel.chords, currentSetup, feedback, roundConfig.length, roundConfig.pace, startRound, status]);
 
-  const statusLabel =
-    status === "running"
-      ? benchmarkActive ? `Benchmark ${benchmarkSecondsLeft}s`
-      : roundConfig.pace === "manual"
-        ? "Manual"
-        : "Live"
-      : status === "countIn"
-        ? `Count-in ${countInBeat}`
-        : status === "paused"
-          ? "Paused"
-          : status === "preview"
-            ? "Preview"
-            : t("ready");
-  const onboardingStep = status === "idle" ? { label: "Setup", copy: "Choose a level, short length, and comfortable pace.", action: "Use the Start here card below." } : status === "complete" ? { label: "Review", copy: "Rate the route, then choose one takeaway for tomorrow.", action: "Use the recap action." } : { label: "Play", copy: "Follow the current shape and rate the change when ready.", action: "Keep the pulse; the browser does not measure sound." };
+  const statusLabel = trainerStatusText(status, benchmarkActive, benchmarkSecondsLeft, roundConfig.pace, countInBeat, t("ready"));
+  const onboardingStep = trainerOnboardingStep(status);
 
   return (
     <main className={`page focused-page trainer-page ${largeDiagrams ? "trainer-large-diagrams" : ""} ${textScale === "large" ? "trainer-text-large" : ""} ${diagramVisibility === "minimal" ? "trainer-diagrams-minimal" : ""} ${displayPreference === "light" ? "trainer-light" : ""} ${performanceMode ? "trainer-performance" : ""} ${stageMode ? "trainer-stage-mode" : ""}`}>
@@ -3642,13 +3587,16 @@ export default function TrainerPage() {
         <button className="btn ghost" type="button" onClick={() => { const loaded = ensurePersistenceLoaded(); savePersistence({ ...loaded, onboardingComplete: true }); }}>Dismiss guide</button>
       </section>}
 
-      <TrainerEnhancementPanel preflight={{ availableShapes: availableLevelChords.length, songMode: drillMode === "song", songShapes: countDistinctSupportedShapes(selectedSongSet?.chords.map((chord) => chord.name) ?? [], availableLevelChords.map((chord) => chord.name)), capo: capoFret, profile: INSTRUMENT_PROFILES[persistence.instrumentProfile] }} tuningId={tuningId} customTuning={customTuningLabel} status={status} pauseRound={pauseRound} shape={explorationTarget} onStartChoice={startChoice} />
+      <TrainerEnhancementPanel preflight={{ availableShapes: availableLevelChords.length, songMode: drillMode === "song", songShapes: countDistinctSupportedShapes(selectedSongSet?.chords.map((chord) => chord.name) ?? [], availableLevelChords.map((chord) => chord.name)), capo: capoFret, profile: INSTRUMENT_PROFILES[persistence.instrumentProfile] }} tuningId={tuningId} customTuning={customTuningLabel} status={status} pauseRound={pauseRound} shape={explorationTarget} drill={drillMode} hasRatedWeakPair={Boolean(levelWeakPair)} onStartChoice={startChoice} currentPace={pace} currentLength={roundLength} warmUp={warmUp} onStartDifficulty={(option) => { void startRound({ ...currentSetup, length: option.length, pace: option.pace, warmUp: option.warmUp }); }} />
+      {chartLaunchRequested && <LazyTrainerChartTransitionLaunch onStart={startChordLibraryPair} />}
 
       <LazyStartHereCard pair={levelWeakPair ?? undefined} fallback={[effectivePairFrom, effectivePairTo]} onStart={startRecommended} onApply={() => { const weak = levelWeakPair; if (weak?.length === 2) { setPairFrom(weak[0]); setPairTo(weak[1]); } setDrillMode("pair"); setRoundLength(5); setPace(6); setShareMessage("Start-here drill applied. Press Start when ready."); }} onAlternate={applyLast10Minutes} onRestore={persistence.lastSetup ? () => restoreSetup() : undefined} />
 
-      <LazyRecommendationEvidence from={levelWeakPair?.[0]} to={levelWeakPair?.[1]} sample={sample} score={rec ? Math.round(rec.score * 100) : undefined} signals={buildRecommendationSignals(persistence.completedRounds, persistence.sessions)} nextActionReason={recommendationReason(Boolean(levelWeakPair))} />
+      <LazyTrainerExperimentPanel rounds={persistence.completedRounds} locked={status !== "idle" && status !== "complete"} onRepeatRoute={startMatchedExperimentRoute} />
 
-      {dueRetention.length > 0 && <aside className="trainer-retention-card" role="status"><strong>Retention check due</strong><span>{dueRetention[0].label}</span>{dueRetention[0].sourceId && (() => { const source = persistence.completedRounds.find((round) => round.id === dueRetention[0].sourceId); return source ? <small>Source round: {source.ratings.clean}/{Math.max(1, source.ratings.clean + source.ratings.missed + source.ratings.needsWork)} clean · {source.pace}s per change. Repeat the exact route to compare.</small> : <small>Source round is unavailable; the saved route remains local.</small>; })()}<button className="btn" type="button" onClick={() => loadRetention(dueRetention[0])} disabled={settingsLocked}>Load drill</button></aside>}
+      <LazyRecommendationEvidence from={levelWeakPair?.[0]} to={levelWeakPair?.[1]} sample={sample} score={rec ? Math.round(rec.score * 100) : undefined} signals={buildRecommendationSignals(routineRounds, persistence.sessions)} nextActionReason={recommendationReason(Boolean(levelWeakPair))} />
+
+      <LazyTrainerRetentionQueue entries={persistence.retentionQueue} today={localDateKey()} locked={settingsLocked} onLoad={loadRetentionId} onAction={editRetention} />
 
       <details className="trainer-advanced-tools trainer-saved-setups"><summary>Saved setups <span>Pinned Trainer favorites; loading never starts a timer</span></summary><section className="panel trainer-favorites" aria-label="Pinned Trainer setups">
         <div><span className="label">Pinned setups · max 2</span><p>Name a complete setup to restore every selected Trainer parameter.</p></div>
@@ -3677,7 +3625,7 @@ export default function TrainerPage() {
           <label>Round length<select value={roundLength} onChange={(event) => setRoundLength(Number(event.target.value))} disabled={settingsLocked}>{[5, 10, 20].map((length) => <option key={length} value={length}>{length} changes</option>)}</select></label>
           <label>Comfortable pace<select value={pace} onChange={(event) => setPace(event.target.value === "manual" ? "manual" : Number(event.target.value))} disabled={settingsLocked}><option value="manual">Manual / untimed</option>{[2, 3, 4, 5, 6, 7, 8].map((seconds) => <option key={seconds} value={seconds}>{seconds}s planned pace</option>)}</select></label>
           <button className="btn primary" type="button" onClick={() => void startRound()} disabled={status !== "idle"}>Start recommended round</button>
-          <button className="btn" type="button" onClick={() => void startRound(undefined, true)} disabled={status !== "idle"}>Review route first</button>
+          <button className="btn" type="button" onClick={() => void startRound(undefined, true)} disabled={status !== "idle"}>Unscored preview</button>
           <button className="btn ghost" type="button" onClick={() => setSimpleWorkspace((simple) => !simple)} aria-expanded={!simpleWorkspace}>{simpleWorkspace ? "Open specialist setup" : "Close specialist setup"}</button>
         </div>
         {!simpleWorkspace && <details className="trainer-specialist-setup" open>
@@ -3773,7 +3721,7 @@ export default function TrainerPage() {
           <label><LocalizedCopy id="confidenceBeforeRoundLabel" />
             <select value={preConfidence} onChange={(event) => setPreConfidence(Number(event.target.value))} disabled={settingsLocked}>{[1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{value} / 5</option>)}</select>
           </label>
-          <DeferredDetails className="trainer-advanced-tools" summary={<>Prediction calibration <span>Optional expected clean rate</span></>}><LazyConfidenceControl value={predictedCleanRate} onChange={setPredictedCleanRate} rounds={persistence.completedRounds} /></DeferredDetails>
+          <DeferredDetails className="trainer-advanced-tools" summary={<>Prediction calibration <span>Optional expected clean rate</span></>}><LazyConfidenceControl value={predictedCleanRate} onChange={setPredictedCleanRate} rounds={routineRounds} /></DeferredDetails>
           <label><LocalizedCopy id="sessionIntentLabel" />
             <select value={sessionIntent} onChange={(event) => setSessionIntent(event.target.value as SessionIntent)} disabled={settingsLocked}>
               <option value="rehearsal"><LocalizedCopy id="prepareForRehearsal" /></option><option value="song"><LocalizedCopy id="learnSong" /></option><option value="barre"><LocalizedCopy id="buildBarreEndurance" /></option>
@@ -3783,17 +3731,11 @@ export default function TrainerPage() {
           {neckLock === "custom" && <><label>Custom minimum fret<input type="number" min={0} max={20} value={customNeckMin} onChange={(event) => setCustomNeckMin(Math.round(clampNumber(Number(event.target.value), 0, 20, 0)))} disabled={settingsLocked} /></label><label>Custom maximum fret<input type="number" min={0} max={20} value={customNeckMax} onChange={(event) => setCustomNeckMax(Math.round(clampNumber(Number(event.target.value), 0, 20, 12)))} disabled={settingsLocked} /></label></>}
           <small>Locks use physical fret numbers; capo changes sounding pitch and does not shift these bounds.</small>
           <label className="trainer-inline-check"><input type="checkbox" checked={landingCheckpoint} onChange={(event) => setLandingCheckpoint(event.target.checked)} disabled={settingsLocked} /> Landing checkpoint before pace</label>
-        <div className="trainer-display-settings">
-          <label>Display density<select value={displayPreference} onChange={(event) => setDisplayPreference(event.target.value as "full" | "light")} disabled={!displayPrefsHydrated}><option value="full">Full guides</option><option value="light">Lightweight diagrams</option></select></label>
-          <label>Diagram size<select value={largeDiagrams ? "large" : "normal"} onChange={(event) => setLargeDiagrams(event.target.value === "large")} disabled={!displayPrefsHydrated}><option value="normal">Normal</option><option value="large">Large</option></select></label>
-          <label>Text scale<select value={textScale} onChange={(event) => setTextScale(event.target.value as "normal" | "large")} disabled={!displayPrefsHydrated}><option value="normal">Normal text</option><option value="large">Large text</option></select></label>
-          <label>Diagram visibility<select value={diagramVisibility} onChange={(event) => setDiagramVisibility(event.target.value as "visible" | "minimal")} disabled={!displayPrefsHydrated}><option value="visible">Show diagrams</option><option value="minimal">Focus on names</option></select></label>
-          <small>Display preferences are separate from saved drills and survive progress-only resets. Restoring a drill changes its capo/tuning, not this display choice.</small>
-        </div>
+        <DeferredDetails className="trainer-advanced-tools" summary={<>Display and accessibility preferences <span>Diagram, text, feedback, and recap options</span></>}><LazyTrainerDisplayPreferences display={displayPreference} onDisplay={setDisplayPreference} large={largeDiagrams} onLarge={setLargeDiagrams} text={textScale} onText={setTextScale} diagrams={diagramVisibility} onDiagrams={setDiagramVisibility} feedback={feedbackDensity} onFeedback={setFeedbackDensity} recap={recapDetail} onRecap={setRecapDetail} hydrated={displayPrefsHydrated} /></DeferredDetails>
         </div>
         </details>}
 
-        {persistence.interruptedRound && status === "idle" && <aside className="trainer-interrupted-card" role="status"><strong>Saved round available</strong><span>{persistence.interruptedRound.config.drillLabel} · item {persistence.interruptedRound.currentIndex + 1} of {persistence.interruptedRound.sequence.length} · saved {formatDate(new Date(persistence.interruptedRound.savedAt))}</span><p>Resume restores the paused route and remaining time. Review setup starts no timer.</p><div className="trainer-inline-actions"><button className="btn primary" type="button" onClick={restoreInterruptedRound}>Resume</button><button className="btn" type="button" onClick={reviewInterruptedSetup}>Review setup</button><button className="btn ghost" type="button" onClick={discardInterruptedDraft}>Discard draft</button></div></aside>}
+        {persistence.interruptedRound && status === "idle" && <aside className="trainer-interrupted-card" role="status"><strong>Saved round available</strong><span>{persistence.interruptedRound.config.drillLabel} · item {persistence.interruptedRound.currentIndex + 1} of {persistence.interruptedRound.sequence.length} · saved {formatDate(new Date(persistence.interruptedRound.savedAt))}</span><p>Resume with saved progress, restart from chord one, review setup without a timer, or discard this draft.</p><div className="trainer-inline-actions"><button className="btn primary" type="button" onClick={restoreInterruptedRound}>Resume</button><button className="btn" type="button" onClick={restartInterruptedRound}>Restart from beginning</button><button className="btn" type="button" onClick={reviewInterruptedSetup}>Review setup</button><button className="btn ghost" type="button" onClick={discardInterruptedDraft}>Discard draft</button></div></aside>}
         {reviewMode === "setup" && persistence.interruptedRound && status === "idle" && <aside className="trainer-review-banner" role="status"><strong>Setup review — timer paused</strong><span>{persistence.interruptedRound.config.drillLabel} · {persistence.interruptedRound.config.length} changes · {persistence.interruptedRound.config.pace === "manual" ? "manual pace" : `${persistence.interruptedRound.config.pace}s planned pace`}</span><div className="trainer-inline-actions"><button className="btn primary" type="button" onClick={restoreInterruptedRound}>Resume saved round</button><button className="btn ghost" type="button" onClick={() => setReviewMode("closed")}>Close review</button></div></aside>}
 
         {drillMode === "song" && <div className="trainer-import-row"><button className="btn" type="button" onClick={importSongCoachSets} disabled={settingsLocked}><LocalizedCopy id="importSavedSets" /></button><span>{songImportMessage} Only chord names with local diagrams are included.</span></div>}
@@ -3838,6 +3780,7 @@ export default function TrainerPage() {
           <label><input type="checkbox" checked={rehearsalMode} onChange={(event) => setRehearsalMode(event.target.checked)} disabled={settingsLocked} /> <LocalizedCopy id="rehearsalIntro" /></label>
           <label><input type="checkbox" checked={microGoalOn} onChange={(event) => { setMicroGoalOn(event.target.checked); setMicroGoalProgress(0); }} disabled={settingsLocked} /> <LocalizedCopy id="microGoal" /></label>
         </div>
+        {["random", "barre", "family", "surprise"].includes(drillMode) && <LazyTrainerSequenceOptions variation={sequenceVariation} onVariation={setSequenceVariation} balanced={balanceTransitions} onBalanced={setBalanceTransitions} repeatLimit={transitionRepeatLimit} onRepeatLimit={setTransitionRepeatLimit} disabled={settingsLocked} />}
 
         {duetMode && <div className="trainer-duet-names"><label>First role<input maxLength={24} value={duetNames[0]} onChange={(event) => setDuetNames([event.target.value, duetNames[1]])} disabled={settingsLocked} /></label><label>Second role<input maxLength={24} value={duetNames[1]} onChange={(event) => setDuetNames([duetNames[0], event.target.value])} disabled={settingsLocked} /></label></div>}
 
@@ -3867,7 +3810,7 @@ export default function TrainerPage() {
 
         {restPrompt && <aside className="trainer-rest-prompt" role="status"><div><strong><LocalizedCopy id="smartRestPrompt" /></strong><p>{restPrompt}</p><label>After resting, did your hand tension reduce?<input maxLength={120} value={reflection} onChange={(event) => setReflection(event.target.value)} placeholder="Yes—my wrist feels looser" /></label></div><div><button className="btn" type="button" onClick={saveReflection} disabled={!reflection.trim()}><LocalizedCopy id="saveReflection" /></button><button className="btn ghost" type="button" onClick={() => setRestPrompt("")}>{t("dismiss")}</button></div></aside>}
 
-        {assistanceLevel === 0 && targetGuideVisible && <LazyTrainer3DLauncher chord={threeDGuideChord} chords={activeLevel.chords} setChordName={setThreeDPreviewChordName} lockChord={Boolean(currentChord)} from={transitionFromForPreview} to={transitionTargetForPreview} status={status} contacts={contactOptions} orientation={displayHandedness} display={displayPreference} setDisplay={setDisplayPreference} visible={threeDHandVisible} setVisible={setThreeDHandVisible} selected={selectedContact} setSelected={setSelectedContact} phase={transitionPhase} cancel={cancelTransitionPreview} hold={holdTransitionPhase} preview={previewTransitionSteps} setMessage={setShareMessage} />}
+        {assistanceLevel === 0 && targetGuideVisible && challengeMode === "standard" && <LazyTrainer3DLauncher chord={threeDGuideChord} chords={activeLevel.chords} setChordName={setThreeDPreviewChordName} lockChord={Boolean(currentChord)} from={transitionFromForPreview} to={transitionTargetForPreview} status={status} contacts={contactOptions} orientation={displayHandedness} display={displayPreference} setDisplay={setDisplayPreference} visible={threeDHandVisible} setVisible={setThreeDHandVisible} selected={selectedContact} setSelected={setSelectedContact} phase={transitionPhase} cancel={cancelTransitionPreview} hold={holdTransitionPhase} preview={previewTransitionSteps} setMessage={setShareMessage} />}
 
       <DeferredDetails className="trainer-advanced-tools" summary={<>Delayed recall <span>Untimed memory check</span></>}><LazyTrainerDelayedRecall message={recallMessage} drill={recallDrill} choice={recallChoice} setChoice={setRecallChoice} start={startDelayedRecall} advance={advanceDelayedRecall} submit={submitDelayedRecall} reset={() => setRecallDrill(null)} /></DeferredDetails>
 
@@ -3891,8 +3834,9 @@ export default function TrainerPage() {
               <span className="label">{duetMode && currentChord ? `${duetRole} · ` : ""}Current chord</span>
               <h3>{currentChord ? challengeMode === "recall" && !recallRevealed ? "Hidden" : challengeMode === "diagramOnly" ? "Name this shape" : currentChord.name : "Press start"}</h3>
               {currentChord && showCurrentDiagram && diagramVisibility === "visible" && (challengeMode === "standard" || challengeMode === "diagramOnly" || (challengeMode === "recall" && recallRevealed)) ? <ChordDiagram chord={currentChord} largeChart={largeDiagrams} orientation={displayHandedness} selectedContact={selectedContact} onContactSelect={(target) => { setSelectedContact(target); cancelTransitionPreview(); }} /> : <div className="diagram-empty trainer-recall-empty"><span>{challengeMode === "recall" && currentChord ? "Build the current shape from memory" : challengeMode === "nameOnly" || diagramVisibility === "minimal" ? "Diagram hidden" : assistanceLevel === 2 ? "Current diagram hidden — reveal when ready" : ""}</span></div>}
+              {currentChord && showCurrentDiagram && diagramVisibility === "visible" && <><button className="text-button trainer-diagram-zoom" type="button" aria-pressed={largeDiagrams} onClick={() => setLargeDiagrams((large) => !large)}>{largeDiagrams ? "Use compact diagram" : "Enlarge current diagram"}</button><small className="trainer-string-orientation">{displayHandedness === "left" ? "Mirrored view · low E string on the right" : "Standard view · low E string on the left"}</small></>}
               {currentChord && challengeMode === "recall" && <button className="text-button" type="button" onClick={() => setRecallRevealed((shown) => !shown)}>{recallRevealed ? "Hide diagram" : "Reveal diagram"}</button>}
-              {currentChord && assistanceLevel === 0 && targetGuideVisible && <button className="btn ghost trainer-current-3d-button" type="button" onClick={() => { if (displayPreference === "light") { setDisplayPreference("full"); setShareMessage("Full guides enabled. Press Open 3D hand when you are ready."); } else { if (threeDHandVisible) cancelTransitionPreview(); setThreeDHandVisible((visible) => !visible); } }}>{displayPreference === "light" ? "Enable full guides for 3D" : threeDHandVisible ? "Hide 3D hand" : "Show fingering in 3D"}</button>}
+              {currentChord && assistanceLevel === 0 && targetGuideVisible && challengeMode === "standard" && <div className="trainer-inline-actions" role="group" aria-label="Current chord display"><button className={`btn ${threeDViewActive ? "" : "primary"}`} type="button" aria-pressed={!threeDViewActive} onClick={() => { cancelTransitionPreview(); setThreeDHandVisible(false); }}>Standard diagram</button><button className={`btn ${threeDViewActive ? "primary" : ""}`} type="button" aria-pressed={threeDViewActive} onClick={() => { setDisplayPreference("full"); setThreeDHandVisible(true); }}>3D fretting hand</button></div>}
             </div>
             <aside className="trainer-up-next"><span className="label">Up next</span><strong>{assistanceLevel >= 1 || (challengeMode === "recall" && !recallRevealed) ? "Hidden" : nextChord?.name ?? "Round recap"}</strong>{nextChord && showUpcomingDiagram && diagramVisibility === "visible" && challengeMode !== "nameOnly" && challengeMode !== "recall" ? <ChordDiagram chord={nextChord} orientation={displayHandedness} /> : <span>{assistanceLevel >= 1 || diagramVisibility === "minimal" ? "Upcoming shape hidden" : "Prepare the next shape"}</span>}</aside>
             {strummingPrompt !== "none" && <div className="trainer-strumming-cue"><span className="label">Strum</span><strong>{STRUMMING_PROMPTS[strummingPrompt]}</strong>{rhythmAware && <small>Change on beat {changeBeat} · {rhythmBpm} BPM</small>}</div>}
@@ -3900,14 +3844,14 @@ export default function TrainerPage() {
           </div>
         )}
 
-        {currentChord && technique && targetGuideVisible && status === "running" && <div className="trainer-technique-strip">
+        {feedbackDensity === "detailed" && currentChord && technique && targetGuideVisible && status === "running" && <div className="trainer-technique-strip">
           <div><span className="label">Shape cue</span><p>{technique.shapeTip}</p></div>
           <div><span className="label">Transition cue</span><p>{technique.pivotTip}</p></div>
           <div><span className="label">Technique focus</span><p>{technique.focus}</p>{technique.alternative && <small>Compare: {technique.alternative.label} — {technique.alternative.description}</small>}</div>
           <div><span className="label">Finger-placement animation</span><p>Open either guide only when the shape needs a closer look.</p><div className="trainer-inline-actions"><button className="btn" type="button" onClick={() => setGuideVisible((visible) => !visible)}>{guideVisible ? "Hide guide" : "Show animated guide"}</button><button className="btn" type="button" aria-expanded={threeDHandVisible} onClick={() => setThreeDHandVisible((visible) => !visible)}>{threeDHandVisible ? "Hide 3D hand" : "Show 3D hand"}</button></div></div>
         </div>}
         {assistanceEnabled && (status === "running" || status === "paused") && <aside className="trainer-assistance-status" aria-live="polite"><strong>Assistance fading: {assistanceRevealed ? "full help" : assistanceLevel === 2 ? "current diagram hidden" : assistanceLevel === 1 ? "upcoming diagram hidden" : "full help"}</strong><span>{assistanceRevealed ? "Reveal is held for this round." : `${assistanceCleanStreak}/3 clean changes toward the first fade; a miss or needs-work restores help.`}</span><div className="trainer-inline-actions"><button className="btn" type="button" onClick={() => setAssistanceRevealed(true)} disabled={assistanceRevealed}>Reveal help</button><button className="btn ghost" type="button" onClick={() => setAssistanceRevealed(false)} disabled={!assistanceRevealed}>Reset fade</button></div></aside>}
-        {previousChord && currentChord && status === "running" && assistanceLevel < 2 && <div className="trainer-movement-checklist" aria-label="Movement checklist">
+        {feedbackDensity !== "quiet" && previousChord && currentChord && status === "running" && assistanceLevel < 2 && <div className="trainer-movement-checklist" aria-label="Movement checklist">
           <button className="btn ghost" type="button" aria-expanded={breakdownVisible} onClick={() => setBreakdownVisible((visible) => !visible)}>{breakdownVisible ? "Hide movement checklist" : "Show movement checklist"}</button>
           {breakdownVisible && <ol>{transitionBreakdown(previousChord, currentChord).map((step) => <li key={step}>{step}</li>)}</ol>}
         </div>}
@@ -3917,14 +3861,10 @@ export default function TrainerPage() {
 
         {currentChord && status !== "preview" && status !== "countIn" && (
           <div className="trainer-feedback" role="group" aria-label={`Rate ${currentChord.name}`}>
-            <span className="label">How was this change?</span>
-            {(["clean", "needsWork", "missed"] as FeedbackRating[]).map((rating) => (
-              <button key={rating} className={`btn trainer-rating rating-${rating} ${feedback[currentIndex] === rating ? "selected" : ""}`} onClick={() => rateCurrentChord(rating)} disabled={Boolean(feedback[currentIndex]) || status === "paused"} aria-pressed={feedback[currentIndex] === rating}>{RATING_LABEL[rating]}</button>
-            ))}
-            {feedback[currentIndex] && <span className="trainer-feedback-saved" aria-live="polite">Saved once for this change.</span>}
-            {(feedback[currentIndex] === "missed" || feedback[currentIndex] === "needsWork") && <LazyMissTags value={missTags[currentIndex] ?? []} rounds={persistence.completedRounds} onChange={(value) => setMissTags((current) => ({ ...current, [currentIndex]: value }))} />}
-            <LazyTransitionTensionCheck value={tensionChecks[currentIndex]} onChange={(value) => setTensionChecks((current) => ({ ...current, [currentIndex]: value }))} />
-            <LazyTransitionCriteria criteria={cleanCriteria} onCriteria={setCleanCriteria} checks={criteriaChecks} onCheck={(index, criterion, pass) => setCriteriaChecks((current) => ({ ...current, [index]: { ...current[index], [criterion]: pass } }))} index={currentIndex} enabled={status === "running" && !feedback[currentIndex]} />
+            <LazyTrainerRatingControls key={currentIndex} chordName={currentChord.name} rating={feedback[currentIndex]} paused={status === "paused"} onRate={rateCurrentChord} onSkip={skipCurrentChange} canSkip={!skippedIndices.includes(currentIndex)} onLearn={learnCurrentChord} onResume={resumeRound} adaptivePacing={adaptivePacing} currentPace={runtimePaceRef.current} plannedPace={typeof roundConfig.pace === "number" ? roundConfig.pace : 3} onKeepPace={() => { setAdaptivePacing(false); setShareMessage("Automatic feedback-based pacing stopped for the rest of this round."); }} />
+            {feedbackDensity === "detailed" && (feedback[currentIndex] || rhythmAware) && <LazyMissTags value={missTags[currentIndex] ?? []} rounds={persistence.completedRounds} rhythmAware={rhythmAware} onChange={(value) => setMissTags((current) => ({ ...current, [currentIndex]: value }))} />}
+            {feedbackDensity === "detailed" && <LazyTransitionTensionCheck value={tensionChecks[currentIndex]} onChange={(value) => setTensionChecks((current) => ({ ...current, [currentIndex]: value }))} />}
+            {feedbackDensity === "detailed" && <LazyTransitionCriteria criteria={cleanCriteria} onCriteria={setCleanCriteria} checks={criteriaChecks} onCheck={(index, criterion, pass) => setCriteriaChecks((current) => ({ ...current, [index]: { ...current[index], [criterion]: pass } }))} index={currentIndex} enabled={status === "running" && !feedback[currentIndex]} />}
             {undoSnapshotRef.current && <button className="btn ghost" type="button" onClick={undoLatestRating}>Undo latest rating</button>}
             <div className="trainer-feedback-actions" aria-label="Next action">
               <button className="btn trainer-recover" type="button" onClick={recoverCurrent} disabled={status !== "running"}>Repeat</button>
@@ -3949,17 +3889,7 @@ export default function TrainerPage() {
 
         <p className="trainer-shortcuts"><strong>Hands-free keyboard:</strong> Space pauses/resumes · ← reviews previous · → advances · ↓ repeats the current chord.</p>
 
-        <div className="trainer-metronome">
-          <label><input type="checkbox" checked={metronomeOn} onChange={(event) => setMetronomeOn(event.target.checked)} /> Metronome sound</label>
-          <label>Subdivision
-            <select value={subdivision} onChange={(event) => setSubdivision(event.target.value as Subdivision)} disabled={!metronomeOn}>
-              <option value="change">Chord changes only</option><option value="quarter">Every second</option><option value="eighth">Eighth-note pulse</option>
-            </select>
-          </label>
-          <label>Volume <input type="range" min="0" max="0.6" step="0.05" value={volume} onChange={(event) => setVolume(Number(event.target.value))} disabled={!metronomeOn} aria-label="Metronome volume" /></label>
-          {silentPractice && <strong className="trainer-silent-note">Silent mode is active: clicks, preview cues, and backing groove are suppressed.</strong>}
-          <AccessControls haptic={hapticMetronome} supported={hapticSupported} announcement={announcementMode} onHaptic={setHapticMetronome} onAnnouncement={setAnnouncementMode} />
-        </div>
+        <LazyTrainerMetronomeControls metronomeOn={metronomeOn} setMetronomeOn={setMetronomeOn} subdivision={subdivision} setSubdivision={setSubdivision} volume={volume} setVolume={setVolume} silentPractice={silentPractice} haptic={hapticMetronome} supported={hapticSupported} announcement={announcementMode} onHaptic={setHapticMetronome} onAnnouncement={setAnnouncementMode} offsetRef={metronomeRef} onTestClick={() => { void playClick(true); }} />
       </section>
 
       <section className="trainer-stats" aria-label="Trainer progress">
@@ -3967,6 +3897,7 @@ export default function TrainerPage() {
         <div><span>Best streak</span><strong>{persistence.stats.bestCleanStreak}</strong></div>
         <div><span>Best clean round</span><strong>{persistence.stats.bestCleanRound}</strong></div>
         <div><span>Fastest successful pace</span><strong>{persistence.stats.bestPaceSeconds ? `${persistence.stats.bestPaceSeconds}s` : "—"}</strong></div>
+        <div aria-label="Repeatedly reliable pace"><span>Reliable pace</span><strong>{reliablePace ? `${reliablePace.pace}s` : "Building evidence"}</strong><small>{reliablePace ? `${reliablePace.accuracy}% clean · ${reliablePace.rounds} rounds · ${reliablePace.route}` : "Need 3 fully rated rounds on the same route/setup · 80% clean"}</small></div>
         <div><span>Most improved</span><strong>{mostImproved && mostImproved[1].score > mostImproved[1].previousScore ? mostImproved[0] : "Keep rating"}</strong></div>
         <div><span>Recoveries used</span><strong>{persistence.stats.recoveries}</strong></div>
       </section>
@@ -4147,9 +4078,7 @@ export default function TrainerPage() {
       <section className="panel trainer-practice-lab" aria-label="Practice lab">
         <div className="panel-header"><div><p className="eyebrow">Practice lab</p><h2>See the pattern, then solve the movement.</h2></div></div>
         <div className="trainer-transfer-card"><strong>Transfer a mastered pair</strong><p>Keep the strongest available adjacent pair together while adding up to two existing chords from this level.</p><button className="btn" type="button" onClick={transferMasteredPair} disabled={settingsLocked}>Load pair inside progression</button></div>
-        <div className="trainer-transition-map">
-          {(Object.keys(transitionMap) as TransitionBand[]).map((band) => <div key={band} className={`band-${band}`}><h3>{band}</h3>{transitionMap[band].length ? transitionMap[band].map(([key, record]) => <button type="button" key={key} onClick={() => { setReplayKey(key); setReplayStep(0); }}>{key}<small>{Math.round(record.score * 100)}%</small></button>) : <p>No tracked transitions yet.</p>}</div>)}
-        </div>
+        <DeferredDetails className="trainer-advanced-tools" summary={<>Transition map <span>Mark unrelated changes to keep them out of adaptive practice</span></>}><LazyTrainerTransitionMap groups={transitionMap} ignored={persistence.ignoredTransitions} chordNames={CHORD_LOOKUP} disabled={settingsLocked} onReplay={(key) => { setReplayKey(key); setReplayStep(0); }} onUpdate={updateIgnoredTransitions} /></DeferredDetails>
         <LazyTrainerEvidence rounds={persistence.completedRounds} transitions={persistence.transitions} />
         <LazyTransitionProbe pairs={Object.keys(persistence.transitions).filter((key) => !key.startsWith("Start "))} resolve={(name) => CHORD_LOOKUP.get(name)} onStart={(route) => { const [from, to] = route; void startRound({ ...currentSetup, drill: "pair", pairFrom: from.name, pairTo: to.name, length: route.length }, false, undefined, route); }} />
         <div className="trainer-lab-grid">
@@ -4185,19 +4114,15 @@ export default function TrainerPage() {
       <DeferredDetails className="trainer-advanced-tools" summary={<>Rhythm <span>Captures, cues, and practice companion</span></>}><LazyTrainerCompanionPanel state={{ captureKind, recording, takes, captureMessage, mistakeReport, mistakeLabels: MISTAKE_LABELS, mistakeRanking, readiness: persistence.readiness, readinessDone, discomfort, discomfortGuidance, settingsLocked, coachNotes, shareCode, shareBits, tuningLabel, shareMessage, skillTree, weakTransitionCount, comparison: comparableSessionPair, sessionTension, status, sessionSaved, songId: selectedSongSet?.id ?? "", songTitle: selectedSongSet?.title ?? "", setup: currentSetup, catalogRoute: sequence, adaptivePreference }} actions={{ setCaptureKind, startCapture: () => { void startCapture(); }, stopCapture, clearTakes, setMistakeReport: (value) => setMistakeReport(value), saveMistakeReport, updateReadinessLabel, updateReadiness, setDiscomfort, setRestPrompt, pauseRound, setPace: (value) => setPace(value), setRoundLength, setSilentPractice, setShareMessage, setCoachNotes, exportTeacherChallenge, prepareShareCode, downloadOfflinePack, importOfflinePack: (file) => { void importOfflinePack(file); }, saveSessionComparison, setSessionTension, setAdaptivePreference, applySetup: (value) => { if (settingsLocked) return false; restoreSetup({ ...currentSetup, ...value } as TrainerSetup); return true; }, offlinePackFileRef }} /></DeferredDetails>
       <details className="trainer-advanced-tools trainer-reports"><summary>Reports <span>Completed rounds and honest local evidence</span></summary><LazyHistoryPanel rounds={completedHistory} search={historySearch} drill={historyDrillFilter} result={historyResultFilter} drills={historyDrillOptions} locked={settingsLocked} canReplay={status === "idle" || status === "complete"} onSearch={setHistorySearch} onDrill={setHistoryDrillFilter} onResult={setHistoryResultFilter} onReplay={(round) => { const full = persistence.completedRounds.find((item) => item.id === round.id); if (full) loadCompletedRoundReplay(full); }} onStarter={() => { setRoundLength(5); setPace(6); setDrillMode("pair"); setShareMessage("A five-change starter is loaded. Review the setup, then press Start."); }} /></details>
 
-      <section className="trainer-print-sheet" aria-label="Printable practice sheet">
-        <header><p>Chord Hero · Practice sheet</p><h1>{roundConfig.drillLabel}</h1><span>{roundConfig.length} changes · {roundConfig.pace === "manual" ? "manual pace" : `${roundConfig.pace}s pace`} · {STRUMMING_PROMPTS[strummingPrompt]} · {tuningLabel}{capoFret ? ` · capo ${capoFret}` : " · no capo"}</span></header>
-        <div className="trainer-print-chords">{practiceSheetChords.map((chord) => <article key={chord.name}><h2>{chord.name}</h2><ChordDiagram chord={chord} orientation={displayHandedness} /></article>)}</div>
-        <div className="trainer-print-goals"><h2>Goals</h2><p>☐ Clear shapes &nbsp; ☐ Clean transitions &nbsp; ☐ Steady rhythm &nbsp; ☐ Full run-through</p><h2>Coach notes</h2><p>{coachNotes || "________________________________________________________________________________"}</p><h2>Practice notes</h2><p>________________________________________________________________________________</p><p>________________________________________________________________________________</p><h2>Rehearsal handoff</h2><p><strong>Song order:</strong> {selectedSongSet?.title ?? roundConfig.drillLabel}</p><p><strong>Setup:</strong> {tuningLabel} · {capoFret ? `capo ${capoFret}` : "no capo"} · {roundConfig.pace === "manual" ? "manual pace" : `${roundConfig.pace}s change pace`}</p><p><strong>Difficult transitions:</strong> {replayKeys.slice(0, 5).join(", ") || "None flagged yet"}</p><p><strong>Emergency restart points:</strong> {rebuildPrompt.index >= 0 ? `Item ${rebuildPrompt.index + 1}, beat ${rebuildPrompt.beat}` : "Find the current beat, rejoin the current chord, then continue."}</p></div>
-      </section>
+      <TrainerPrintablePracticeSheet label={roundConfig.drillLabel} songOrder={selectedSongSet?.title ?? roundConfig.drillLabel} length={roundConfig.length} pace={roundConfig.pace === "manual" ? "manual pace" : `${roundConfig.pace}s pace`} setupPace={roundConfig.pace === "manual" ? "manual pace" : `${roundConfig.pace}s change pace`} strumming={STRUMMING_PROMPTS[strummingPrompt]} tuning={tuningLabel} capo={capoFret} chords={practiceSheetChords} orientation={displayHandedness} coachNotes={coachNotes} difficultTransitions={replayKeys.slice(0, 5).join(", ")} restartPoint={rebuildPrompt.index >= 0 ? `Item ${rebuildPrompt.index + 1}, beat ${rebuildPrompt.beat}` : "Find the current beat, rejoin the current chord, then continue."} />
 
       <section className="trainer-review-grid">
         <div className="history">
           <div><h2>Chord history</h2><p>Ratings stay attached to the exact sequence item you played.</p></div>
           <div className="history-grid">
             {!history.length ? <div className="history-empty">No chords yet. Start a round to begin.</div> : history.map((chord, index) => (
-              <button key={`${chord.name}-${index}`} className={`history-item ${selectedHistoryIndex === index ? "active" : ""}`} type="button" onClick={() => setSelectedHistoryIndex(index)} aria-label={`Inspect chord ${index + 1}, ${chord.name}${feedback[index] ? `, rated ${RATING_LABEL[feedback[index]]}` : ""}`}>
-                <span className="history-count">{String(index + 1).padStart(2, "0")}</span><span className="history-name">{chord.name}</span>{feedback[index] && <span className={`history-rating rating-${feedback[index]}`}>{RATING_LABEL[feedback[index]]}</span>}
+              <button key={`${chord.name}-${index}`} className={`history-item ${selectedHistoryIndex === index ? "active" : ""}`} type="button" onClick={() => setSelectedHistoryIndex(index)} aria-label={`Inspect chord ${index + 1}, ${chord.name}${feedback[index] ? `, rated ${RATING_LABEL[feedback[index]]}` : skippedIndices.includes(index) ? ", skipped without rating" : ""}`}>
+                <span className="history-count">{String(index + 1).padStart(2, "0")}</span><span className="history-name">{chord.name}</span>{feedback[index] && <span className={`history-rating rating-${feedback[index]}`}>{RATING_LABEL[feedback[index]]}</span>}{skippedIndices.includes(index) && <span className="history-rating">Unscored</span>}
               </button>
             ))}
           </div>
@@ -4209,30 +4134,25 @@ export default function TrainerPage() {
       </section>
 
       {status === "complete" && (
-        <div className="modal trainer-recap-modal" role="dialog" aria-modal="true" aria-labelledby="trainer-recap-title">
-          <div className="modal-card">
-            <span className="modal-badge">Round recap</span><h2 id="trainer-recap-title">Practice complete</h2>
-            <div className="trainer-recap-counts"><span><strong>{feedbackSummary.clean}</strong> <LocalizedCopy id="clean" /></span><span><strong>{feedbackSummary.needsWork}</strong> {t("needsWork")}</span><span><strong>{feedbackSummary.missed}</strong> {t("missed")}</span></div>
-            <p><strong>{roundConfig.drillLabel}</strong> · {roundConfig.pace === "manual" ? "Manual pace" : `${roundConfig.pace}s base pace`} · {roundConfig.length} chords</p>
-            <LazyFingeringRouteSummary sequence={sequence} choices={fingeringChoices} resolveId={(chord) => libraryItemForChord(chord)?.id ?? ""} />
-            <LazyRetentionResult value={retentionResult} />
-            <div className="trainer-effort-rating"><span className="label">Optional effort self-report</span><div role="group" aria-label="Effort rating"><button className={`btn ${effortRating === "comfortable" ? "selected" : ""}`} type="button" onClick={() => saveRoundEffort("comfortable")}>Comfortable</button><button className={`btn ${effortRating === "working" ? "selected" : ""}`} type="button" onClick={() => saveRoundEffort("working")}>Working</button><button className={`btn ${effortRating === "exhausting" ? "selected" : ""}`} type="button" onClick={() => saveRoundEffort("exhausting")}>Exhausting</button></div><small>This is separate from accuracy; leaving it blank is valid.</small></div>
-            <div className="trainer-exposure-summary"><span>Fresh transitions: <strong>{freshCount}</strong></span><span>Repeated / recovery exposures: <strong>{repeatCount}</strong></span></div>
-            {sectionDrillOn && selectedSongSet && <LazySectionCheckpoint section={rehearsalSection} length={sequence.length} pace={sectionPaces[rehearsalSection]} marked={Boolean(sectionNeedsPractice[rehearsalSection])} onMark={markSectionNeedsPractice} />}
-            <LazyTensionSummary checks={tensionChecks} />
-            <p className="trainer-evidence-note">{evidenceLabel(Object.keys(feedback).length, roundConfig.length, feedbackSummary.clean, roundConfig.pace)} Rated coverage: {Object.keys(feedback).length}/{roundConfig.length}. Ratings are self-reported; no audio or timing measurement is implied.</p>
-            <div className="trainer-confidence-recap"><span>Before: <strong>{preConfidence}/5</strong></span><label>After<select value={postConfidence} onChange={(event) => setPostConfidence(Number(event.target.value))}>{[1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{value}/5</option>)}</select></label><span>Change: <strong>{postConfidence - preConfidence > 0 ? "+" : ""}{postConfidence - preConfidence}</strong></span></div>
-            {status === "complete" && <LazyRoundGrowthRecap criteria={cleanCriteria} checks={criteriaChecks} length={sequence.length} comparison={sameDrillComparison ? { currentRate: sameDrillComparison.currentRate, previousRate: sameDrillComparison.previousRate, previousPace: sameDrillComparison.previous?.pace, pace: roundConfig.pace, transition: sameDrillComparison.transition } : null} />}
-            {flaggedTransitions.length > 0 && <div className="trainer-flagged"><span className="label">Flagged transitions</span><ul>{flaggedTransitions.map((item, index) => <li key={`${item.key}-${index}`}>{item.key} — {RATING_LABEL[item.rating]}</li>)}</ul></div>}
-            <p className="trainer-recommendation"><strong>Recommended next:</strong> {recommendedAction}</p>
-            <button className="btn primary" type="button" onClick={startTakeaway}>Start this takeaway</button>
-            <p><strong>Recoveries:</strong> {roundRecoveries}{transitionGoalOn ? ` · ${effectiveGoalFrom} → ${effectiveGoalTo}: ${transitionGoalProgress}/${transitionGoalTarget} clean reps` : ""}</p>
-            <label className="trainer-round-note">Post-round note<textarea value={roundNote} maxLength={500} onChange={(event) => { setRoundNote(event.target.value); setNoteSaved(false); }} placeholder="What felt tense? What changed cleanly?" /></label>
-            <button className="btn" type="button" onClick={saveRoundNote} disabled={!roundNote.trim() || noteSaved}>{noteSaved ? "Note saved" : "Save note locally"}</button>
-            <div className="modal-actions"><button className="btn" type="button" onClick={undoLatestRating}>Undo latest rating</button><button className="btn" type="button" onClick={queueForTomorrow}>{nextPracticeSaved ? "Next practice saved" : "Save next practice"}</button><button className="btn" type="button" onClick={scheduleRetentionChecks}>Schedule exact-route checks · 1/7 days</button><button className="btn primary" onClick={resetRound}>Adjust and practice again</button><button className="btn ghost" onClick={resetRound}>Close recap</button></div>
-            {nextPracticeSaved && <small className="trainer-save-confirmation" role="status">Saved locally: {roundConfig.drillLabel} · {roundConfig.pace === "manual" ? "manual pace" : `${roundConfig.pace}s pace`} · available on your next Trainer visit.</small>}
-          </div>
-        </div>
+          <LazyTrainerRoundRecap
+          detail={recapDetail}
+          summary={feedbackSummary} drill={roundConfig.drillLabel} pace={roundConfig.pace} length={roundConfig.length} skippedCount={skippedIndices.length}
+          sequence={sequence} choices={fingeringChoices} resolveId={(chord) => libraryItemForChord(chord)?.id ?? ""} retention={retentionResult}
+          effort={effortRating} onEffort={saveRoundEffort} fresh={freshCount} repeat={repeatCount}
+          section={sectionDrillOn && selectedSongSet ? { section: rehearsalSection, length: sequence.length, pace: sectionPaces[rehearsalSection], marked: Boolean(sectionNeedsPractice[rehearsalSection]), onMark: markSectionNeedsPractice } : null}
+          tension={tensionChecks} evidenceNote={evidenceLabel(Object.keys(feedback).length, roundConfig.length, feedbackSummary.clean, roundConfig.pace)} rated={Object.keys(feedback).length}
+          preConfidence={preConfidence} postConfidence={postConfidence} onPostConfidence={setPostConfidence} criteria={cleanCriteria} checks={criteriaChecks}
+          comparison={sameDrillComparison ? { currentRate: sameDrillComparison.currentRate, previousRate: sameDrillComparison.previousRate, previousPace: sameDrillComparison.previous?.pace, pace: roundConfig.pace, transition: sameDrillComparison.transition } : null}
+          flagged={flaggedTransitions} ratingLabels={RATING_LABEL} needsWorkLabel={t("needsWork")} missedLabel={t("missed")} recommended={recommendedAction} onTakeaway={startTakeaway}
+          recoveries={roundRecoveries} goal={transitionGoalOn ? { from: effectiveGoalFrom, to: effectiveGoalTo, progress: transitionGoalProgress, target: transitionGoalTarget } : null}
+          note={roundNote} onNote={(value) => { setRoundNote(value); setNoteSaved(false); }} noteSaved={noteSaved} onSaveNote={saveRoundNote}
+          nextPracticeSaved={nextPracticeSaved} onUndo={undoLatestRating} onQueue={queueForTomorrow} onSchedule={scheduleRetentionChecks} onReset={resetRound}
+          coldTransferAvailable={!coldTransferRound && sequence.length >= 2}
+          contextSetup={currentSetup} contextPace={roundConfig.pace} contextRoute={sequence} strummingPrompts={STRUMMING_PROMPTS}
+          onStartContextRound={(setup, route, label) => { void startRound({ ...currentSetup, ...setup }, false, undefined, route, true, undefined, label); }} contextTransferAvailable={!coldTransferRound && sequence.length >= 2}
+          completedRounds={persistence.completedRounds} shapeIds={sequence.map((chord) => libraryItemForChord(chord)?.id ?? "")} cueTrail={assistanceTrailRef.current.join("|")} feedback={feedback}
+          onLoopFlagged={() => { if (activeMistakeReplay) startFocusedSegment(activeMistakeReplay.index); }} returnToFullAvailable={Boolean(fullRouteReturnRef.current && roundConfig.drillLabel.startsWith("Focused segment"))} onReturnToFull={returnToFullRoute}
+        />
       )}
     </main>
   );

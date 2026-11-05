@@ -153,6 +153,17 @@ export function soundingShapeBassPitchClass(frets: readonly number[], tuning: re
   return points.length ? points.reduce((lowest, current) => current.midi < lowest.midi ? current : lowest, points[0]).pitch : null;
 }
 
+/** Return the highest sounding pitch class, respecting string order, tuning, and capo. */
+export function soundingShapeTopPitchClass(frets: readonly number[], tuning: readonly string[], capo = 0) {
+  const points = frets.flatMap((fret, index) => {
+    if (!Number.isInteger(fret) || fret < 0) return [];
+    const open = pitchClass(tuning[index] ?? "");
+    if (open === null) return [];
+    return [{ midi: STANDARD_OPEN_MIDI[index] + signedDelta(open - ([4, 9, 2, 7, 11, 4][index] ?? 0)) + fret + Math.max(0, Math.round(capo)), pitch: normalize(open + fret + capo) }];
+  });
+  return points.length ? points.reduce((highest, current) => current.midi > highest.midi ? current : highest, points[0]).pitch : null;
+}
+
 /** Match a note set against distinct chord identities in the supplied local library. */
 export function identifyChordNotes(notes: readonly string[], candidates: readonly ChordLibraryItem[], bassNote?: string) {
   const normalizeToken = (note: string) => note.trim().replace(/♯/g, "#").replace(/♭/g, "b").replace(/^([a-g])/, (letter) => letter.toUpperCase());
@@ -193,6 +204,12 @@ export function filterVoicingsByBass<T extends { chord: { frets: readonly number
   const wanted = pitchClass(bass);
   if (wanted === null) return [];
   return entries.filter((entry) => soundingShapeBassPitchClass(entry.chord.frets, tuning, capo) === wanted);
+}
+
+export function filterVoicingsByTopNote<T extends { chord: { frets: readonly number[] } }>(entries: readonly T[], topNote: string, tuning: readonly string[], capo = 0) {
+  const wanted = pitchClass(topNote);
+  if (wanted === null) return [];
+  return entries.filter((entry) => soundingShapeTopPitchClass(entry.chord.frets, tuning, capo) === wanted);
 }
 
 export const chordQualityPitchClasses = (root: string, quality: string, capo = 0) => {

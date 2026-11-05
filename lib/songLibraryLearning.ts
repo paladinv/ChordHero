@@ -1,4 +1,82 @@
-import type { LibrarySong, SongCompositionMeasure, SongSection, SongSectionBookmark } from "./songLibrary";
+import { explainPracticePriority, songChords, type LibrarySong, type SongCompositionMeasure, type SongInstrument, type SongPracticeProgress, type SongRecommendationFocus, type SongSection, type SongSectionBookmark } from "./songLibrary";
+
+export type RepertoireCoverageDimension = { label: string; songs: number; percent: number };
+export type RepertoireCoverage = { songCount: number; dimensions: Record<"keys" | "meters" | "techniques" | "instruments", RepertoireCoverageDimension[]> };
+
+/** Summarize repertoire breadth in one bounded pass; counts each song once per category. */
+export function deriveRepertoireCoverage(songs: LibrarySong[]): RepertoireCoverage {
+  const totals = {
+    keys: new Map<string, Set<string>>(),
+    meters: new Map<string, Set<string>>(),
+    techniques: new Map<string, Set<string>>(),
+    instruments: new Map<string, Set<string>>(),
+  };
+  for (const song of songs.slice(0, 500)) {
+    const add = (dimension: keyof typeof totals, label: string) => {
+      const normalized = label.trim();
+      if (!normalized) return;
+      const bucket = totals[dimension].get(normalized) ?? new Set<string>();
+      bucket.add(song.id);
+      totals[dimension].set(normalized, bucket);
+    };
+    add("keys", song.key);
+    add("meters", song.timeSignature);
+    for (const variation of song.variations.slice(0, 16)) {
+      add("keys", variation.key);
+      add("meters", variation.timeSignature);
+      add("techniques", variation.technique);
+      add("instruments", variation.instrument ?? "guitar");
+    }
+  }
+  const songCount = Math.min(500, songs.length);
+  const dimensions = Object.fromEntries(Object.entries(totals).map(([dimension, buckets]) => [dimension, [...buckets].map(([label, ids]) => ({ label, songs: ids.size, percent: songCount ? Math.round(ids.size / songCount * 100) : 0 })).sort((left, right) => right.songs - left.songs || left.label.localeCompare(right.label)).slice(0, 12)])) as RepertoireCoverage["dimensions"];
+  return { songCount, dimensions };
+}
+
+export type QuickPracticePick = { songId: string; title: string; variationId: string; sectionId: string; tuningId: string; minutes: number; score: number; reason: string };
+export type QuickPracticeSetup = { minutes: 5 | 15 | 30 | 60; instrument: SongInstrument; tuningId?: string; focus: SongRecommendationFocus };
+
+/** Pick a time-bounded set that fits the current instrument and gently favors a matching setup. */
+export function recommendQuickPractice(progress: SongPracticeProgress[], songs: LibrarySong[], setup: QuickPracticeSetup, now = Date.now()): { picks: QuickPracticePick[]; totalMinutes: number } {
+  const progressBySong = new Map(progress.map((item) => [item.songId, item]));
+  const candidates = songs.slice(0, 500).flatMap((song) => {
+    const instrumentVariations = song.variations.filter((item) => (item.instrument ?? "guitar") === setup.instrument);
+    const variation = instrumentVariations.find((item) => setup.tuningId && item.tuningId === setup.tuningId) ?? instrumentVariations[0];
+    if (!variation) return [];
+    const history = progressBySong.get(song.id);
+    const sectionsById = new Map(song.sections.map((section) => [section.id, section]));
+    let weakestSectionId: string | undefined;
+    let weakestMastery = Number.POSITIVE_INFINITY;
+    for (const [sectionId, mastery] of Object.entries(history?.sectionMastery ?? {})) if (sectionsById.has(sectionId) && mastery < weakestMastery) { weakestSectionId = sectionId; weakestMastery = mastery; }
+    let overdueSectionId: string | undefined;
+    let earliestReview = Number.POSITIVE_INFINITY;
+    for (const review of Object.values(history?.sectionReviews ?? {})) {
+      const dueAt = Date.parse(review.dueAt);
+      if (sectionsById.has(review.sectionId) && dueAt <= now && dueAt < earliestReview) { overdueSectionId = review.sectionId; earliestReview = dueAt; }
+    }
+    const focusSection = (weakestSectionId && sectionsById.get(weakestSectionId)) ?? (overdueSectionId && sectionsById.get(overdueSectionId)) ?? song.sections[0];
+    if (!focusSection) return [];
+    const minutes = Math.min(setup.minutes, Math.max(3, Math.min(8, 2 + Math.ceil(song.sections.length / 2))));
+    const tuningMatches = !setup.tuningId || variation.tuningId === setup.tuningId;
+    return [{ song, variation, sectionId: focusSection.id, minutes, tuningMatches }];
+  });
+  const priority = new Map(explainPracticePriority(progress, candidates.map((item) => item.song), now, 500, setup.focus).map((item) => [item.songId, item]));
+  const ranked = candidates.sort((left, right) => {
+    const leftScore = (priority.get(left.song.id)?.score ?? 0) + (left.tuningMatches ? 12 : 0);
+    const rightScore = (priority.get(right.song.id)?.score ?? 0) + (right.tuningMatches ? 12 : 0);
+    return rightScore - leftScore || left.song.title.localeCompare(right.song.title);
+  });
+  const picks: QuickPracticePick[] = [];
+  let totalMinutes = 0;
+  for (const item of ranked) {
+    if (picks.length >= 10 || totalMinutes + item.minutes > setup.minutes) continue;
+    const reasons = priority.get(item.song.id)?.reasons ?? [];
+    const reason = [reasons[0], item.tuningMatches ? `${item.variation.tuningLabel ?? item.variation.tuningId} setup` : `switch to ${item.variation.tuningLabel ?? item.variation.tuningId}`].filter(Boolean).join(" · ");
+    picks.push({ songId: item.song.id, title: item.song.title, variationId: item.variation.id, sectionId: item.sectionId, tuningId: item.variation.tuningId, minutes: item.minutes, score: (priority.get(item.song.id)?.score ?? 0) + (item.tuningMatches ? 12 : 0), reason });
+    totalMinutes += item.minutes;
+  }
+  return { picks, totalMinutes };
+}
 
 const PITCH: Record<string, number> = { C: 0, "B#": 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, Fb: 4, "E#": 5, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11, Cb: 11 };
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
@@ -88,7 +166,7 @@ export function songSecondsAtBookmark(song: LibrarySong, bookmark: SongSectionBo
 }
 
 /** Deterministic content checks. These flag review items; they never rewrite a song. */
-export function auditSongArrangement(song: LibrarySong): string[] {
+export function auditSongArrangement(song: LibrarySong, variation?: LibrarySong["variations"][number]): string[] {
   const issues: string[] = [];
   if (!song.title.trim()) issues.push("Add a song title.");
   if (!song.artist.trim()) issues.push("Add an artist or mark it as traditional.");
@@ -101,10 +179,25 @@ export function auditSongArrangement(song: LibrarySong): string[] {
   else if (sections.some((section) => !section.title.trim())) issues.push("One or more sections are missing a name.");
   const ids = sections.map((section) => section.id);
   if (new Set(ids).size !== ids.length) issues.push("Section IDs repeat; bookmarks may point to the wrong section.");
+  const tabTunings = ({ standard: ["e", "b", "g", "d", "a", "e"], "drop-d": ["e", "b", "g", "d", "a", "d"], "open-g": ["d", "b", "g", "d", "g", "d"], "open-d": ["d", "a", "f#", "d", "a", "d"], ukulele: ["a", "e", "c", "g"], bass: ["g", "d", "a", "e"] } as Record<string, string[]>);
+  const candidateVariations = variation ? [variation] : song.variations;
+  const expectedTabTunings = [...new Map(candidateVariations.flatMap((item) => {
+    const instrument = item.instrument ?? "guitar";
+    const tuning = instrument === "ukulele" ? tabTunings.ukulele : instrument === "bass" ? tabTunings.bass : instrument === "guitar" ? tabTunings[item.tuningId] : undefined;
+    return tuning ? [[tuning.join(" "), { tuning, label: item.tuningLabel ?? item.tuningId, instrument }] as const] : [];
+  })).values()];
   sections.forEach((section) => {
     const meaningful = section.blocks.some((block) => Boolean(block.text?.trim() || block.lines?.some((line) => line.trim()) || block.chords?.some((chord) => chord.trim())));
     if (!meaningful) issues.push(`${section.title}: section has no lyric, chord, tab, or note content.`);
     if (section.blocks.some((block) => block.type === "tab" && (!block.lines?.length && !block.text?.trim() || (block.lines ?? [block.text ?? ""]).some((line) => line.length > 500 || /\b(?:25|[3-9]\d|\d{3,})\b/.test(line))))) issues.push(`${section.title}: review tab formatting or fret numbers; empty lines, very long lines, and frets above 24 are flagged.`);
+    if (expectedTabTunings.length) for (const block of section.blocks.filter((item) => item.type === "tab")) {
+      const lines = block.lines ?? block.text?.split(/\r?\n/) ?? [];
+      const labels = lines.flatMap((line) => { const match = line.match(/^\s*([A-Ga-g](?:#|b)?)\s*[|:]/); return match ? [match[1].toLowerCase()] : []; });
+      if (!labels.length) continue;
+      const countMatches = expectedTabTunings.filter((candidate) => candidate.tuning.length === labels.length);
+      if (!countMatches.length) issues.push(`${section.title}: tab has ${labels.length} labeled strings, which matches none of the stored variation tunings (${[...new Set(expectedTabTunings.map((candidate) => candidate.tuning.length))].join(", ")} strings).`);
+      else if (!countMatches.some((candidate) => candidate.tuning.every((label, index) => label === labels[index]))) issues.push(`${section.title}: labeled tab strings (${labels.join(" ")}) do not match any stored variation tuning (${countMatches.map((candidate) => `${candidate.label} · ${candidate.tuning.join(" ")}`).join("; ")}).`);
+    }
     const chords = section.blocks.flatMap((block) => block.chords ?? (block.type === "chords" ? block.text?.split(/[\s|]+/) ?? [] : []));
     if (chords.some((chord) => !/^[A-G](?:#|b)?(?:(?:maj|min|m|dim|aug|sus|add|no|omit)?[0-9+#b°()]*)?(?:\/[A-G](?:#|b)?)?$/.test(chord.trim()))) issues.push(`${section.title}: review a chord symbol the validator could not recognize.`);
   });
@@ -127,6 +220,40 @@ export function auditSongArrangement(song: LibrarySong): string[] {
   const variationKeys = song.variations.map((variation) => `${variation.technique}:${variation.key}:${variation.timeSignature}:${variation.bpm}`);
   if (new Set(variationKeys).size < variationKeys.length) issues.push("Two variations share the same technique, key, meter, and tempo metadata.");
   return issues;
+}
+
+export type SongChordVocabularyInsights = {
+  totalChords: number;
+  familiarChords: number;
+  coveragePercent: number;
+  suggestions: Array<{ songId: string; title: string; familiar: string[]; newChords: string[]; score: number }>;
+};
+
+/** Recommend songs that reuse known chord shapes while introducing only a few new ones. */
+export function deriveChordVocabularyInsights(songs: LibrarySong[], familiarChords: string[], limit = 5): SongChordVocabularyInsights {
+  const key = (chord: string) => chord.trim().toLocaleLowerCase();
+  const familiar = new Set(familiarChords.map(key).filter(Boolean));
+  const allChords = [...new Set(songs.flatMap(songChords).map((chord) => chord.trim()).filter(Boolean))];
+  const familiarInLibrary = allChords.filter((chord) => familiar.has(key(chord)));
+  const suggestions = songs.flatMap((song) => {
+    const chords = [...new Set(songChords(song).map((chord) => chord.trim()).filter(Boolean))];
+    const known = chords.filter((chord) => familiar.has(key(chord)));
+    const novel = chords.filter((chord) => !familiar.has(key(chord)));
+    if (!novel.length || novel.length > 4) return [];
+    const score = Math.max(0, 100 - Math.abs(novel.length - 2) * 18 + Math.min(known.length, 6) * 4 + Math.min(chords.length, 8));
+    return [{ songId: song.id, title: song.title, familiar: known.slice(0, 8), newChords: novel.slice(0, 8), score }];
+  }).sort((left, right) => right.score - left.score || left.title.localeCompare(right.title)).slice(0, Math.max(0, Math.min(20, limit)));
+  return { totalChords: allChords.length, familiarChords: familiarInLibrary.length, coveragePercent: allChords.length ? Math.round(familiarInLibrary.length / allChords.length * 100) : 0, suggestions };
+}
+
+export type SongVoicingCompatibility = { status: "verified" | "reference-only" | "unavailable"; message: string };
+/** Chord diagrams contain no per-tuning metadata, so only standard guitar shapes can be called verified. */
+export function assessSongVoicingCompatibility(variation: LibrarySong["variations"][number] | undefined, shapes: readonly { frets: readonly number[] }[]): SongVoicingCompatibility {
+  if (!shapes.length) return { status: "unavailable", message: "No authored chord-shape data is available for this voicing mode." };
+  if (!variation) return { status: "reference-only", message: "Choose a variation to check these shapes against its instrument and tuning." };
+  const instrument = variation.instrument ?? "guitar";
+  if (instrument === "guitar" && variation.tuningId === "standard" && shapes.every((shape) => shape.frets.length === 6)) return { status: "verified", message: "Known six-string shapes match standard guitar tuning. Capo is treated as the movable nut." };
+  return { status: "reference-only", message: `These chord diagrams are references only: ${instrument} in ${variation.tuningLabel ?? variation.tuningId} has no matching authored voicing metadata. Verify each shape before playing.` };
 }
 
 export type ScoreFollowerMeasure = { id: string; number: number; beats: number; chords: string[]; chordEvents: Array<{ chord: string; startBeat: number }>; lyrics: string[]; approximate: boolean };

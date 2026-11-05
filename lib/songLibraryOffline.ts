@@ -1,10 +1,12 @@
-import { assessSongContentExport, migrateSongLibraryState, type LibrarySong, type SongRightsMetadata, type SongSetlist } from "./songLibrary";
+import { assessSongContentExport, migrateSongLibraryState, type LibrarySong, type SongLibraryCollection, type SongRightsMetadata, type SongSetlist } from "./songLibrary";
 
 export type OfflineRehearsalPack = {
   format: "chord-hero-rehearsal-pack";
   version: 1;
   createdAt: string;
   setlist: SongSetlist;
+  /** Optional collection identity; older rehearsal packs remain valid without it. */
+  library?: { id: string; name: string; description?: string };
   songs: LibrarySong[];
   sourceOnly: Array<{ songId: string; title: string; artist: string; url: string; license: string; rights?: SongRightsMetadata }>;
   includesMedia: false;
@@ -31,11 +33,27 @@ export function createOfflineRehearsalPack(setlist: SongSetlist, catalog: Librar
   };
 }
 
+/** Export a named collection using the same bounded, rights-aware format as a setlist. */
+export function createOfflineLibraryPack(collection: SongLibraryCollection, catalog: LibrarySong[], now = new Date().toISOString()): OfflineRehearsalPack {
+  const songsById = new Map(catalog.map((song) => [song.id, song]));
+  const songIds = [...new Set(collection.songIds)].filter((id) => songsById.has(id)).slice(0, 100);
+  const setlist: SongSetlist = {
+    id: `offline-library-${collection.id}`.slice(0, 100),
+    name: collection.name.slice(0, 80),
+    targetDurationMinutes: Math.max(5, Math.min(600, songIds.length * 5)),
+    entries: songIds.map((songId) => ({ songId, variationId: songsById.get(songId)?.variations[0]?.id })),
+    createdAt: collection.createdAt,
+    updatedAt: collection.updatedAt,
+  };
+  return { ...createOfflineRehearsalPack(setlist, catalog, now), library: { id: collection.id.slice(0, 100), name: collection.name.slice(0, 80), description: collection.description.slice(0, 500) } };
+}
+
 /** Reject malformed/oversized packs before the caller changes persisted library state. */
 export function parseOfflineRehearsalPack(input: unknown): OfflineRehearsalPack {
   if (!input || typeof input !== "object") throw new Error("This file is not a Chord Hero rehearsal pack.");
   const raw = input as Partial<OfflineRehearsalPack>;
   if (raw.format !== "chord-hero-rehearsal-pack" || raw.version !== 1 || !raw.setlist || !Array.isArray(raw.songs) || !Array.isArray(raw.sourceOnly)) throw new Error("The rehearsal pack format or version is unsupported.");
+  if (raw.library && (typeof raw.library.id !== "string" || typeof raw.library.name !== "string" || !raw.library.id.trim() || !raw.library.name.trim())) throw new Error("The pack's library identity is invalid.");
   if (raw.songs.length > 100 || raw.sourceOnly.length > 100 || !Array.isArray(raw.setlist.entries) || raw.setlist.entries.length > 100) throw new Error("This pack exceeds the supported song or setlist limit.");
   const validSongs = raw.songs.every((song) => song && typeof song.id === "string" && typeof song.title === "string" && Array.isArray(song.sections) && Array.isArray(song.variations));
   if (!validSongs || typeof raw.setlist.id !== "string" || typeof raw.setlist.name !== "string") throw new Error("The rehearsal pack contains incomplete song or setlist records.");
@@ -63,5 +81,5 @@ export function parseOfflineRehearsalPack(input: unknown): OfflineRehearsalPack 
     if (!item.url) return [{ songId: item.songId.slice(0, 160), title: item.title.slice(0, 160), artist: item.artist.slice(0, 160), url: "", license: String(item.license ?? "Not verified").slice(0, 240) }];
     try { const url = new URL(item.url); if (url.protocol !== "https:" && url.protocol !== "http:") return []; return [{ songId: item.songId.slice(0, 160), title: item.title.slice(0, 160), artist: item.artist.slice(0, 160), url: url.toString().slice(0, 500), license: String(item.license ?? "Not verified").slice(0, 240), rights: item.rights && ["public-domain", "licensed", "authorized", "user-provided", "unknown"].includes(item.rights.status) ? { status: item.rights.status, evidence: item.rights.evidence?.slice(0, 500), provider: item.rights.provider?.slice(0, 120), verifiedAt: typeof item.rights.verifiedAt === "string" && !Number.isNaN(Date.parse(item.rights.verifiedAt)) ? item.rights.verifiedAt : undefined } : undefined }]; } catch { return []; }
   });
-  return { format: "chord-hero-rehearsal-pack", version: 1, createdAt: typeof raw.createdAt === "string" && !Number.isNaN(Date.parse(raw.createdAt)) ? raw.createdAt : new Date(0).toISOString(), setlist: { ...raw.setlist, entries }, songs, sourceOnly, includesMedia: false };
+  return { format: "chord-hero-rehearsal-pack", version: 1, createdAt: typeof raw.createdAt === "string" && !Number.isNaN(Date.parse(raw.createdAt)) ? raw.createdAt : new Date(0).toISOString(), setlist: { ...raw.setlist, entries }, library: raw.library ? { id: raw.library.id.slice(0, 100), name: raw.library.name.trim().slice(0, 80), description: typeof raw.library.description === "string" ? raw.library.description.slice(0, 500) : undefined } : undefined, songs, sourceOnly, includesMedia: false };
 }

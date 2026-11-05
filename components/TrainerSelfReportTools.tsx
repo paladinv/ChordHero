@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Chord } from "./ChordDiagram";
 import type { EvidenceRound } from "../lib/trainerEvidence";
+import { normalizeTrainerDiagnosticTags, summarizeTrainerDiagnostics, TRAINER_PHASES, type TrainerDiagnosticTag, type TrainerPhase, type TrainerPhaseRating, type TrainerTimingMark } from "../lib/trainerRoundDiagnostics";
 
-export type MissTag = "late" | "muted" | "fingerMovement" | "tensionFatigue";
+export type MissTag = TrainerDiagnosticTag;
 export function BenchmarkResult({ latest, previous }: { latest: number; previous?: number }) {
   const delta = latest - (previous ?? latest);
   return <strong className="trainer-benchmark-result">Latest result: {latest} clean changes in 60 seconds{previous === undefined ? " · first comparable run" : ` · ${delta >= 0 ? "+" : ""}${delta} vs previous comparable run (${previous})`}</strong>;
@@ -14,13 +15,30 @@ export function RetentionResult({ value }: { value: { interval: number; source: 
 }
 const TAGS: Array<[MissTag, string]> = [["late", "Late change"], ["muted", "Muted string"], ["fingerMovement", "Finger movement"], ["tensionFatigue", "Tension / fatigue"]];
 
-export function MissTagPicker({ value, onChange, rounds }: { value: MissTag[]; onChange: (next: MissTag[]) => void; rounds: Array<EvidenceRound & { missTags?: Record<number, MissTag[]> }> }) {
+export function MissTagPicker({ value, onChange, rounds, rhythmAware = false }: { value: MissTag[]; onChange: (next: MissTag[]) => void; rounds: Array<EvidenceRound & { missTags?: Record<number, MissTag[]> }>; rhythmAware?: boolean }) {
   const recurring = useMemo(() => {
     const counts = new Map<MissTag, number>();
-    rounds.slice(0, 100).forEach((round) => Object.values(round.missTags ?? {}).flat().forEach((tag) => counts.set(tag, (counts.get(tag) ?? 0) + 1)));
+    rounds.slice(0, 100).forEach((round) => Object.values(round.missTags ?? {}).flat().filter((tag) => !tag.startsWith("phase:") && !tag.startsWith("timing:")).forEach((tag) => counts.set(tag, (counts.get(tag) ?? 0) + 1)));
     return [...counts].filter(([, count]) => count >= 2).sort((a, b) => b[1] - a[1]);
   }, [rounds]);
-  return <div className="trainer-self-report-tags"><small>Optional self-report — what made this change difficult?</small>{TAGS.map(([tag, label]) => <button type="button" key={tag} aria-pressed={value.includes(tag)} onClick={() => onChange(value.includes(tag) ? value.filter((item) => item !== tag) : [...value, tag].slice(0, 4))}>{label}</button>)}{recurring.length > 0 && <small>Recurring self-reports: {recurring.map(([tag, count]) => `${TAGS.find(([id]) => id === tag)?.[1]} (${count})`).join(" · ")}. These are not automatically detected.</small>}</div>;
+  const summary = useMemo(() => summarizeTrainerDiagnostics(rounds), [rounds]);
+  const causeTags = value.filter((tag) => !tag.startsWith("phase:") && !tag.startsWith("timing:"));
+  const setCause = (tag: MissTag) => onChange(normalizeTrainerDiagnosticTags(value.includes(tag) ? value.filter((item) => item !== tag) : [...causeTags, tag]));
+  const phaseRating = (phase: TrainerPhase) => value.find((tag) => tag.startsWith(`phase:${phase}:`))?.split(":")[2] as TrainerPhaseRating | undefined;
+  const setPhase = (phase: TrainerPhase, rating: TrainerPhaseRating) => {
+    const prefix = `phase:${phase}:`;
+    const current = phaseRating(phase);
+    onChange(normalizeTrainerDiagnosticTags([...value.filter((tag) => !tag.startsWith(prefix)), ...(current === rating ? [] : [`${prefix}${rating}` as MissTag])]));
+  };
+  const timingMark = value.find((tag) => tag.startsWith("timing:"))?.slice("timing:".length) as TrainerTimingMark | undefined;
+  const setTiming = (mark: TrainerTimingMark) => onChange(normalizeTrainerDiagnosticTags([...value.filter((tag) => !tag.startsWith("timing:")), ...(timingMark === mark ? [] : [`timing:${mark}` as MissTag])]));
+  return <details className="trainer-self-report-tags"><summary>Optional movement and timing check</summary><small>Self-report only — the Trainer does not infer these phases from sound.</small>
+    <div className="trainer-diagnostic-causes"><span>What made this change difficult?</span>{TAGS.map(([tag, label]) => <button type="button" key={tag} aria-pressed={value.includes(tag)} onClick={() => setCause(tag)}>{label}</button>)}</div>
+    <div className="trainer-phase-ratings" role="group" aria-label="Rate each transition phase"><span>How did each stage feel?</span>{TRAINER_PHASES.map(({ id, label }) => <div key={id}><strong>{label}</strong><button type="button" aria-pressed={phaseRating(id) === "steady"} onClick={() => setPhase(id, "steady")}>Steady</button><button type="button" aria-pressed={phaseRating(id) === "needsWork"} onClick={() => setPhase(id, "needsWork")}>Needs work</button></div>)}</div>
+    {rhythmAware && <div className="trainer-timing-self-report" role="group" aria-label="Mark chord-change timing"><span>Where did this change land relative to the beat?</span>{(["early", "onBeat", "late"] as TrainerTimingMark[]).map((mark) => <button type="button" key={mark} aria-pressed={timingMark === mark} onClick={() => setTiming(mark)}>{mark === "onBeat" ? "On beat" : mark === "early" ? "Early" : "Late"}</button>)}</div>}
+    <div className="trainer-phase-history"><strong>Recent self-report</strong>{summary.phases.map((phase) => <span key={phase.id}>{phase.label}: {phase.total ? `${phase.steady}/${phase.total} steady` : "no ratings"}</span>)}{rhythmAware && <span>Timing: {summary.timing.total ? `${summary.timing.onBeat}/${summary.timing.total} on beat · ${summary.timing.early} early · ${summary.timing.late} late` : "no marks"}</span>}</div>
+    {recurring.length > 0 && <small>Recurring causes: {recurring.map(([tag, count]) => `${TAGS.find(([id]) => id === tag)?.[1]} (${count})`).join(" · ")}. These are not automatically detected.</small>}
+  </details>;
 }
 
 type Probe = { from: string; to: string; baseline: number | null; after: number | null; step: "baseline" | "drill" | "retest" | "result"; updated: number };

@@ -1,4 +1,5 @@
 export const RIGHT_HAND_ROUTINE_STEP_LIMIT = 32;
+export const RIGHT_HAND_ROUTINE_UNDO_LIMIT = 20;
 import type { RightHandTechnique } from "./rightHandExercises";
 // Keep the editor helper dependency-free so it can be tested in Node without
 // loading the browser exercise catalogue. This mirrors validRightHandPatternToken.
@@ -12,6 +13,26 @@ function validRightHandPatternToken(token: string, technique: RightHandTechnique
 function insertionIndex(index: number, length: number) {
   if (!Number.isFinite(index)) return length;
   return Math.max(0, Math.min(length, Math.trunc(index)));
+}
+
+export type RightHandRoutineEditorState = { pattern: string[]; undo: string[][] };
+
+export function rightHandRoutineEditorState(pattern: readonly string[] = []): RightHandRoutineEditorState {
+  return { pattern: [...pattern], undo: [] };
+}
+
+export function editRightHandRoutinePattern(state: RightHandRoutineEditorState, nextPattern: readonly string[], limit = RIGHT_HAND_ROUTINE_UNDO_LIMIT) {
+  if (state.pattern.length === nextPattern.length && state.pattern.every((token, index) => token === nextPattern[index])) return state;
+  const requestedLimit = Number.isFinite(limit) ? Math.trunc(limit) : RIGHT_HAND_ROUTINE_UNDO_LIMIT;
+  const history = Math.max(1, Math.min(RIGHT_HAND_ROUTINE_UNDO_LIMIT, requestedLimit));
+  const prior = history === 1 ? [] : state.undo.slice(-(history - 1));
+  return { pattern: [...nextPattern], undo: [...prior, [...state.pattern]] };
+}
+
+export function undoRightHandRoutinePattern(state: RightHandRoutineEditorState): RightHandRoutineEditorState {
+  const previous = state.undo.at(-1);
+  if (!previous) return state;
+  return { pattern: [...previous], undo: state.undo.slice(0, -1) };
 }
 
 export function insertRoutineToken(pattern: readonly string[], token: string, index: number, limit = RIGHT_HAND_ROUTINE_STEP_LIMIT) {

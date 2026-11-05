@@ -13,7 +13,7 @@ const INTERVAL_LABELS: Record<number, string> = { 0: "R", 1: "♭2", 2: "2/9", 3
 const STANDARD_OPEN_MIDI = [40, 45, 50, 55, 59, 64];
 const STANDARD_OPEN_PITCH = [4, 9, 2, 7, 11, 4];
 
-export type SupportedInstrument = "ukulele" | "baritone-guitar" | "seven-string";
+export type SupportedInstrument = "guitar" | "ukulele" | "baritone-guitar" | "seven-string";
 export type PersonalComfortProfile = { maxFretSpan: number; maxFretPosition: number; avoidBarre: boolean; avoidPinky: boolean };
 export const DEFAULT_PERSONAL_COMFORT: PersonalComfortProfile = { maxFretSpan: 7, maxFretPosition: 12, avoidBarre: false, avoidPinky: false };
 export function matchesPersonalComfort(entry: Pick<ChordLibraryItem, "chord">, profile: PersonalComfortProfile) {
@@ -23,6 +23,30 @@ export function matchesPersonalComfort(entry: Pick<ChordLibraryItem, "chord">, p
   if (profile.avoidPinky && entry.chord.fingers?.includes(4)) return false;
   if (fretted.length && Math.max(...fretted) > Math.max(1, Math.min(24, profile.maxFretPosition ?? 24))) return false;
   return span <= Math.max(1, Math.min(7, profile.maxFretSpan));
+}
+
+export type FrettingEffort = { score: number; label: "easier" | "moderate" | "demanding"; fretSpan: number; highestFret: number; likelyBarre: boolean; hints: string[] };
+
+/** Observable-shape estimate only; it does not infer hand size, pain, or exact finger assignment. */
+export function estimateFrettingEffort(frets: readonly number[]): FrettingEffort {
+  const fretted = frets.map((fret, string) => ({ fret, string })).filter((item) => Number.isInteger(item.fret) && item.fret > 0);
+  const fretValues = fretted.map((item) => item.fret);
+  const fretSpan = fretValues.length ? Math.max(...fretValues) - Math.min(...fretValues) : 0;
+  const highestFret = fretValues.length ? Math.max(...fretValues) : 0;
+  let longestSameFretRun = 1;
+  let currentRun = 1;
+  for (let index = 1; index < fretted.length; index += 1) {
+    currentRun = fretted[index].string === fretted[index - 1].string + 1 && fretted[index].fret === fretted[index - 1].fret ? currentRun + 1 : 1;
+    longestSameFretRun = Math.max(longestSameFretRun, currentRun);
+  }
+  const likelyBarre = longestSameFretRun >= 3;
+  const hints = [
+    ...(fretSpan >= 4 ? [`Fretted positions span ${fretSpan} frets.`] : []),
+    ...(highestFret >= 9 ? [`Shape reaches fret ${highestFret}.`] : []),
+    ...(likelyBarre ? ["Three or more adjacent strings share a fret; a barre may be involved."] : []),
+  ];
+  const score = Math.max(0, Math.min(100, Math.round(fretSpan * 13 + Math.max(0, highestFret - 4) * 2 + Math.max(0, fretted.length - 3) * 2 + (likelyBarre ? 12 : 0))));
+  return { score, label: score < 25 ? "easier" : score < 55 ? "moderate" : "demanding", fretSpan, highestFret, likelyBarre, hints };
 }
 /** Conservative fingering flags. Results are prompts for human review, never validation verdicts. */
 export function fingeringReviewHints(entry: Pick<ChordLibraryItem, "chord">) {
@@ -34,6 +58,7 @@ export function fingeringReviewHints(entry: Pick<ChordLibraryItem, "chord">) {
   if ([...assigned.values()].some((positions) => positions.size > 1) && !entry.chord.barre) hints.push("One finger is assigned to multiple frets without a marked barre; confirm the fingering.");
   if (fretted.length && Math.max(...fretted.map((item) => item.fret)) - Math.min(...fretted.map((item) => item.fret)) >= 5) hints.push("The marked frets span five or more frets; check that the stretch is intentional.");
   if (soundingCount < 3) hints.push("Fewer than three strings sound; confirm this partial voicing is intentional.");
+  hints.push(...estimateFrettingEffort(entry.chord.frets).hints);
   return hints;
 }
 export type StrumDirection = "down" | "up" | "alternate";
@@ -49,9 +74,26 @@ export function matchedVoicingNoteGain(noteCount: number, basePeakGain = 0.055) 
 export type AudioPreviewSettings = { direction: StrumDirection; articulation: PreviewArticulation; tone: SyntheticTone };
 export const DEFAULT_AUDIO_PREVIEW_SETTINGS: AudioPreviewSettings = { direction: "down", articulation: "ring", tone: "triangle" };
 export const INSTRUMENT_TUNINGS: Record<SupportedInstrument, { label: string; notes: string[]; midi: number[] }> = {
+  guitar: { label: "Guitar · standard E A D G B E", notes: ["E", "A", "D", "G", "B", "E"], midi: [40, 45, 50, 55, 59, 64] },
   ukulele: { label: "Ukulele · re-entrant G C E A", notes: ["G", "C", "E", "A"], midi: [67, 60, 64, 69] },
   "baritone-guitar": { label: "Baritone guitar · B E A D F# B", notes: ["B", "E", "A", "D", "F#", "B"], midi: [35, 40, 45, 50, 54, 59] },
   "seven-string": { label: "Seven-string guitar · B E A D G B E", notes: ["B", "E", "A", "D", "G", "B", "E"], midi: [35, 40, 45, 50, 55, 59, 64] },
+};
+
+export type VoicingStringMode = "mute" | "open" | "fretted" | "any";
+export type VoicingRegister = "any" | "low" | "middle" | "high";
+export type VoicingGenerationConstraints = {
+  tuningNotes?: readonly string[];
+  globalCapo?: number;
+  capoByString?: readonly number[];
+  bassPitchClass?: number | null;
+  register?: VoicingRegister;
+  maxFretSpan?: number;
+  maxFretPosition?: number;
+  maxSearchLeaves?: number;
+  targetTopPitchClass?: number | null;
+  avoidLikelyBarre?: boolean;
+  stringModes?: readonly VoicingStringMode[];
 };
 
 export type GeneratedVoicing = {
@@ -62,6 +104,9 @@ export type GeneratedVoicing = {
   baseFret: number;
   score: number;
   bass: string;
+  topNote: string;
+  effort: number;
+  likelyBarre: boolean;
   coverage: string[];
 };
 
@@ -110,12 +155,13 @@ export function explainVoicingChoice(entry: Pick<ChordLibraryItem, "position" | 
 export type BassAnalysis = { midi: number; note: string; degree: string; isChordTone: boolean } | null;
 
 /** Analyze the actual lowest sounding string, including alternate tuning and capo. */
-export function analyzeVoicingBass(frets: readonly number[], tuning: readonly string[], root: string, quality: string, capo = 0): BassAnalysis {
+export function analyzeVoicingBass(frets: readonly number[], tuning: readonly string[], root: string, quality: string, capo = 0, capoByString: readonly number[] = []): BassAnalysis {
   if (frets.length !== tuning.length || !frets.length || NOTE_INDEX[root] === undefined) return null;
   const notes = frets.flatMap((fret, index) => {
     const pitch = NOTE_INDEX[tuning[index] ?? ""];
     if (!Number.isInteger(fret) || fret < 0 || pitch === undefined) return [];
-    const midi = (STANDARD_OPEN_MIDI[index] ?? 40 + index * 5) + signedPitchDelta(pitch - (STANDARD_OPEN_PITCH[index] ?? 0)) + fret + Math.max(0, Math.round(capo));
+    const extraCapo = Math.max(0, Math.round(Number(capoByString[index]) || 0));
+    const midi = (STANDARD_OPEN_MIDI[index] ?? 40 + index * 5) + signedPitchDelta(pitch - (STANDARD_OPEN_PITCH[index] ?? 0)) + fret + Math.max(0, Math.round(capo)) + extraCapo;
     return [{ midi, pitch: ((midi % 12) + 12) % 12 }];
   });
   if (!notes.length) return null;
@@ -156,51 +202,91 @@ export function buildSyntheticStrumPlan(notes: readonly number[], settings: Audi
 }
 
 /** Generate a small set of verified pitch-correct shapes. Work is capped by fret windows and result count. */
-export function generateInstrumentVoicings(root: string, quality: string, instrument: SupportedInstrument, maxResults = 5): GeneratedVoicing[] {
-  const tuning = INSTRUMENT_TUNINGS[instrument];
+export function generateInstrumentVoicings(root: string, quality: string, instrument: SupportedInstrument, maxResults = 5, constraints: VoicingGenerationConstraints = {}): GeneratedVoicing[] {
+  const preset = INSTRUMENT_TUNINGS[instrument];
   const rootPitch = NOTE_INDEX[root];
-  if (!tuning || rootPitch === undefined) return [];
+  if (!preset || rootPitch === undefined) return [];
+  const tuningNotes = (constraints.tuningNotes?.length ? constraints.tuningNotes : preset.notes).map((note) => {
+    const normalized = typeof note === "string" ? note.trim().replace("♯", "#").replace("♭", "b") : "";
+    return NOTE_INDEX[normalized] === undefined ? "" : normalized;
+  });
+  if (tuningNotes.some((note) => !note) || tuningNotes.length < 4 || tuningNotes.length > 7) return [];
+  const globalCapo = Math.max(0, Math.min(24, Math.round(Number(constraints.globalCapo) || 0)));
+  const capoByString = Array.from({ length: tuningNotes.length }, (_, index) => Math.max(0, Math.min(24, Math.round(Number(constraints.capoByString?.[index]) || 0))));
+  if (constraints.capoByString && constraints.capoByString.length !== tuningNotes.length) return [];
+  const requestedMaxPosition = Number(constraints.maxFretPosition);
+  const requestedMaxSpan = Number(constraints.maxFretSpan);
+  const requestedResultLimit = Number(maxResults);
+  const resultLimit = Math.max(1, Math.min(8, Math.round(Number.isFinite(requestedResultLimit) ? requestedResultLimit : 5)));
+  const maxFretPosition = Math.max(1, Math.min(24, Math.round(Number.isFinite(requestedMaxPosition) ? requestedMaxPosition : 15)));
+  const maxFretSpan = Math.max(0, Math.min(12, Math.round(Number.isFinite(requestedMaxSpan) ? requestedMaxSpan : 4)));
+  const stringModes = Array.from({ length: tuningNotes.length }, (_, index) => ["mute", "open", "fretted", "any"].includes(String(constraints.stringModes?.[index])) ? constraints.stringModes![index] : "any") as VoicingStringMode[];
+  if (constraints.stringModes && constraints.stringModes.length !== tuningNotes.length) return [];
+  const bassPitchClass = constraints.bassPitchClass === null || constraints.bassPitchClass === undefined ? null : normalizedPitch(Number(constraints.bassPitchClass));
+  const targetTopPitchClass = constraints.targetTopPitchClass === null || constraints.targetTopPitchClass === undefined ? null : normalizedPitch(Number(constraints.targetTopPitchClass));
+  const register: VoicingRegister = ["any", "low", "middle", "high"].includes(String(constraints.register)) ? constraints.register as VoicingRegister : "any";
   const intervals = intervalsForQuality(quality).map(normalizedPitch);
   const targets = new Set(intervals.map((interval) => normalizedPitch(rootPitch + interval)));
+  const baseMidi = tuningNotes.map((note, index) => {
+    const pitch = NOTE_INDEX[note];
+    const presetMidi = tuningNotes.length === preset.notes.length ? preset.midi[index] : undefined;
+    return (presetMidi ?? STANDARD_OPEN_MIDI[index] ?? 40 + index * 5) + signedPitchDelta(pitch - (presetMidi === undefined ? STANDARD_OPEN_PITCH[index] ?? 0 : NOTE_INDEX[preset.notes[index]] ?? 0));
+  });
   const results: GeneratedVoicing[] = [];
   const signatures = new Set<string>();
-  const windows = [0, 1, 3, 5, 7, 9, 11, 13];
-
+  const windows = Array.from(new Set([0, 1, 3, 5, 7, 9, 11, 13].filter((start) => start <= maxFretPosition)));
+  let leaves = 0;
+  const maxLeaves = Math.max(1_000, Math.min(100_000, Math.round(Number(constraints.maxSearchLeaves) || 100_000)));
+  const candidateLimit = Math.min(80, resultLimit * 8);
   for (const start of windows) {
-    const candidates = tuning.notes.map((open) => {
+    if (leaves >= maxLeaves) break;
+    const candidates = tuningNotes.map((open, index) => {
       const pitch = NOTE_INDEX[open];
-      const frets = Array.from({ length: start === 0 ? 5 : 4 }, (_, index) => start + index)
-        .filter((fret) => fret <= 15 && targets.has(normalizedPitch(pitch + fret)));
-      return [-1, ...frets].slice(0, 5);
+      const mode = stringModes[index];
+      if (mode === "mute") return [-1];
+      if (mode === "open") return [0];
+      const upper = Math.min(maxFretPosition - globalCapo - capoByString[index], start === 0 ? 4 : start + 3);
+      const frets = upper < Math.max(1, start) ? [] : Array.from({ length: upper - Math.max(1, start) + 1 }, (_, offset) => Math.max(1, start) + offset)
+        .filter((fret) => targets.has(normalizedPitch(pitch + globalCapo + capoByString[index] + fret)));
+      return mode === "fretted" ? frets.slice(0, 5) : [-1, ...frets].slice(0, 6);
     });
-    const current = new Array<number>(tuning.notes.length).fill(-1);
+    if (candidates.some((items) => !items.length)) continue;
+    const current = new Array<number>(tuningNotes.length).fill(-1);
     const visit = (string: number) => {
-      if (results.length >= 80) return;
+      if (leaves >= maxLeaves || results.length >= candidateLimit) return;
       if (string < current.length) {
         candidates[string].forEach((fret) => { current[string] = fret; visit(string + 1); });
         return;
       }
-      const sounding = current.flatMap((fret, index) => fret < 0 ? [] : [{ fret, index, midi: tuning.midi[index] + fret, pitch: normalizedPitch(NOTE_INDEX[tuning.notes[index]] + fret) }]);
-      if (sounding.length < Math.min(3, tuning.notes.length)) return;
+      leaves += 1;
+      const sounding = current.flatMap((fret, index) => fret < 0 ? [] : [{ fret, index, midi: baseMidi[index] + globalCapo + capoByString[index] + fret, pitch: normalizedPitch(NOTE_INDEX[tuningNotes[index]] + globalCapo + capoByString[index] + fret), physicalFret: globalCapo + capoByString[index] + fret }]);
+      if (sounding.length < Math.min(3, tuningNotes.length)) return;
       const actual = new Set(sounding.map((item) => item.pitch));
       if ([...targets].some((pitch) => !actual.has(pitch)) || [...actual].some((pitch) => !targets.has(pitch))) return;
-      const fretted = sounding.map((item) => item.fret).filter((fret) => fret > 0);
+      const fretted = sounding.filter((item) => item.fret > 0).map((item) => item.physicalFret);
       const span = fretted.length ? Math.max(...fretted) - Math.min(...fretted) : 0;
-      if (span > 4) return;
+      if (span > maxFretSpan || sounding.some((item) => item.physicalFret > maxFretPosition)) return;
+      const ordered = [...sounding].sort((a, b) => a.midi - b.midi);
+      const lowest = ordered[0];
+      const highest = ordered.at(-1)!;
+      if (bassPitchClass !== null && lowest.pitch !== bassPitchClass) return;
+      if (targetTopPitchClass !== null && highest.pitch !== targetTopPitchClass) return;
+      if ((register === "low" && lowest.midi >= 60) || (register === "middle" && (lowest.midi < 60 || lowest.midi >= 72)) || (register === "high" && lowest.midi < 72)) return;
+      const effort = estimateFrettingEffort(current.map((fret, index) => fret < 0 ? fret : globalCapo + capoByString[index] + fret));
+      if (constraints.avoidLikelyBarre && effort.likelyBarre) return;
       const signature = current.join(",");
       if (signatures.has(signature)) return;
       signatures.add(signature);
-      const ordered = [...sounding].sort((a, b) => a.midi - b.midi);
-      const bassPitch = ordered[0].pitch;
+      const bassPitch = lowest.pitch;
       const openCount = sounding.filter((item) => item.fret === 0).length;
       const mutedCount = current.filter((fret) => fret < 0).length;
       const baseFret = fretted.length ? Math.min(...fretted) : 1;
-      const score = span * 5 + baseFret + mutedCount * 2 - openCount * 2 + (bassPitch === rootPitch ? -5 : 4);
-      results.push({ frets: [...current], midi: current.map((fret, index) => fret < 0 ? null : tuning.midi[index] + fret), notes: current.map((fret, index) => fret < 0 ? "×" : SHARP_NAMES[normalizedPitch(NOTE_INDEX[tuning.notes[index]] + fret)]), intervals: current.map((fret, index) => fret < 0 ? "×" : INTERVAL_LABELS[normalizedPitch(NOTE_INDEX[tuning.notes[index]] + fret - rootPitch)]), baseFret, score, bass: SHARP_NAMES[bassPitch], coverage: intervals.map((interval) => INTERVAL_LABELS[interval]) });
+      const score = span * 5 + baseFret + mutedCount * 2 - openCount * 2 + (bassPitch === rootPitch ? -5 : 4) + Math.max(0, lowest.midi - 60) / 24 + effort.score * 0.08;
+      results.push({ frets: [...current], midi: current.map((fret, index) => fret < 0 ? null : baseMidi[index] + globalCapo + capoByString[index] + fret), notes: current.map((fret, index) => fret < 0 ? "×" : SHARP_NAMES[normalizedPitch(NOTE_INDEX[tuningNotes[index]] + globalCapo + capoByString[index] + fret)]), intervals: current.map((fret, index) => fret < 0 ? "×" : INTERVAL_LABELS[normalizedPitch(NOTE_INDEX[tuningNotes[index]] + globalCapo + capoByString[index] + fret - rootPitch)]), baseFret, score, bass: SHARP_NAMES[bassPitch], topNote: SHARP_NAMES[highest.pitch], effort: effort.score, likelyBarre: effort.likelyBarre, coverage: intervals.map((interval) => INTERVAL_LABELS[interval]) });
     };
     visit(0);
   }
-  return results.sort((a, b) => a.score - b.score || a.frets.join(",").localeCompare(b.frets.join(","))).slice(0, Math.max(1, Math.min(8, maxResults)));
+  return results.sort((a, b) => a.score - b.score || a.frets.join(",").localeCompare(b.frets.join(","))).slice(0, resultLimit);
 }
 
 export type VoicingCoverage = { contacts: Array<{ string: number; fret: number; label: string; emphasis: "root" | "third" | "fifth" | "seventh" | "color" }>; present: string[]; missing: string[]; summary: string };
@@ -325,6 +411,48 @@ export function compareChartVersions(before: VersionSnapshot, after: VersionSnap
   const notesChanged = (before.annotations?.notes ?? "") !== (after.annotations?.notes ?? "");
   return { added, removed, moved, changedSettings, tagAdded, tagRemoved, notesChanged, unchanged: !added.length && !removed.length && !moved.length && !changedSettings.length && !tagAdded.length && !tagRemoved.length && !notesChanged };
 }
+
+type HistorySectionSnapshot = { id?: string; title?: string; chords?: readonly string[]; meter?: string; bpm?: number; repeats?: number };
+export type ChartHistoryChangeSummary = ReturnType<typeof compareChartVersions> & {
+  sectionsAdded: string[];
+  sectionsRemoved: string[];
+  sectionsChanged: string[];
+  occurrenceDelta: number;
+  summary: string[];
+};
+
+/** Extend the compact chart comparison with arrangement-level information so
+ * history restore can show what will change before the user loads a snapshot. */
+export function summarizeChartHistoryChange(before: VersionSnapshot & { arrangement?: { sections?: readonly HistorySectionSnapshot[] } }, after: VersionSnapshot & { arrangement?: { sections?: readonly HistorySectionSnapshot[] } }): ChartHistoryChangeSummary {
+  const base = compareChartVersions(before, after);
+  const beforeSections = (before.arrangement?.sections ?? []).slice(0, 40);
+  const afterSections = (after.arrangement?.sections ?? []).slice(0, 40);
+  const key = (section: HistorySectionSnapshot) => String(section.id ?? section.title ?? "section").slice(0, 80);
+  const beforeByKey = new Map(beforeSections.map((section) => [key(section), section]));
+  const afterByKey = new Map(afterSections.map((section) => [key(section), section]));
+  const sectionsAdded = afterSections.filter((section) => !beforeByKey.has(key(section))).map((section) => key(section));
+  const sectionsRemoved = beforeSections.filter((section) => !afterByKey.has(key(section))).map((section) => key(section));
+  const sectionsChanged = afterSections.flatMap((section) => {
+    const previous = beforeByKey.get(key(section));
+    if (!previous || JSON.stringify({ chords: previous.chords ?? [], meter: previous.meter, bpm: previous.bpm, repeats: previous.repeats }) === JSON.stringify({ chords: section.chords ?? [], meter: section.meter, bpm: section.bpm, repeats: section.repeats })) return [];
+    return [key(section)];
+  });
+  const count = (sections: readonly HistorySectionSnapshot[]) => sections.reduce((total, section) => total + (section.chords?.length ?? 0), 0);
+  const occurrenceDelta = count(afterSections) - count(beforeSections);
+  const summary = [
+    sectionsAdded.length ? `Added sections: ${sectionsAdded.join(", ")}.` : "",
+    sectionsRemoved.length ? `Removed sections: ${sectionsRemoved.join(", ")}.` : "",
+    sectionsChanged.length ? `Changed sections: ${sectionsChanged.join(", ")}.` : "",
+    occurrenceDelta ? `${occurrenceDelta > 0 ? "Added" : "Removed"} ${Math.abs(occurrenceDelta)} chord occurrence${Math.abs(occurrenceDelta) === 1 ? "" : "s"}.` : "",
+    base.added.length ? `Added ${base.added.length} selected voicing${base.added.length === 1 ? "" : "s"}.` : "",
+    base.removed.length ? `Removed ${base.removed.length} selected voicing${base.removed.length === 1 ? "" : "s"}.` : "",
+    base.changedSettings.length ? `Changed ${base.changedSettings.length} setting${base.changedSettings.length === 1 ? "" : "s"}.` : "",
+    base.notesChanged ? "Changed chart notes." : "",
+  ].filter(Boolean);
+  return { ...base, sectionsAdded, sectionsRemoved, sectionsChanged, occurrenceDelta, summary };
+}
+
+export const compareChartHistory = summarizeChartHistoryChange;
 
 export function chordLearningNote(entry: Pick<ChordLibraryItem, "root" | "quality" | "position" | "inversion" | "practiceFocus">) {
   const intervals = intervalsForQuality(entry.quality).map((interval) => INTERVAL_LABELS[normalizedPitch(interval)]).join("–");

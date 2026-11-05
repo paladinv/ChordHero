@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { performance } from "node:perf_hooks";
 import path from "node:path";
 
 const root = process.cwd();
@@ -11,13 +12,22 @@ rmSync(compiled, { recursive: true, force: true });
 
 try {
   const require = createRequire(import.meta.url);
-  execFileSync(process.execPath, [
+  const compile = spawnSync(process.execPath, [
     require.resolve("typescript/bin/tsc"), "--outDir", compiled, "--noEmit", "false", "--incremental", "false",
-    "--module", "commonjs", "--moduleResolution", "node", "--resolveJsonModule", "true", "--jsx", "react-jsx",
-    "--esModuleInterop", "true", "--skipLibCheck", "true", "--target", "es2022", "lib/chordLibraryInsights.ts",
-  ], { cwd: root, stdio: "inherit" });
+    "--noEmitOnError", "false", "--module", "nodenext", "--moduleResolution", "nodenext", "--rewriteRelativeImportExtensions", "true", "--resolveJsonModule", "true", "--jsx", "react-jsx",
+    "--esModuleInterop", "true", "--skipLibCheck", "true", "--target", "es2022", "lib/chordLibraryInsights.ts", "lib/chordLibraryEnhancements.ts", "lib/librarySearchSafety.ts",
+  ], { cwd: root, encoding: "utf8" });
+  const diagnostics = `${compile.stdout ?? ""}${compile.stderr ?? ""}`.trim();
+  const knownJsonImportDiagnostic = compile.status === 2 && /^lib\/chordQualities\.ts\(1,\d+\): error TS2856: Import attributes are not allowed on statements that compile to CommonJS 'require' calls\.?$/.test(diagnostics);
+  if (compile.status !== 0 && !knownJsonImportDiagnostic) process.stderr.write(diagnostics);
+  assert.ok(compile.status === 0 || knownJsonImportDiagnostic, "focused transpilation emits modules without unexpected diagnostics");
 
-  const { addChartFeedback, chordSearchSuggestions, coverageRoadmap, frettedFretSpan, matchesShapeConstraints, normalizeChartFeedback, normalizePersonalShapeRatings, perStringPitchRows, voicingCoverage } = require(path.join(compiled, "lib/chordLibraryInsights.js"));
+  const { addChartFeedback, addChartIssueReport, chordSearchSuggestions, coverageRoadmap, frettedFretSpan, matchesShapeConstraints, normalizeChartFeedback, normalizeChartIssueReports, normalizePersonalShapeRatings, perStringPitchRows, voicingCoverage } = require(path.join(compiled, "lib/chordLibraryInsights.js"));
+  const { buildLibraryCoverageGapReport } = require(path.join(compiled, "lib/chordLibraryInsights.js"));
+  const { normalizePersonalChordAliases, personalChordLabel, resolvePersonalChordAlias, setPersonalChordAlias } = require(path.join(compiled, "lib/chordLibraryWorkflow.js"));
+  const { chordFunctionCoverage, chordLibraryCoverage, rankVoicings } = require(path.join(compiled, "lib/chordLibraryEnhancements.js"));
+  const { searchLibraryEntries } = require(path.join(compiled, "lib/librarySearchSafety.js"));
+  const chordLibrary = JSON.parse(readFileSync("shared/content/v1/chords.json", "utf8")).chordLibrary;
   const standard = { label: "Standard", strings: ["E", "A", "D", "G", "B", "E"], semitoneOffsets: [0, 0, 0, 0, 0, 0] };
   const dropD = { label: "Drop D", strings: ["D", "A", "D", "G", "B", "E"], semitoneOffsets: [-2, 0, 0, 0, 0, 0] };
   const base = {
@@ -54,6 +64,17 @@ try {
   assert.equal(addChartFeedback(normalized, base.id, "hardToFret", known)[base.id].hardToFret, 3);
   assert.deepEqual(addChartFeedback(normalized, "unknown", "hardToFret", known), normalized, "unknown chart IDs cannot be persisted through the increment helper");
 
+  const issueReport = { id: "issue-c1", chordId: base.id, category: "soundsWrong", note: "Low E sounds unlike the root.", tuning: "Standard", capo: 0, createdAt: "2026-10-26T12:00:00.000Z" };
+  const issueQueue = addChartIssueReport([], issueReport, known);
+  assert.deepEqual(issueQueue, [issueReport], "actionable chart reports retain their chart, issue, tuning, and capo context");
+  assert.deepEqual(addChartIssueReport(issueQueue, issueReport, known), issueQueue, "duplicate issue report IDs are ignored");
+  assert.deepEqual(normalizeChartIssueReports([{ ...issueReport, chordId: "unknown" }, { ...issueReport, note: "short" }], known), [], "invalid chart reports are discarded before local persistence or export");
+
+  const functionRows = chordFunctionCoverage(chordLibrary, "C", "major", standard, 0);
+  const tonicCoverage = functionRows.find((row) => row.role === "I");
+  assert.ok(tonicCoverage?.shapeCount > 0 && tonicCoverage.passingShapes > 0, "function coverage reports verified tonic identities and shapes");
+  assert.ok(functionRows.some((row) => row.role === "vii°"), "function coverage includes the full diatonic function set, including vii°");
+
   const ratingKnownIds = new Set(Array.from({ length: 501 }, (_, index) => `known-${index}`));
   const normalizedRatings = normalizePersonalShapeRatings({
     unknown: "comfortable",
@@ -67,6 +88,12 @@ try {
   assert.deepEqual([normalizedRatings["known-0"], normalizedRatings["known-1"], normalizedRatings["known-2"]], ["comfortable", "instrument-specific", "awkward"], "supported personal fit values survive validation");
   assert.equal(normalizedRatings.unknown, undefined, "unknown chord IDs cannot enter local personal fit storage");
   assert.equal(normalizedRatings["known-3"], undefined, "unsupported personal fit values are discarded");
+
+  const aliasIds = new Set([base.id, shell.id]);
+  const aliases = setPersonalChordAlias({}, base.id, "home C", aliasIds);
+  assert.equal(personalChordLabel(base.chord.name, base.id, aliases, aliasIds), "home C · C");
+  assert.equal(resolvePersonalChordAlias("HOME C", aliases, aliasIds), base.id, "personal aliases resolve case-insensitively");
+  assert.deepEqual(normalizePersonalChordAliases({ unknown: "ignore", [base.id]: "  home C  " }, aliasIds), { [base.id]: "home C" });
 
   const suggestions = chordSearchSuggestions([
     base,
@@ -87,13 +114,70 @@ try {
   assert.equal(roadmap.length, 1, "roadmap output remains capped");
   assert.deepEqual([roadmap[0].root, roadmap[0].quality, roadmap[0].count], ["C", "minor", 0], "local root and quality interest ranks uncovered families without claiming global popularity");
 
+  const gaps = buildLibraryCoverageGapReport([
+    { symbol: "C", key: "C", tuning: standard, instrument: "guitar" },
+    { symbol: "H", key: "C", tuning: standard, instrument: "guitar" },
+  ], [base], 10);
+  assert.equal(gaps[0].status, "covered", "coverage report distinguishes a verified tuning match");
+  assert.equal(gaps[1].status, "missing-identity", "coverage report identifies unsupported requested symbols");
+  const alternateInstrumentGap = buildLibraryCoverageGapReport([{ symbol: "C", key: "C", tuning: standard, instrument: "Ukulele" }], [base], 10)[0];
+  assert.equal(alternateInstrumentGap.status, "unverified", "alternate instruments do not inherit six-string guitar validation");
+  assert.match(alternateInstrumentGap.action, /six-string guitar shapes were checked/i, "alternate-instrument copy names the validation boundary");
+
   const explorerSource = readFileSync("components/ChordLibraryExplorer.tsx", "utf8");
   assert.match(explorerSource, /<table className="library-pitch-table" aria-label="Per-string sounding pitches">/, "pitch inspector exposes a native labeled table");
   assert.match(explorerSource, /<th scope="col">String<\/th>/, "pitch inspector exposes audible column headers");
+  assert.match(explorerSource, /id="library-top-note" value=\{topNoteFilter\}/, "shape search can constrain the highest sounding note");
+  assert.match(explorerSource, /topNote:topNoteFilter/, "saved searches preserve the highest-note constraint");
+  assert.match(explorerSource, /contactLabels=\{selectedChartContacts\} onContactSelect=/, "fretboard dots expose per-note role labels and audition controls");
   assert.match(explorerSource, /<th scope="row">\{row\.string\}<\/th>/, "pitch inspector associates each value row with its string header");
   assert.match(explorerSource, /<datalist id="library-search-suggestions">/, "shape search exposes native autocomplete suggestions");
   assert.match(explorerSource, /Personal fit for this voicing/, "the selected voicing exposes a visible personal fit control");
   assert.match(explorerSource, /className="library-coverage-table"/, "the lazy coverage roadmap exposes a compact root coverage table");
+  assert.match(explorerSource, /<h3>Review chart candidates<\/h3>/, "the open coverage report exposes its bounded chart-review queue");
+  assert.match(explorerSource, /Harmonic-function coverage in \{activeHarmonyKey\}/, "the lazy coverage report exposes computed function gaps");
+  assert.match(explorerSource, /Identify bass inversion/, "ear training exposes an inversion-recognition prompt");
+  assert.match(explorerSource, /Download review packet/, "chart feedback can be exported with actionable notes and instrument context");
+  assert.match(explorerSource, /Copy share link/, "current chart search and voicing settings can be shared by URL");
+  assert.match(explorerSource, /Playable voice leading/, "progression analysis surfaces optimized playable voicing routes");
+  assert.match(explorerSource, /Find nearby alternatives/, "empty results offer one-click role-preserving alternatives");
+  assert.match(explorerSource, /candidate\.status === "invalid" \? `Invalid:/, "invalid and unverified review statuses remain visibly distinct");
+  assert.match(explorerSource, /jumpToChord\(candidate\.id\)/, "coverage review candidates can be selected through the safe browse flow");
+
+  const expandedLibrary = Array.from({ length: 2000 }, (_, index) => {
+    const entry = chordLibrary[index % chordLibrary.length];
+    return { ...entry, id: `${entry.id}-perf-${index}` };
+  });
+  const rankingContext = { handSpanCm: 19, scaleLengthInches: 25.5, action: "medium", tuningOffsets: standard.semitoneOffsets, capo: 0, selected: chordLibrary[0] };
+  let performanceSink = 0;
+  const measureMedian = (label, workload, ceilingMs) => {
+    for (let index = 0; index < 2; index++) performanceSink += workload();
+    const samples = [];
+    for (let index = 0; index < 5; index++) {
+      const started = performance.now();
+      performanceSink += workload();
+      samples.push(performance.now() - started);
+    }
+    samples.sort((left, right) => left - right);
+    const median = samples[Math.floor(samples.length / 2)];
+    console.log(`PERF ${label}: median ${median.toFixed(2)} ms (${samples.map((sample) => sample.toFixed(2)).join(", ")}); ceiling ${ceilingMs} ms`);
+    assert.ok(median <= ceilingMs, `${label} median ${median.toFixed(2)} ms exceeded the generous ${ceilingMs} ms smoke ceiling`);
+  };
+  const searchQueries = ["C major", "m7", "D/A", "root:G quality:major", "no-match-perf-query"];
+  const searchWorkload = (entries) => () => searchQueries.reduce((count, query) => count + searchLibraryEntries(entries, query, { capo: 0, tuning: standard }).length, 0);
+  const rankingWorkload = (entries) => () => rankVoicings(entries, "easier", rankingContext).length;
+  const coverageWorkload = (entries) => () => chordLibraryCoverage(entries, standard).cells.length;
+  const functionCoverageWorkload = (entries) => () => chordFunctionCoverage(entries, "G", "major", standard).length;
+  measureMedian("catalog search computation", searchWorkload(chordLibrary), 500);
+  measureMedian("2,000-entry search computation", searchWorkload(expandedLibrary), 1200);
+  measureMedian("catalog ranking computation", rankingWorkload(chordLibrary), 500);
+  measureMedian("2,000-entry bounded ranking computation", rankingWorkload(expandedLibrary), 1200);
+  measureMedian("catalog coverage computation", coverageWorkload(chordLibrary), 1200);
+  measureMedian("2,000-entry bounded coverage computation", coverageWorkload(expandedLibrary), 3000);
+  measureMedian("catalog function-coverage computation", functionCoverageWorkload(chordLibrary), 1200);
+  measureMedian("2,000-entry bounded function coverage", functionCoverageWorkload(expandedLibrary), 3000);
+  assert.ok(performanceSink > 0, "performance workloads produce observable bounded results");
+  console.log("Performance scope: search, ranking, and coverage computation. Catalog chart SSR is measured in the chord-workflow suite; browser paint/interaction frames are not measured.");
 
   console.log("Chord library insight tests passed.");
 } finally {

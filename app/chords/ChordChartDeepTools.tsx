@@ -15,6 +15,8 @@ import {
   chordLearningNote,
   compareChartVersions,
   explainOpenStringResonance,
+  analyzeVoicingBass,
+  estimateFrettingEffort,
   fingeringReviewHints,
   formatLocalVoicingReviewReport,
   generateSyntheticPluckSamples,
@@ -25,6 +27,8 @@ import {
   type GeneratedVoicing,
   type AudioPreviewSettings,
   type SupportedInstrument,
+  type VoicingRegister,
+  type VoicingStringMode,
 } from "../../lib/chordChartDeepTools";
 
 type InstrumentProfile = "guitar" | SupportedInstrument;
@@ -41,14 +45,18 @@ type SavedChartLike = { name: string; selectedIds: string[]; settings: { practic
 
 const stringLabel = (count: number, index: number) => count === 4 ? ["G", "C", "E", "A"][index] : count === 7 ? ["low B", "E", "A", "D", "G", "B", "high E"][index] : ["low", "A", "D", "G", "B", "high"][index];
 const midiFrequency = (midi: number) => 440 * Math.pow(2, (midi - 69) / 12);
+const NOTE_PITCH: Record<string, number> = { C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11 };
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const parseGeneratorNotes = (value: string) => value.split(/[\s,]+/).map((note) => note.trim().replace("♯", "#").replace("♭", "b")).filter(Boolean).slice(0, 7);
+const clampGeneratorCapo = (value: string) => Math.max(0, Math.min(24, Math.round(Number(value) || 0)));
 
-function GeneratedVoicingView({ voicing, instrument }: { voicing: GeneratedVoicing; instrument: SupportedInstrument }) {
+function GeneratedVoicingView({ voicing, instrument, tuningLabel }: { voicing: GeneratedVoicing; instrument: SupportedInstrument; tuningLabel?: string }) {
   return <article className="chart-generated-voicing">
     <strong>Frets {voicing.frets.map((fret) => fret < 0 ? "×" : fret).join(" · ")}</strong>
-    <div className="chart-generated-strings" role="img" aria-label={`${INSTRUMENT_TUNINGS[instrument].label} voicing. ${voicing.frets.map((fret, index) => `${stringLabel(voicing.frets.length, index)} ${fret < 0 ? "muted" : `fret ${fret}, ${voicing.notes[index]}, ${voicing.intervals[index]}`}`).join("; ")}.`}>
+    <div className="chart-generated-strings" role="img" aria-label={`${tuningLabel ?? INSTRUMENT_TUNINGS[instrument].label} voicing. ${voicing.frets.map((fret, index) => `${stringLabel(voicing.frets.length, index)} ${fret < 0 ? "muted" : `fret ${fret}, ${voicing.notes[index]}, ${voicing.intervals[index]}`}`).join("; ")}.`}>
       {voicing.frets.map((fret, index) => <span key={index} className={voicing.intervals[index] === "R" ? "is-root" : ""}><small>{stringLabel(voicing.frets.length, index)}</small><b>{fret < 0 ? "×" : fret}</b><em>{voicing.notes[index]} · {voicing.intervals[index]}</em></span>)}
     </div>
-    <small>Bass {voicing.bass} · complete {voicing.coverage.join("–")} formula · generated locally</small>
+    <small>Bass {voicing.bass} · top note {voicing.topNote} · {estimateFrettingEffort(voicing.frets).label} shape (effort estimate {voicing.effort}/100) · complete {voicing.coverage.join("–")} formula · generated locally</small>
   </article>;
 }
 
@@ -71,6 +79,18 @@ export default function ChordChartDeepTools({ selectedEntries, library, instrume
   const [intervalsVisible, setIntervalsVisible] = useState(false);
   const [neckVisible, setNeckVisible] = useState(false);
   const [generated, setGenerated] = useState<GeneratedVoicing[] | null>(null);
+  const [instrumentPlan, setInstrumentPlan] = useState<Array<{ chord: string; instrument: SupportedInstrument; voicing: GeneratedVoicing | null }> | null>(null);
+  const [generatorTuningText, setGeneratorTuningText] = useState(() => tuningNotes.join(" "));
+  const [generatorGlobalCapo, setGeneratorGlobalCapo] = useState(capo);
+  const [generatorCapoText, setGeneratorCapoText] = useState("");
+  const [partialCapoText, setPartialCapoText] = useState("");
+  const [generatorBass, setGeneratorBass] = useState("");
+  const [generatorTopNote, setGeneratorTopNote] = useState("");
+  const [avoidLikelyBarre, setAvoidLikelyBarre] = useState(false);
+  const [generatorRegister, setGeneratorRegister] = useState<VoicingRegister>("any");
+  const [generatorMaxPosition, setGeneratorMaxPosition] = useState(15);
+  const [generatorMaxSpan, setGeneratorMaxSpan] = useState(4);
+  const [generatorStringModes, setGeneratorStringModes] = useState<VoicingStringMode[]>([]);
   const [familyVisible, setFamilyVisible] = useState(false);
   const [familyBaseline, setFamilyBaseline] = useState("major");
   const [compareShapeId, setCompareShapeId] = useState("");
@@ -92,6 +112,7 @@ export default function ChordChartDeepTools({ selectedEntries, library, instrume
   const audioTimer = useRef<number | null>(null);
   const audioContext = useRef<AudioContext | null>(null);
   const active = selectedEntries.find((entry) => entry.id === activeId) ?? selectedEntries[0] ?? null;
+  useEffect(() => { setGeneratorTuningText(tuningNotes.join(" ")); }, [instrument, tuningNotes.join(" ")]);
   const coverage = useMemo(() => active ? analyzeVoicingCoverage(active.chord.frets, tuningNotes, active.root, active.quality, capo) : null, [active, tuningNotes, capo]);
   const identityMap = useMemo(() => active ? mapIdentityVoicings(library, active) : [], [library, active]);
   const neck = useMemo(() => neckVisible && active ? neckChordTones(active.root, active.quality, tuningNotes, 12, capo) : [], [neckVisible, active, tuningNotes, capo]);
@@ -100,6 +121,11 @@ export default function ChordChartDeepTools({ selectedEntries, library, instrume
   const comparisonContacts = useMemo(() => neckVisible && comparisonEntry ? mapShapeContacts(comparisonEntry.chord.frets, tuningNotes, comparisonEntry.root, capo, 12) : [], [neckVisible, comparisonEntry, tuningNotes, capo]);
   const family = useMemo(() => active && familyVisible ? chordFamilyDifferential(active.root, CHORD_FAMILY_QUALITIES, familyBaseline) : [], [active, familyVisible, familyBaseline]);
   const resonance = useMemo(() => active ? explainOpenStringResonance(active.chord.frets, tuningNotes, active.root, active.quality, capo) : [], [active, tuningNotes, capo]);
+  const generatorTuning = useMemo(() => parseGeneratorNotes(generatorTuningText), [generatorTuningText]);
+  const generatorCapoByString = useMemo(() => generatorTuning.map((_, index) => clampGeneratorCapo(generatorCapoText.split(/[\s,]+/)[index] ?? "0")), [generatorTuning, generatorCapoText]);
+  const partialCapoByString = useMemo(() => tuningNotes.map((_, index) => clampGeneratorCapo(partialCapoText.split(/[\s,]+/)[index] ?? "0")), [tuningNotes, partialCapoText]);
+  const generatorModes = useMemo(() => generatorTuning.map((_, index) => generatorStringModes[index] ?? "any"), [generatorTuning, generatorStringModes]);
+  const activePartialBass = useMemo(() => active ? analyzeVoicingBass(active.chord.frets, tuningNotes, active.root, active.quality, capo, partialCapoByString) : null, [active, tuningNotes, capo, partialCapoByString]);
   const fingeringHints = useMemo(() => active ? fingeringReviewHints(active) : [], [active]);
   const inspectedTone = useMemo(() => {
     if (!active || !inspectedContact) return null;
@@ -207,8 +233,35 @@ export default function ChordChartDeepTools({ selectedEntries, library, instrume
   };
 
   const generate = () => {
-    if (!active || instrument === "guitar") { setGenerated([]); return; }
-    setGenerated(generateInstrumentVoicings(active.root, active.quality, instrument, 5));
+    if (!active || generatorTuning.length < 4 || generatorTuning.length > 7 || generatorTuning.some((note) => NOTE_PITCH[note] === undefined)) { setGenerated([]); return; }
+    const generatorInstrument: SupportedInstrument = instrument;
+    setGenerated(generateInstrumentVoicings(active.root, active.quality, generatorInstrument, 5, {
+      tuningNotes: generatorTuning,
+      globalCapo: generatorGlobalCapo,
+      capoByString: generatorCapoByString,
+      bassPitchClass: generatorBass ? NOTE_PITCH[generatorBass] : null,
+      targetTopPitchClass: generatorTopNote ? NOTE_PITCH[generatorTopNote] : null,
+      avoidLikelyBarre,
+      register: generatorRegister,
+      maxFretPosition: generatorMaxPosition,
+      maxFretSpan: generatorMaxSpan,
+      stringModes: generatorModes,
+    }));
+  };
+  const generateInstrumentPlan = () => {
+    const source = (progressionEntries.length ? progressionEntries : selectedEntries).slice(0, 8);
+    const instruments: SupportedInstrument[] = ["guitar", "ukulele", "baritone-guitar", "seven-string"];
+    setInstrumentPlan(source.flatMap((entry) => instruments.map((targetInstrument) => {
+      const tuning = targetInstrument === "guitar" ? tuningNotes : INSTRUMENT_TUNINGS[targetInstrument].notes;
+      const voicing = generateInstrumentVoicings(entry.root, entry.quality, targetInstrument, 1, {
+        tuningNotes: tuning,
+        globalCapo: targetInstrument === "guitar" ? capo : 0,
+        maxFretPosition: 12,
+        maxFretSpan: 4,
+        maxSearchLeaves: 8_000,
+      })[0] ?? null;
+      return { chord: entry.chord.name, instrument: targetInstrument, voicing };
+    })));
   };
   const openVoicingCard = (id: string, name: string) => {
     const target = document.getElementById(`chart-card-${id}`);
@@ -224,6 +277,8 @@ export default function ChordChartDeepTools({ selectedEntries, library, instrume
     <div className="chart-control-heading"><div><h2>Map, hear, and compare the actual voicing</h2><p className="muted">All searches are local, capped, and run only after you open a view or request shapes.</p></div><label>Chord<select value={active.id} onChange={(event) => { setActiveId(event.target.value); setGenerated(null); }}>{selectedEntries.map((entry) => <option key={entry.id} value={entry.id}>{entry.chord.name} · {entry.position}</option>)}</select></label></div>
 
     <div className="chart-deep-grid">
+      <article><h3>Melody and comfort constraints</h3><p className="muted">Narrow voicing search to the top melody pitch and avoid shapes that likely require a barre. Barre detection is a visible heuristic, not a fingering verdict.</p><label>Desired top note<select aria-label="Voicing generator top melody note" value={generatorTopNote} onChange={(event) => { setGeneratorTopNote(event.target.value); setGenerated(null); }}><option value="">Any melody note</option>{NOTE_NAMES.map((note) => <option key={note}>{note}</option>)}</select></label><label className="chart-checkbox"><input type="checkbox" checked={avoidLikelyBarre} onChange={(event) => { setAvoidLikelyBarre(event.target.checked); setGenerated(null); }} />Exclude likely barre shapes</label><button className="btn" type="button" onClick={generate}>Apply constraints and generate</button></article>
+      <article><h3>Cross-instrument arrangement preview</h3><p className="muted">Generate one bounded local voicing per chord for guitar, ukulele, baritone guitar, and seven-string. This previews alternatives; it does not overwrite the chart or claim an instrument part was recorded.</p><button className="btn" type="button" onClick={generateInstrumentPlan} disabled={!progressionEntries.length && !selectedEntries.length}>Build instrument comparison</button>{instrumentPlan ? <div className="chart-cross-instrument-plan" aria-live="polite">{instrumentPlan.map((item, index) => <div key={`${item.chord}-${item.instrument}-${index}`}><strong>{item.chord} · {INSTRUMENT_TUNINGS[item.instrument].label}</strong>{item.voicing ? <GeneratedVoicingView voicing={item.voicing} instrument={item.instrument} /> : <p className="muted">No complete voicing found inside the conservative fret/span limits.</p>}</div>)}</div> : null}</article>
       <article><h3>Chord formula composer</h3><p className="muted">Explore a custom pitch formula without implying that a playable guitar shape exists.</p><div className="chart-settings-grid"><label>Root note<input aria-label="Formula root note" maxLength={3} value={formulaRoot} onChange={(event) => setFormulaRoot(event.target.value)} /></label><label>Interval tokens<input aria-label="Formula interval tokens" maxLength={48} value={formulaTokens} onChange={(event) => setFormulaTokens(event.target.value)} /></label></div><p className="chart-evidence" role="status" aria-live="polite">{formula.valid ? `${formula.tokens.join(" · ")} → ${formula.notes.join(" · ")}` : formula.errors.join(" ")}</p></article>
       <article><h3>Synthetic pluck timbre</h3><label>Playback timbre<select aria-label="Synthetic playback timbre" value={audioSettings.tone} onChange={(event) => onAudioSettingsChange({ ...audioSettings, tone: event.target.value as AudioPreviewSettings["tone"] })}><option value="triangle">Triangle synthetic</option><option value="sine">Sine synthetic</option><option value="sawtooth">Bright saw synthetic</option><option value="pluck">Procedural synthetic pluck</option></select></label><p className="muted">Procedural pluck uses a short filtered triangle oscillator and bounded envelope; it is not sampled guitar audio. Playback remains explicit and capped.</p></article>
       <article><h3>Local questionable-entry queue</h3><p className="muted">Stored on this device with entry and library-version context. Nothing is sent automatically.</p><label>Correction or review note<textarea aria-label="Local chord review correction note" maxLength={500} value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder="What should be checked or corrected?" /></label><button className="btn" type="button" disabled={!reviewNote.trim()} onClick={() => { setReviewQueue((current) => updateLocalReviewQueue(current, { entryId: active.id, source: "Bundled chord library", libraryVersion: "current", note: reviewNote.trim(), updatedAt: new Date().toISOString() })); setReviewNote(""); }}>Save local review note</button><button className="btn ghost" type="button" disabled={!reviewQueue.length} onClick={() => void copyReviewQueue()}>Copy/export queue</button><p role="status" aria-live="polite">{reviewCopyStatus}</p>{reviewQueue.length ? <ul>{reviewQueue.slice(-8).map((item) => <li key={item.entryId}><strong>{item.entryId}</strong> · {item.source} · library {item.libraryVersion}<p>{item.note}</p></li>)}</ul> : <p>No flagged entries are queued.</p>}</article>
@@ -233,7 +288,9 @@ export default function ChordChartDeepTools({ selectedEntries, library, instrume
 
       <article><h3>Same identity across the neck</h3><ol className="chart-position-map">{identityMap.map((item) => <li key={item.id} className={item.selected ? "is-current" : ""}><span><strong>{item.name}</strong><span>{item.form} · {item.position} · {item.region}</span></span><button className="btn ghost" type="button" onClick={() => openVoicingCard(item.id, `${item.name} ${item.position}`)}>Open card</button></li>)}</ol><p className="muted">Form names appear only when the local position metadata explicitly names a CAGED form.</p><p className="chart-evidence" role="status" aria-live="polite">{navigationStatus}</p></article>
 
-      <article><h3>{instrument === "guitar" ? "Alternate-instrument shapes" : `${INSTRUMENT_TUNINGS[instrument].label} shapes`}</h3>{instrument === "guitar" ? <p className="muted">Choose ukulele, baritone guitar, or seven-string guitar in Instrument settings to request playable shapes.</p> : <><button className="btn primary" type="button" onClick={generate}>Generate up to 5 playable shapes</button>{generated ? generated.length ? <div className="chart-generated-list">{generated.map((voicing) => <GeneratedVoicingView key={voicing.frets.join(",")} voicing={voicing} instrument={instrument} />)}</div> : <p role="status">No complete, four-fret-span voicing was found in the bounded search. No guidance-only shape is being presented as playable.</p> : <p className="muted">Generation checks every sounding pitch against the chord formula and rejects incomplete shapes.</p>}</>}</article>
+      <article><h3>Bounded voicing generator</h3><p className="muted">Search runs only after you click Generate. Tuning and capo changes are draft/session-only; the selected library shape is never rewritten.</p><label>Search tuning, low to high<input aria-label="Voicing search tuning" value={generatorTuningText} onChange={(event) => { setGeneratorTuningText(event.target.value); setGenerated(null); }} placeholder="E A D G B E" /></label><div className="chart-settings-grid"><label>Global capo<input aria-label="Voicing generator global capo" type="number" min={0} max={24} value={generatorGlobalCapo} onChange={(event) => { setGeneratorGlobalCapo(clampGeneratorCapo(event.target.value)); setGenerated(null); }} /></label><label>Bass note<select aria-label="Voicing generator bass note" value={generatorBass} onChange={(event) => { setGeneratorBass(event.target.value); setGenerated(null); }}><option value="">Any bass</option>{NOTE_NAMES.map((note) => <option key={note} value={note}>{note}</option>)}</select></label><label>Register<select aria-label="Voicing generator register" value={generatorRegister} onChange={(event) => { setGeneratorRegister(event.target.value as VoicingRegister); setGenerated(null); }}><option value="any">Any</option><option value="low">Low</option><option value="middle">Middle</option><option value="high">High</option></select></label><label>Max fret position<input aria-label="Voicing generator max fret position" type="number" min={1} max={24} value={generatorMaxPosition} onChange={(event) => { setGeneratorMaxPosition(Math.max(1, Math.min(24, Number(event.target.value) || 1))); setGenerated(null); }} /></label><label>Max fret span<input aria-label="Voicing generator max fret span" type="number" min={0} max={12} value={generatorMaxSpan} onChange={(event) => { setGeneratorMaxSpan(Math.max(0, Math.min(12, Number(event.target.value) || 0))); setGenerated(null); }} /></label></div><label>Extra capo frets, one per string<input aria-label="Per-string extra capo frets" value={generatorCapoText} onChange={(event) => { setGeneratorCapoText(event.target.value); setGenerated(null); }} placeholder={`0 ${generatorTuning.map(() => "0").join(" ")}`} /><small>Offsets are added to the global capo only for this search. Leave blank for none.</small></label><div className="chart-generated-string-modes"><span className="label">Per-string behavior</span>{generatorTuning.map((note, index) => <label key={`${note}-${index}`}>{stringLabel(generatorTuning.length, index)}<select aria-label={`${stringLabel(generatorTuning.length, index)} search behavior`} value={generatorModes[index]} onChange={(event) => { const value = event.target.value as VoicingStringMode; setGeneratorStringModes((current) => generatorTuning.map((_, itemIndex) => itemIndex === index ? value : current[itemIndex] ?? "any")); setGenerated(null); }}><option value="any">Any</option><option value="open">Open only</option><option value="fretted">Fretted only</option><option value="mute">Mute only</option></select></label>)}</div><button className="btn primary" type="button" onClick={generate}>Generate up to 5 playable shapes</button>{generated ? generated.length ? <div className="chart-generated-list">{generated.map((voicing) => <GeneratedVoicingView key={voicing.frets.join(",")} voicing={voicing} instrument={instrument === "guitar" ? "baritone-guitar" : instrument} tuningLabel={`Search tuning · ${generatorTuning.join(" ")}`} />)}</div> : <p role="status">No complete voicing matched the current tuning, capo, bass, register, string behavior, fret position, and span limits. The bounded search returned no guidance-only shape.</p> : <p className="muted">Enter 4–7 valid note names, then generate to check actual sounding pitches.</p>}</article>
+
+      <article><h3>Partial capo simulator</h3><p className="muted">Explicit session-only simulator. These extra frets do not change the global capo, selected library fingering, saved chart, or exports.</p><div className="chart-generated-string-modes">{tuningNotes.map((note, index) => { const extra = generatorCapoByString[index] ?? 0; const pitch = NOTE_PITCH[note]; const sounding = pitch === undefined ? "?" : NOTE_NAMES[(pitch + capo + extra) % 12]; return <label key={`${note}-${index}`}>{stringLabel(tuningNotes.length, index)} · {note}<input aria-label={`Partial capo extra fret for string ${index + 1}`} type="number" min={0} max={24} value={extra} onChange={(event) => { const next = tuningNotes.map((_, itemIndex) => itemIndex === index ? clampGeneratorCapo(event.target.value) : generatorCapoByString[itemIndex] ?? 0); setPartialCapoText(next.join(" ")); setGenerated(null); }} /><small>Sounds {sounding} (+{extra})</small></label>; })}</div><p role="status" aria-live="polite">Selected shape lowest sounding note with these offsets: {activePartialBass ? `${activePartialBass.note} · ${activePartialBass.degree}` : "not available"}. The generator has its own search offsets above; these simulator offsets remain session-only.</p></article>
 
       <article><h3>Chord-family differential drill</h3><button className="btn" type="button" onClick={() => setFamilyVisible((value) => !value)}>{familyVisible ? "Hide family" : "Build family from local formulas"}</button>{familyVisible ? <><label>Compare against<select value={familyBaseline} onChange={(event) => setFamilyBaseline(event.target.value)}>{CHORD_FAMILY_QUALITIES.map((quality) => <option key={quality} value={quality}>{quality}</option>)}</select></label><table className="chart-family-table"><thead><tr><th>Quality</th><th>Formula</th><th>Notes</th><th>Change from {familyBaseline}</th></tr></thead><tbody>{family.map((item) => <tr key={item.quality}><th>{item.quality}</th><td>{item.formula.join("–")}</td><td>{item.notes.map((note) => spellChordName(note, spellingKey, spellingPreference)).join(" ")}</td><td>{item.added.length || item.removed.length ? `${item.removed.length ? `remove ${item.removed.join(", ")}` : ""}${item.added.length ? ` add ${item.added.join(", ")}` : ""}` : "baseline"}</td></tr>)}</tbody></table></> : null}</article>
 

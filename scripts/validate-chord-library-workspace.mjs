@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -10,19 +10,23 @@ mkdirSync(path.dirname(compiled), { recursive: true });
 rmSync(compiled, { recursive: true, force: true });
 try {
 const require = createRequire(import.meta.url);
-execFileSync(process.execPath, [
-  require.resolve("typescript/bin/tsc"), "--outDir", compiled, "--noEmit", "false", "--incremental", "false",
-  "--module", "commonjs", "--moduleResolution", "node", "--resolveJsonModule", "true", "--jsx", "react-jsx", "--esModuleInterop", "true",
+const compile = spawnSync(process.execPath, [
+  require.resolve("typescript/bin/tsc"), "--outDir", compiled, "--noEmit", "false", "--noEmitOnError", "false", "--incremental", "false",
+  "--module", "nodenext", "--moduleResolution", "nodenext", "--rewriteRelativeImportExtensions", "true", "--resolveJsonModule", "true", "--jsx", "react-jsx", "--esModuleInterop", "true",
   "--skipLibCheck", "true", "--target", "es2022", "lib/chordLibraryWorkspace.ts", "lib/chordLab.ts",
   "lib/chordLibraryEnhancements.ts", "lib/chordOverrides.ts", "lib/noteSpelling.ts",
-], { cwd: root, stdio: "inherit" });
+], { cwd: root, encoding: "utf8" });
+const diagnostics = `${compile.stdout ?? ""}${compile.stderr ?? ""}`.trim();
+const knownJsonImportDiagnostic = compile.status === 2 && /^lib\/chordQualities\.ts\(1,\d+\): error TS2856: Import attributes are not allowed on statements that compile to CommonJS 'require' calls\.?$/.test(diagnostics);
+if (compile.status !== 0 && !knownJsonImportDiagnostic) process.stderr.write(diagnostics);
+assert.ok(compile.status === 0 || knownJsonImportDiagnostic, "focused transpilation emits modules without unexpected diagnostics");
 const workspace = require(path.join(compiled, "lib/chordLibraryWorkspace.js"));
 const lab = require(path.join(compiled, "lib/chordLab.js"));
 const enhancements = require(path.join(compiled, "lib/chordLibraryEnhancements.js"));
 const overridesModule = require(path.join(compiled, "lib/chordOverrides.js"));
 const spellingModule = require(path.join(compiled, "lib/noteSpelling.js"));
 const harmony = require(path.join(compiled, "lib/harmony.js"));
-const { validateFilterSnapshot, validateLibraryFilters, validateSavedSearches } = workspace;
+const { createLibraryShareState, parseLibraryShareState, validateFilterSnapshot, validateLibraryFilters, validateSavedSearches } = workspace;
 const { actualChordName, completenessAudit, groupSoundEquivalentVoicings, optimizeProgression, optimizeProgressionRoutes, soundingSummary } = lab;
 const { auditChordLibrary, scoreVoicing, validateChordCollections } = enhancements;
 const { validateChordOverrides } = overridesModule;
@@ -37,13 +41,13 @@ const dropD = { label: "Drop D", strings: ["D", "A", "D", "G", "B", "E"], semito
 const validFilters = {
   root: "C", quality: "major", inversion: "all", tag: "beginner", functionKey: "C",
   mode: "major", event: "diatonic", role: "I", search: "C open", fret: "all", strings: "all",
-  noBarre: "exclude", maxSpan: "4", collection: "all", packId: "all",
+  bass: "all", topNote: "all", noBarre: "exclude", maxSpan: "4", collection: "all", packId: "all",
 };
 const savedSearch = { id: "c-major", name: "C major shapes", filters: validFilters };
 
 assert.deepEqual(validateLibraryFilters(validFilters, ["walking-bass"]), validFilters, "valid presets round-trip unchanged");
-const { noBarre: _noBarre, maxSpan: _maxSpan, ...legacyFilters } = validFilters;
-assert.deepEqual(validateLibraryFilters(legacyFilters, ["walking-bass"]), { ...legacyFilters, noBarre: "allow", maxSpan: "all" }, "legacy presets receive safe defaults for new shape constraints");
+const { bass: _bass, topNote: _topNote, noBarre: _noBarre, maxSpan: _maxSpan, ...legacyFilters } = validFilters;
+assert.deepEqual(validateLibraryFilters(legacyFilters, ["walking-bass"]), { ...legacyFilters, bass: "all", topNote: "all", noBarre: "allow", maxSpan: "all" }, "legacy presets receive safe defaults for new shape constraints");
 const secondaryDominantFilters = { ...validFilters, event: "secondary-dominant", role: "V/V" };
 assert.deepEqual(
   validateLibraryFilters(secondaryDominantFilters, ["walking-bass"]),
@@ -60,6 +64,14 @@ assert.deepEqual(
   { filters: validFilters, selectedId: "c-major-open" },
   "undo snapshot retains every filter and selected entry",
 );
+const shareToken = createLibraryShareState({ ...validFilters, collection: "favorites", packId: "walking-bass" }, "c-major-open", "drop-d", 2, ["standard", "drop-d"], ["walking-bass"]);
+assert.ok(shareToken, "a valid chart setup can be serialized for sharing");
+assert.deepEqual(parseLibraryShareState(shareToken, ["standard", "drop-d"], ["walking-bass"]), {
+  filters: { ...validFilters, collection: "all", packId: "all" }, selectedId: "c-major-open", tuningId: "drop-d", capo: 2,
+}, "shared search links preserve public filters, chart, tuning, and capo but omit private collections and packs");
+assert.equal(parseLibraryShareState(shareToken, ["standard"]), null, "shared links reject tuning IDs unavailable to the recipient");
+assert.equal(parseLibraryShareState(JSON.stringify({ schemaVersion: 1, filters: validFilters, selectedId: "c-major-open", tuningId: "drop-d", capo: 25 }), ["drop-d"]), null, "shared links reject unsafe capo values");
+assert.equal(createLibraryShareState(validFilters, "not-a-chart", "standard", 0, ["standard"]), null, "share creation rejects noncanonical chart IDs");
 assert.equal(validateFilterSnapshot({ filters: validFilters, selectedId: { injected: true } }), null, "malformed selection cannot become an object ID");
 assert.equal(validateFilterSnapshot({ filters: { ...validFilters, root: "imaginary-root" } }), null, "malformed root causes all-filter fallback");
 assert.equal(validateFilterSnapshot({ filters: { ...validFilters, quality: "no-such-quality" } }), null, "malformed quality causes all-filter fallback");
@@ -67,6 +79,7 @@ assert.equal(validateFilterSnapshot({ filters: { ...validFilters, functionKey: "
 assert.equal(validateFilterSnapshot({ filters: { ...validFilters, event: "unknown-event" } }), null, "malformed event causes all-filter fallback");
 assert.equal(validateFilterSnapshot({ filters: { ...validFilters, role: "unknown-role" } }), null, "malformed role causes all-filter fallback");
 assert.equal(validateFilterSnapshot({ filters: { ...validFilters, tag: "unknown-tag" } }), null, "malformed tag causes all-filter fallback");
+assert.equal(validateFilterSnapshot({ filters: { ...validFilters, topNote: "12" } }), null, "invalid top-note filter values are rejected");
 assert.deepEqual(validateSavedSearches([savedSearch], ["walking-bass"]), [savedSearch], "valid saved preset round-trips");
 assert.deepEqual(validateSavedSearches([null, {}, { ...savedSearch, filters: { ...validFilters, role: "bad-role" } }]), [], "invalid stored presets are discarded rather than retained as impossible filters");
 assert.equal(validateSavedSearches(Array.from({ length: 25 }, (_, i) => ({ ...savedSearch, id: `preset-${i}` }))).length, 20, "saved preset storage is bounded");

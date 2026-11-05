@@ -3,6 +3,7 @@ import { useState } from "react";
 import { PRACTICE_STORAGE_KEY, readPracticePlatformState, writePracticePlatformState } from "../lib/practicePlatform";
 import { createRightHandBackup, mergeRightHandBackup, parseRightHandBackup, RIGHT_HAND_BACKUP_LIMIT, RIGHT_HAND_RESTORE_FLAG, type RightHandBackup } from "../lib/rightHandBackup";
 import { decryptRightHandBackup, encryptRightHandBackup, isEncryptedRightHandBackup } from "../lib/rightHandBackupCrypto";
+import { createRightHandCloudSyncClient, decryptRightHandCloudBackup, encryptRightHandCloudBackup, isRightHandCloudConflict, validateRightHandCloudSyncConfig, type RightHandCloudEnvelope } from "../lib/rightHandCloudSync";
 
 export default function RightHandBackupTools() {
   const [preview, setPreview] = useState<RightHandBackup | null>(null);
@@ -11,6 +12,14 @@ export default function RightHandBackupTools() {
   const [busy, setBusy] = useState(false);
   const [encrypted, setEncrypted] = useState(false);
   const [password, setPassword] = useState("");
+  const [cloudOptIn, setCloudOptIn] = useState(false);
+  const [cloudURL, setCloudURL] = useState("");
+  const [cloudLibraryID, setCloudLibraryID] = useState("");
+  const [cloudAccountID, setCloudAccountID] = useState("");
+  const [cloudToken, setCloudToken] = useState("");
+  const [cloudPassphrase, setCloudPassphrase] = useState("");
+  const [cloudRevision, setCloudRevision] = useState<number | null>(null);
+  const [cloudPreview, setCloudPreview] = useState(false);
   const exportBackup = async () => {
     try {
       const snapshot = createRightHandBackup(localStorage, readPracticePlatformState());
@@ -25,7 +34,7 @@ export default function RightHandBackupTools() {
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not create a backup."); }
   };
   const choose = async (file?: File) => {
-    setPreview(null); setMessage("");
+    setPreview(null); setCloudPreview(false); setMessage("");
     if (!file || file.size > RIGHT_HAND_BACKUP_LIMIT) { setMessage("Choose a Right Hand JSON backup no larger than 1 MB."); return; }
     setBusy(true);
     try {
@@ -36,12 +45,51 @@ export default function RightHandBackupTools() {
     catch (error) { setMessage(error instanceof Error ? error.message : "Backup could not be read."); }
     finally { setBusy(false); }
   };
-  const restore = () => {
-    if (!preview) return;
+  const cloudConfig = () => {
+    if (!cloudOptIn) throw new Error("Enable encrypted cloud sync only after reviewing its scope.");
+    return validateRightHandCloudSyncConfig({ serviceURL: cloudURL, libraryID: cloudLibraryID, accountID: cloudAccountID, accessToken: cloudToken, passphrase: cloudPassphrase });
+  };
+  const previewCloudEnvelope = async (envelope: RightHandCloudEnvelope, passphrase: string) => {
+    const json = await decryptRightHandCloudBackup(envelope.state, passphrase);
+    const next = parseRightHandBackup(json);
+    setPreview(next); setCloudPreview(true); setCloudRevision(envelope.revision);
+  };
+  const pullCloud = async () => {
+    setBusy(true); setMessage(""); setPreview(null); setCloudPreview(false);
+    try {
+      const config = cloudConfig(); const envelope = await createRightHandCloudSyncClient(config).pull();
+      await previewCloudEnvelope(envelope, config.passphrase);
+      setMessage(`Encrypted cloud backup from revision ${envelope.revision} is ready for review. Confirm merge below; nothing was applied.`);
+    } catch (error) {
+      setCloudPreview(false); setMessage(error instanceof Error ? `Cloud pull failed: ${error.message}. Manual backup remains available.` : "Cloud pull failed. Manual backup remains available.");
+    } finally { setBusy(false); }
+  };
+  const pushCloud = async () => {
+    setBusy(true); setMessage("");
+    try {
+      const config = cloudConfig(); const backup = createRightHandBackup(localStorage, readPracticePlatformState());
+      const client = createRightHandCloudSyncClient(config);
+      const state = await encryptRightHandCloudBackup(backup, config.passphrase);
+      const envelope = await client.push(state, cloudRevision ?? 0);
+      setCloudRevision(envelope.revision); setCloudPreview(false);
+      setMessage(`Encrypted backup pushed as revision ${envelope.revision}. Audio, recording IDs and microphone calibration were not included.`);
+    } catch (error) {
+      if (isRightHandCloudConflict(error)) {
+        try {
+          const config = cloudConfig();
+          // Refresh after a 409 before asking the learner to review/merge/retry.
+          const latest = await createRightHandCloudSyncClient(config).pull();
+          await previewCloudEnvelope(latest, config.passphrase);
+        } catch {
+          try { const config = cloudConfig(); await previewCloudEnvelope(error.conflict, config.passphrase); } catch { setCloudPreview(false); }
+        }
+        setMessage("Cloud changed since your last review. The newer backup is previewed below; merge it explicitly, then retry your push.");
+      } else setMessage(error instanceof Error ? `Cloud push failed: ${error.message}. Manual backup remains available.` : "Cloud push failed. Manual backup remains available.");
+    } finally { setBusy(false); }
+  };
+  const applyRestoreChanges = (changes: ReturnType<typeof mergeRightHandBackup>) => {
     const previous = new Map<string, string | null>();
     try {
-      const state = readPracticePlatformState();
-      const changes = mergeRightHandBackup(preview, createRightHandBackup(localStorage, state), state, applyPreferences);
       for (const key of [...Object.keys(changes.storage), PRACTICE_STORAGE_KEY]) previous.set(key, localStorage.getItem(key));
       // Stop the mounted studio's pagehide persistence from replacing imported values.
       sessionStorage.setItem(RIGHT_HAND_RESTORE_FLAG, "1");
@@ -56,5 +104,36 @@ export default function RightHandBackupTools() {
       setMessage(error instanceof Error ? `Import was not applied: ${error.message}` : "Import was not applied. Check available browser storage.");
     }
   };
-  return <section className="learning-card right-hand-backup"><h3>Move your practice to another device</h3><p>Export a local JSON backup of Right Hand progress, playlists, notes, custom routines, and practice history. This is a manual device-to-device transfer, not account or cloud sync. Audio, recording IDs, microphone calibration and teacher identity labels are excluded. Imported scores are summaries and cannot establish recorded mastery.</p><div className="learning-actions"><label><input type="checkbox" checked={encrypted} onChange={(event) => setEncrypted(event.target.checked)} /> Encrypt this manual backup with a password</label><label>Backup password (kept in memory only)<input type="password" autoComplete="new-password" minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Needed for encrypted export or import" /></label><small>For an encrypted file, enter the same password before choosing it. Plaintext v1 backups remain compatible.</small><button type="button" onClick={() => void exportBackup()}>Export practice backup</button><label>Preview backup to import<input type="file" accept="application/json,.json" disabled={busy} onChange={(event) => { void choose(event.target.files?.[0]); event.target.value = ""; }} /></label></div>{preview ? <div className="backup-preview"><strong>Review before import</strong><p>Exported {new Date(preview.exportedAt).toLocaleString()} · {Object.keys(preview.progress).length} drills · {preview.history.length} history entries · {preview.library.playlists.length} playlists · {preview.routines.length} routines.</p><p>Existing history is deduplicated by practice-event ID, cumulative progress uses the higher saved totals, and existing playlists/notes win matching IDs. Chord and song records are preserved. The studio reloads after import and never starts audio.</p><label><input type="checkbox" checked={applyPreferences} onChange={(event) => setApplyPreferences(event.target.checked)} /> Apply saved Right Hand preferences and selected drill</label><div className="learning-actions"><button type="button" onClick={restore}>Confirm merge & reload studio</button><button type="button" onClick={() => setPreview(null)}>Cancel import</button></div></div> : null}<p role="status">{busy ? "Reading backup…" : message}</p></section>;
+  const restore = () => {
+    if (!preview) return;
+    const state = readPracticePlatformState();
+    applyRestoreChanges(mergeRightHandBackup(preview, createRightHandBackup(localStorage, state), state, applyPreferences));
+  };
+  const confirmCloudMerge = async () => {
+    if (!preview || cloudRevision === null) return;
+    setBusy(true); setMessage("");
+    try {
+      const config = cloudConfig();
+      const state = readPracticePlatformState();
+      const local = createRightHandBackup(localStorage, state);
+      const changes = mergeRightHandBackup(preview, local, state, applyPreferences);
+      const pendingStorage = { getItem: (key: string) => changes.storage[key] ?? localStorage.getItem(key) };
+      const merged = createRightHandBackup(pendingStorage, changes.state);
+      const client = createRightHandCloudSyncClient(config);
+      const pushed = await client.push(await encryptRightHandCloudBackup(merged, config.passphrase), cloudRevision);
+      setCloudRevision(pushed.revision);
+      // Only write the merged local state after the reviewed cloud revision accepts it.
+      applyRestoreChanges(changes);
+    } catch (error) {
+      if (isRightHandCloudConflict(error)) {
+        try {
+          const config = cloudConfig();
+          const latest = await createRightHandCloudSyncClient(config).pull();
+          await previewCloudEnvelope(latest, config.passphrase);
+        } catch { setCloudPreview(false); }
+        setMessage("Cloud changed before merge. Nothing was applied locally; review the refreshed backup and try again.");
+      } else setMessage(error instanceof Error ? `Cloud merge was not applied: ${error.message}` : "Cloud merge was not applied.");
+    } finally { setBusy(false); }
+  };
+  return <section className="learning-card right-hand-backup"><h3>Move your practice to another device</h3><p>Export a local JSON backup of Right Hand progress, playlists, notes, custom routines, and practice history. This is a manual device-to-device transfer, not account or cloud sync. Audio, recording IDs, microphone calibration and teacher identity labels are excluded. Imported scores are summaries and cannot establish recorded mastery.</p><div className="learning-actions"><label><input type="checkbox" checked={encrypted} onChange={(event) => setEncrypted(event.target.checked)} /> Encrypt this manual backup with a password</label><label>Backup password (kept in memory only)<input type="password" autoComplete="new-password" minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Needed for encrypted export or import" /></label><small>For an encrypted file, enter the same password before choosing it. Plaintext v1 backups remain compatible.</small><button type="button" onClick={() => void exportBackup()}>Export practice backup</button><label>Preview backup to import<input type="file" accept="application/json,.json" disabled={busy} onChange={(event) => { void choose(event.target.files?.[0]); event.target.value = ""; }} /></label></div><details className="right-hand-cloud-sync"><summary>Optional encrypted cloud backup</summary><p>Explicit opt-in only. The existing authenticated revisioned sync API receives one client-encrypted portable backup: progress, playlists, notes, routines, summaries and preferences. Audio, recording IDs and microphone calibration never leave this device. Credentials and passphrase stay in this component’s memory and are not saved.</p><label><input type="checkbox" checked={cloudOptIn} onChange={(event) => setCloudOptIn(event.target.checked)} /> Enable encrypted cloud sync</label><label>Service URL<input inputMode="url" type="url" value={cloudURL} onChange={(event) => setCloudURL(event.target.value)} placeholder="https://sync.example.test" /></label><label>Library ID<input value={cloudLibraryID} onChange={(event) => setCloudLibraryID(event.target.value)} placeholder="my-practice" /></label><label>Account ID<input value={cloudAccountID} onChange={(event) => setCloudAccountID(event.target.value)} placeholder="learner-1" /></label><label>Access token (memory only)<input type="password" autoComplete="off" value={cloudToken} onChange={(event) => setCloudToken(event.target.value)} /></label><label>Backup passphrase (memory only)<input type="password" autoComplete="new-password" value={cloudPassphrase} onChange={(event) => setCloudPassphrase(event.target.value)} /></label><small>Use HTTPS for hosted services; HTTP is allowed only for localhost development. A push uses the last reviewed revision and never overwrites a concurrent update.</small><div className="learning-actions"><button type="button" disabled={busy} onClick={() => void pullCloud()}>Pull & preview cloud backup</button><button type="button" disabled={busy || cloudPreview} onClick={() => void pushCloud()}>{cloudPreview ? "Review cloud merge below first" : "Push encrypted local backup"}</button></div>{cloudRevision !== null ? <small>Reviewed cloud revision: {cloudRevision}{cloudPreview ? " · preview pending confirmation" : ""}</small> : null}</details>{preview ? <div className="backup-preview"><strong>{cloudPreview ? "Review cloud backup before merge" : "Review before import"}</strong><p>Exported {new Date(preview.exportedAt).toLocaleString()} · {Object.keys(preview.progress).length} drills · {preview.history.length} history entries · {preview.library.playlists.length} playlists · {preview.routines.length} routines.</p><p>Existing history is deduplicated by practice-event ID, cumulative progress uses the higher saved totals, and existing playlists/notes win matching IDs. Chord and song records are preserved. The studio reloads after import and never starts audio.</p><label><input type="checkbox" checked={applyPreferences} onChange={(event) => setApplyPreferences(event.target.checked)} /> Apply saved Right Hand preferences and selected drill</label><div className="learning-actions"><button type="button" disabled={busy} onClick={cloudPreview ? () => void confirmCloudMerge() : restore}>{cloudPreview ? "Confirm cloud merge, push & reload" : "Confirm merge & reload studio"}</button><button type="button" onClick={() => { setPreview(null); setCloudPreview(false); }}>Cancel import</button></div></div> : null}<p role="status">{busy ? "Reading backup…" : message}</p></section>;
 }
