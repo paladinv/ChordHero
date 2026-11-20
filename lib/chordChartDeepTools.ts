@@ -13,7 +13,7 @@ const INTERVAL_LABELS: Record<number, string> = { 0: "R", 1: "♭2", 2: "2/9", 3
 const STANDARD_OPEN_MIDI = [40, 45, 50, 55, 59, 64];
 const STANDARD_OPEN_PITCH = [4, 9, 2, 7, 11, 4];
 
-export type SupportedInstrument = "guitar" | "ukulele" | "baritone-guitar" | "seven-string";
+export type SupportedInstrument = "guitar" | "ukulele" | "baritone-guitar" | "seven-string" | "mandolin" | "banjo" | "bass" | "five-string-bass";
 export type PersonalComfortProfile = { maxFretSpan: number; maxFretPosition: number; avoidBarre: boolean; avoidPinky: boolean };
 export const DEFAULT_PERSONAL_COMFORT: PersonalComfortProfile = { maxFretSpan: 7, maxFretPosition: 12, avoidBarre: false, avoidPinky: false };
 export function matchesPersonalComfort(entry: Pick<ChordLibraryItem, "chord">, profile: PersonalComfortProfile) {
@@ -78,6 +78,10 @@ export const INSTRUMENT_TUNINGS: Record<SupportedInstrument, { label: string; no
   ukulele: { label: "Ukulele · re-entrant G C E A", notes: ["G", "C", "E", "A"], midi: [67, 60, 64, 69] },
   "baritone-guitar": { label: "Baritone guitar · B E A D F# B", notes: ["B", "E", "A", "D", "F#", "B"], midi: [35, 40, 45, 50, 54, 59] },
   "seven-string": { label: "Seven-string guitar · B E A D G B E", notes: ["B", "E", "A", "D", "G", "B", "E"], midi: [35, 40, 45, 50, 55, 59, 64] },
+  mandolin: { label: "Mandolin · G D A E", notes: ["G", "D", "A", "E"], midi: [55, 62, 69, 76] },
+  banjo: { label: "Five-string banjo · G D G B D", notes: ["G", "D", "G", "B", "D"], midi: [67, 50, 55, 59, 62] },
+  bass: { label: "Four-string bass · E A D G", notes: ["E", "A", "D", "G"], midi: [28, 33, 38, 43] },
+  "five-string-bass": { label: "Five-string bass · B E A D G", notes: ["B", "E", "A", "D", "G"], midi: [23, 28, 33, 38, 43] },
 };
 
 export type VoicingStringMode = "mute" | "open" | "fretted" | "any";
@@ -94,6 +98,8 @@ export type VoicingGenerationConstraints = {
   targetTopPitchClass?: number | null;
   avoidLikelyBarre?: boolean;
   stringModes?: readonly VoicingStringMode[];
+  /** Optional validated interval formula for user-defined chord qualities. */
+  formulaIntervals?: readonly number[];
 };
 
 export type GeneratedVoicing = {
@@ -225,7 +231,11 @@ export function generateInstrumentVoicings(root: string, quality: string, instru
   const bassPitchClass = constraints.bassPitchClass === null || constraints.bassPitchClass === undefined ? null : normalizedPitch(Number(constraints.bassPitchClass));
   const targetTopPitchClass = constraints.targetTopPitchClass === null || constraints.targetTopPitchClass === undefined ? null : normalizedPitch(Number(constraints.targetTopPitchClass));
   const register: VoicingRegister = ["any", "low", "middle", "high"].includes(String(constraints.register)) ? constraints.register as VoicingRegister : "any";
-  const intervals = intervalsForQuality(quality).map(normalizedPitch);
+  const customIntervals = constraints.formulaIntervals;
+  const intervals = customIntervals?.length
+    ? [...new Set(customIntervals.filter((interval) => Number.isInteger(interval) && interval >= 0 && interval <= 24).map(normalizedPitch))]
+    : intervalsForQuality(quality).map(normalizedPitch);
+  if (intervals.length < 3 || intervals.length > 8 || !intervals.includes(0)) return [];
   const targets = new Set(intervals.map((interval) => normalizedPitch(rootPitch + interval)));
   const baseMidi = tuningNotes.map((note, index) => {
     const pitch = NOTE_INDEX[note];

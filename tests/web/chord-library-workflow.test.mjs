@@ -160,6 +160,14 @@ const persistedShapes = validateLocalChordShapes([...dOverA, dOverA[0], { ...dOv
 assert.equal(persistedShapes.length, dOverA.length, "duplicate and malformed local shape records are discarded");
 const tamperedShape = validateLocalChordShapes([{ ...dOverA[0], chord: { ...dOverA[0].chord, frets: [0, 0] } }]);
 assert.deepEqual(tamperedShape, [], "malformed fret arrays cannot be imported");
+const attributedShape = validateLocalChordShapes([{ ...dOverA[0], contributor: "Player A", source: "https://example.test/chart", license: "CC BY 4.0", tuningNotes: ["D", "A", "D", "G", "B", "E"], capo: 2 }])[0];
+assert.equal(attributedShape.contributor, "Player A", "local contribution attribution survives validation");
+assert.equal(attributedShape.license, "CC BY 4.0", "license metadata is retained with the local chart");
+assert.deepEqual(attributedShape.tuningNotes, ["D", "A", "D", "G", "B", "E"], "chart-specific tuning is retained for review");
+assert.equal(attributedShape.capo, 2, "chart-specific capo is retained for review");
+const unsafeSourceUrl = validateLocalChordShapes([{ ...dOverA[0], source: "Practice notebook", sourceUrl: "javascript:alert(1)" }])[0];
+assert.equal(unsafeSourceUrl.source, "Practice notebook", "plain source attribution is retained as text");
+assert.equal(unsafeSourceUrl.sourceUrl, undefined, "unsafe source URL schemes are discarded");
 
 assert.equal(validateSoundingHarmony(cMajor, standard).status, "pass", "curated C major passes standard tuning theory validation");
 const wrongQuality = { ...cMajor, quality: "minor" };
@@ -213,7 +221,7 @@ const legacyLocal=validateLocalChordShapes([{...dOverA[0],reviewStatus:undefined
 assert.equal(legacyLocal[0].reviewStatus,"unreviewed","legacy local shapes remain import-compatible and default to review");
 const approved=validateLocalChordShapes([{...dOverA[0],reviewStatus:"user-verified",reviewedAt:"2026-10-21T12:00:00Z"}]);
 assert.equal(approved[0].reviewStatus,"user-verified","approved status stays local and survives validation");
-const manualReviewShape = {...approved[0],id:"local-manual-review-fixture",provenance:"manual",reviewStatus:"unreviewed"};
+const manualReviewShape = {...approved[0],id:"local-manual-review-fixture",root:cMajor.root,quality:cMajor.quality,inversion:"standard",chord:cMajor.chord,provenance:"manual",reviewStatus:"unreviewed",contributor:"Player A",source:"https://example.test/chart",license:"CC BY 4.0",tuningNotes:dropD.strings,capo:2};
 const reviewPacket = buildLocalShapeReviewPacket([manualReviewShape, approved[0], ...dOverA], standard, 0, { submittedBy:"A. Reviewer", note:"Check the bass movement." });
 assert.equal(reviewPacket.kind,"local-chord-shape-review-packet");
 assert.equal(reviewPacket.schemaVersion,2);
@@ -221,6 +229,10 @@ assert.equal(reviewPacket.canonicalPromotion,false,"review export never promotes
 assert.equal(reviewPacket.attribution.submittedBy,"A. Reviewer");
 assert.equal(reviewPacket.entries[0].provenance,"manual");
 assert.equal(reviewPacket.entries[0].reviewStatus,"unreviewed");
+assert.equal(reviewPacket.entries[0].shape.source,"https://example.test/chart","review exports preserve contributor source links");
+assert.equal(reviewPacket.entries[0].shape.license,"CC BY 4.0","review exports preserve licensing details");
+assert.equal(reviewPacket.entries[0].shape.capo,2,"review exports preserve chart-specific capo data");
+assert.equal(reviewPacket.entries[0].pitchValidation.status,"pass","review pitch validation uses the chart's own tuning and capo, not the surrounding UI defaults");
 assert.equal(reviewPacket.entries[1].provenance,"generated");
 assert.equal(reviewPacket.entries[1].reviewStatus,"user-verified");
 assert.equal(reviewPacket.entries[0].formula.qualityId,"major");

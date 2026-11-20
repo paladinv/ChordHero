@@ -13,7 +13,7 @@ export default function RightHandTechniqueClinic({ exercise }: { exercise: Right
     <div className="motion-storyboard" aria-label={`${technique} motion demonstration`}>
       <span><b>1</b>Set a relaxed grip</span><span><b>2</b>Move through the target string</span><span><b>3</b>Return without locking the wrist</span>
     </div>
-    <p>The follow-along and approved media slot respond to the global left/right-handed setting. No media is fetched until you ask for it.</p>
+    <p>The follow-along and optional video reference respond to the global left/right-handed setting. Remote media is not fetched until you open this slot.</p>
     {showDemoMedia ? <LicensedDemo technique={technique} /> : <button className="load-demo-media" type="button" onClick={() => setShowDemoMedia(true)}>Load close-up video slot</button>}
   </>;
 }

@@ -51,6 +51,12 @@ export const SONG_BUILDER_DRUMS = [
 export const songBuilderDrumName = (pitch: number) => SONG_BUILDER_DRUMS.find((drum) => drum.pitch === pitch)?.shortLabel ?? `Drum ${pitch}`;
 
 const uid = (prefix: string) => `${prefix}-${globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
+function stableUnit(value: string) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) { hash ^= value.charCodeAt(index); hash = Math.imul(hash, 0x01000193); }
+  hash ^= hash >>> 16; hash = Math.imul(hash, 0x7feb352d); hash ^= hash >>> 15;
+  return (hash >>> 0) / 0x1_0000_0000;
+}
 const makeMeasures = (count: number): SongCompositionMeasure[] => Array.from({ length: count }, (_, index) => ({ id: uid(`measure-${index + 1}`), events: [] }));
 
 export function meterParts(value: string) {
@@ -226,14 +232,40 @@ export type TimelineBar = {
   duration: number;
   events: TimelineEvent[];
   tempoChanges?: Array<{ beat: number; bpm: number }>;
+  tempoRamps?: Array<{ id: string; startBeat: number; endBeat: number; startBpm: number; endBpm: number }>;
 };
 type SongSectionSectionKind = SongCompositionSection["kind"];
 export type SongTimeline = { bars: TimelineBar[]; events: TimelineEvent[]; duration: number };
 
-export function barBeatSeconds(bar: Pick<TimelineBar, "bpm" | "tempoChanges">, beat: number) {
-  let at = 0; let bpm = bar.bpm; let seconds = 0;
-  for (const mark of [...(bar.tempoChanges ?? [])].sort((a,b) => a.beat-b.beat)) { if (mark.beat > beat) break; seconds += Math.max(0, mark.beat-at) * 60 / bpm; at = mark.beat; bpm = mark.bpm; }
-  return seconds + Math.max(0, beat-at) * 60 / bpm;
+export function barBeatSeconds(bar: Pick<TimelineBar, "bpm" | "tempoChanges" | "tempoRamps">, beat: number) {
+  const end = Math.max(0, beat);
+  const marks = [...(bar.tempoChanges ?? [])].sort((a, b) => a.beat - b.beat);
+  const ramps = [...(bar.tempoRamps ?? [])].sort((a, b) => a.startBeat - b.startBeat);
+  const baseline = (at: number) => {
+    let value = bar.bpm;
+    let latestBeat = -Infinity;
+    for (const mark of marks) if (mark.beat <= at && mark.beat >= latestBeat) { value = mark.bpm; latestBeat = mark.beat; }
+    for (const ramp of ramps) if (ramp.endBeat <= at && ramp.endBeat >= latestBeat) { value = ramp.endBpm; latestBeat = ramp.endBeat; }
+    return Math.max(20, value);
+  };
+  const boundaries = [0, end, ...marks.map((mark) => mark.beat), ...ramps.flatMap((ramp) => [ramp.startBeat, ramp.endBeat])]
+    .filter((value) => value >= 0 && value <= end).sort((a, b) => a - b)
+    .filter((value, index, all) => index === 0 || Math.abs(value - all[index - 1]) > 1e-7);
+  if (boundaries[0] !== 0) boundaries.unshift(0);
+  if (boundaries.at(-1) !== end) boundaries.push(end);
+  let seconds = 0;
+  for (let index = 0; index < boundaries.length - 1; index += 1) {
+    const from = boundaries[index]; const to = boundaries[index + 1];
+    if (to <= from) continue;
+    const midpoint = (from + to) / 2;
+    const ramp = ramps.find((item) => midpoint >= item.startBeat && midpoint < item.endBeat);
+    if (!ramp) { seconds += (to - from) * 60 / baseline(midpoint); continue; }
+    const slope = (ramp.endBpm - ramp.startBpm) / (ramp.endBeat - ramp.startBeat);
+    const fromBpm = Math.max(20, ramp.startBpm + slope * (from - ramp.startBeat));
+    const toBpm = Math.max(20, ramp.startBpm + slope * (to - ramp.startBeat));
+    seconds += Math.abs(slope) < 1e-8 ? (to - from) * 60 / fromBpm : 60 * Math.log(toBpm / fromBpm) / slope;
+  }
+  return seconds;
 }
 export function barSecondsBeat(bar: TimelineBar, seconds: number) {
   let low = 0; let high = bar.measureBeats;
@@ -258,25 +290,28 @@ export function buildSongTimeline(song: LibrarySong, sectionId?: string, tempoSc
     for (let repeat = 1; repeat <= section.repeats; repeat += 1) {
       let runningBpm = bpm;
       for (let measureIndex = 0; measureIndex < measureCount(section); measureIndex += 1) {
-        const timing = Object.values(section.measuresByTrack).find((measures) => measures[measureIndex]?.beats || measures[measureIndex]?.tempoChanges?.length || measures[measureIndex]?.endingPasses?.length)?.[measureIndex];
+        const timing = Object.values(section.measuresByTrack).find((measures) => measures[measureIndex]?.beats || measures[measureIndex]?.tempoChanges?.length || measures[measureIndex]?.tempoRamps?.length || measures[measureIndex]?.endingPasses?.length)?.[measureIndex];
         if (timing?.endingPasses?.length && !timing.endingPasses.includes(repeat)) continue;
         const measureBeats = timing?.beats ?? beats;
         const tempoChanges = timing?.tempoChanges?.map((mark) => ({ beat: mark.beat, bpm: mark.bpm * tempoScale })).filter((mark) => mark.beat < measureBeats).sort((a,b)=>a.beat-b.beat);
-        const startingBpm=tempoChanges?.find(mark=>mark.beat===0)?.bpm??runningBpm;
-        const duration = barBeatSeconds({ bpm: startingBpm, tempoChanges }, measureBeats);
+        const tempoRamps = timing?.tempoRamps?.map((ramp) => ({ ...ramp, startBpm: ramp.startBpm * tempoScale, endBpm: ramp.endBpm * tempoScale })).filter((ramp) => ramp.startBeat < measureBeats && ramp.endBeat > 0).sort((a, b) => a.startBeat - b.startBeat);
+        const startRamp = tempoRamps?.find((ramp) => ramp.startBeat === 0);
+        const startingBpm=tempoChanges?.find(mark=>mark.beat===0)?.bpm??startRamp?.startBpm??runningBpm;
+        const duration = barBeatSeconds({ bpm: startingBpm, tempoChanges, tempoRamps }, measureBeats);
         const index = bars.length;
-        const bar: TimelineBar = { index, sectionId: section.id, sectionTitle: section.title, sectionKind: section.kind, repeat, measureIndex, meter, bpm: startingBpm, tempoChanges, measureBeats, startsAt: cursor, duration, events: [] };
+        const bar: TimelineBar = { index, sectionId: section.id, sectionTitle: section.title, sectionKind: section.kind, repeat, measureIndex, meter, bpm: startingBpm, tempoChanges, tempoRamps, measureBeats, startsAt: cursor, duration, events: [] };
         for (const track of composition.tracks) {
           const measure = section.measuresByTrack[track.id]?.[measureIndex];
           for (const event of measure?.events ?? []) {
             if (event.startBeat >= measureBeats) continue;
-            const swingBeat = (beat: number) => { const whole = Math.floor(beat); const fraction = beat - whole; const swing = event.tuplet || composition.subdivision === 12 ? 0 : composition.swing ?? 0; return whole + (fraction <= 0.5 ? fraction * (1 + swing) : 0.5 * (1 + swing) + (fraction - 0.5) * (1 - swing)); };
+            const swingBeat = (beat: number) => { const whole = Math.floor(beat); const fraction = beat - whole; const swing = event.tuplet || composition.subdivision === 12 ? 0 : track.swing ?? composition.swing ?? 0; return whole + (fraction <= 0.5 ? fraction * (1 + swing) : 0.5 * (1 + swing) + (fraction - 0.5) * (1 - swing)); };
             const shiftedStart = swingBeat(event.startBeat);
             const duration = event.grace ? .08 : Math.max(0.01, barBeatSeconds(bar, swingBeat(Math.min(measureBeats, event.startBeat + event.durationBeats))) - barBeatSeconds(bar, shiftedStart));
             const baseAt = cursor + barBeatSeconds(bar, shiftedStart) - (event.grace ? .06 : 0);
-            const humanize = composition.humanize ?? 0;
-            const jitter = humanize ? (Math.random() * 2 - 1) * .018 * humanize / 100 : 0;
-            const velocity = humanize && event.kind !== "rest" ? Math.max(.05, Math.min(1, (event.velocity ?? .75) + (Math.random() * 2 - 1) * .07 * humanize / 100)) : event.velocity;
+            const humanize = track.humanize ?? composition.humanize ?? 0;
+            const seed = `${composition.humanizeSeed ?? 1}:${section.id}:${track.id}:${measureIndex}:${repeat}:${event.id}`;
+            const jitter = humanize ? (stableUnit(`${seed}:timing`) * 2 - 1) * .018 * humanize / 100 : 0;
+            const velocity = humanize && event.kind !== "rest" ? Math.max(.05, Math.min(1, (event.velocity ?? .75) + (stableUnit(`${seed}:velocity`) * 2 - 1) * .07 * humanize / 100)) : event.velocity;
             const cue: TimelineEvent = { at: Math.max(cursor, Math.min(cursor + bar.duration - duration, baseAt + jitter)), duration, barIndex: index, track, event: velocity === undefined ? event : { ...event, velocity }, pitches: eventMidiPitches(track, event) };
             bar.events.push(cue);
             events.push(cue);
@@ -284,7 +319,11 @@ export function buildSongTimeline(song: LibrarySong, sectionId?: string, tempoSc
         }
         bars.push(bar);
         cursor += duration;
-        runningBpm = tempoChanges?.at(-1)?.bpm ?? runningBpm;
+        const finalTempo = [
+          ...(tempoChanges ?? []).map((mark) => ({ beat: mark.beat, bpm: mark.bpm })),
+          ...(tempoRamps ?? []).map((ramp) => ({ beat: ramp.endBeat, bpm: ramp.endBpm })),
+        ].sort((left, right) => left.beat - right.beat).at(-1);
+        runningBpm = finalTempo?.bpm ?? runningBpm;
       }
     }
   }

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LibrarySong, SongComposition, SongCompositionEvent, SongCompositionSection, SongCompositionTrack, SongLibraryState, SongSetlist } from "@/lib/songLibrary";
-import { buildSongTimeline, eventMidiPitches } from "@/lib/songBuilder";
+import { addCompositionMeasure, buildSongTimeline, eventMidiPitches, measureQuarterBeats } from "@/lib/songBuilder";
 import { notationPageGroups } from "@/lib/songBuilderExport";
 import { editMeasure, pasteMeasures, suggestVoicings } from "@/lib/songBuilderEditing";
 import { generatePattern, generateStepGroove, generateStrumPattern, portableSong, RHYTHM_VALUES, suggestFingerings, writeAcrossBars, type PatternKind, type StepGroove, type StrumPattern } from "@/lib/songBuilderStudio";
@@ -10,6 +10,8 @@ import { renderSongStemsZip } from "@/lib/songBuilderStemBundle";
 import { createSongBuilderQrSvg } from "@/lib/songBuilderQr";
 import { encodeSongShareToken } from "@/lib/songBuilderShare";
 import { applyChordProgression, chordsForProgression, PROGRESSION_PATTERNS, type ProgressionPattern } from "@/lib/songBuilderProgressions";
+import { generateSongSketch, type SongSketchForm, type SongSketchRange, type SongSketchStyle } from "@/lib/songBuilderSketch";
+import type { AudioReferenceSection } from "@/lib/songBuilderPitch";
 import SongBuilderCapture, { type CapturedSongChord, type CapturedSongNote } from "./SongBuilderCapture";
 import SongBuilderSync from "./SongBuilderSync";
 import SongBuilderProjectBundleExport from "./SongBuilderProjectBundleExport";
@@ -60,6 +62,15 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
   const [lastBackup, setLastBackup] = useState("");
   const [readOnlyShareLink, setReadOnlyShareLink] = useState("");
   const [progression, setProgression] = useState<ProgressionPattern>("pop");
+  const [sketchForm, setSketchForm] = useState<SongSketchForm>("pop");
+  const [sketchBars, setSketchBars] = useState<4 | 8>(4);
+  const [sketchBass, setSketchBass] = useState(true);
+  const [sketchDrums, setSketchDrums] = useState(true);
+  const [sketchStyle, setSketchStyle] = useState<SongSketchStyle>("acoustic");
+  const [sketchDifficulty, setSketchDifficulty] = useState(2);
+  const [sketchDensity, setSketchDensity] = useState(2);
+  const [sketchMelody, setSketchMelody] = useState(false);
+  const [sketchMelodyRange, setSketchMelodyRange] = useState<SongSketchRange>("middle");
   const [compareId, setCompareId] = useState("");
   const [annotationDraft, setAnnotationDraft] = useState("");
   const [templateName, setTemplateName] = useState("");
@@ -98,6 +109,59 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
     setAuditioning("");
     setReadOnlyShareLink("");
   }, [song.id]);
+  function applyDetectedTempoMap(points: Array<{ startSeconds: number; bpm: number }>, baseBpm: number) {
+    if (!points.length) return;
+    const quarterBeats = measureQuarterBeats(section.timeSignature ?? composition.timeSignature);
+    let next = { ...composition, sections: composition.sections.map((item) => item.id === section.id ? { ...item, bpm: baseBpm } : item) };
+    for (const point of points.filter((item) => item.startSeconds > 0.05).sort((left, right) => left.startSeconds - right.startSeconds)) {
+      const absoluteBeat = measureIndex * quarterBeats + startBeat + point.startSeconds * baseBpm / 60;
+      const targetMeasure = Math.max(0, Math.floor(absoluteBeat / quarterBeats));
+      const targetBeat = Number((absoluteBeat - targetMeasure * quarterBeats).toFixed(3));
+      let targetSection = next.sections.find((item) => item.id === section.id);
+      while (targetSection && Math.max(0, ...Object.values(targetSection.measuresByTrack).map((measures) => measures.length)) <= targetMeasure) {
+        next = addCompositionMeasure(next, section.id);
+        targetSection = next.sections.find((item) => item.id === section.id);
+      }
+      next = { ...next, sections: next.sections.map((item) => {
+        if (item.id !== section.id) return item;
+        const measuresByTrack = Object.fromEntries(composition.tracks.map((part) => {
+          const measures = [...(item.measuresByTrack[part.id] ?? [])];
+          const measure = measures[targetMeasure];
+          if (!measure) return [part.id, measures];
+          const tempoChanges = [...(measure.tempoChanges ?? []).filter((mark) => Math.abs(mark.beat - targetBeat) > 0.04), { beat: targetBeat, bpm: point.bpm }].sort((left, right) => left.beat - right.beat);
+          measures[targetMeasure] = { ...measure, tempoChanges };
+          return [part.id, measures];
+        }));
+        return { ...item, measuresByTrack };
+      }) };
+    }
+    onChange(next);
+    onMessage(`Added ${points.length} tempo-map mark(s) to ${section.title}. Review measure placement and adjust the marks in the measure controls.`);
+  }
+  function applyReferenceArrangement(suggestions: AudioReferenceSection[], key: string, meter: string) {
+    if (!suggestions.length) return;
+    if (track.instrument === "percussion") { onMessage("Select a pitched track before applying the reference chord map."); return; }
+    const chordTrack = track;
+    const quarterBeats = measureQuarterBeats(meter);
+    const sections: SongCompositionSection[] = suggestions.map((suggestion, sectionIndex) => {
+      let previousVoicing: Array<number | null> | undefined;
+      const baseBpm = suggestion.measures[0]?.bpm ?? composition.bpm;
+      const measures = suggestion.measures.map((measure) => {
+        const voicing = suggestVoicings(chordTrack, measure.chord, previousVoicing)[0];
+        if (voicing) previousVoicing = voicing;
+        return {
+          id: crypto.randomUUID(),
+          tempoChanges: measure.bpm === baseBpm ? undefined : [{ beat: 0, bpm: measure.bpm }],
+          events: [{ id: crypto.randomUUID(), kind: "chord" as const, chord: measure.chord, voicing, startBeat: 0, durationBeats: quarterBeats, velocity: 0.76 }],
+        };
+      });
+      const measuresByTrack = Object.fromEntries(composition.tracks.map((part) => [part.id, Array.from({ length: measures.length }, (_, measureIndex) => part.id === chordTrack.id ? measures[measureIndex] : { id: crypto.randomUUID(), events: [], tempoChanges: measures[measureIndex]?.tempoChanges })]));
+      return { id: crypto.randomUUID(), title: suggestion.title.trim() || `Section ${sectionIndex + 1}`, kind: suggestion.kind, repeats: 1, bpm: baseBpm, timeSignature: meter, notes: "Reference-audio outline · check chord symbols and section boundaries.", measuresByTrack };
+    });
+    onChange({ ...composition, key, timeSignature: meter, bpm: sections[0]?.bpm ?? composition.bpm, sections });
+    onLocate(sections[0].id, chordTrack.id, 0);
+    onMessage(`Created ${sections.length} editable sections from the reference audio. Review its estimated chords and boundaries before sharing.`);
+  }
   async function audition(compositionToPlay: SongComposition, label: string) {
     stopAudition();
     const requestId = auditionRequestRef.current;
@@ -440,7 +504,7 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
           next = writeAcrossBars(next, section.id, track.id, measureIndex, { id: crypto.randomUUID(), kind: "chord", chord: suggestion.chord, voicing, startBeat: suggestion.startBeat, durationBeats: suggestion.durationBeats, velocity: Math.max(.3, Math.min(1, suggestion.confidence)) });
         }
         onChange(next);
-      }} onAudioAnalysis={({ key, meter, bpm }) => { onChange({ ...composition, key, timeSignature: meter, bpm }); onMessage(`Audio estimates applied: ${key}, ${meter}, ${bpm} BPM. Review the chord map before exporting.`); }} onMessage={onMessage} onTempoDetected={(bpm) => { onChange({ ...composition, bpm }); onMessage(`Composition tempo updated to ${bpm} BPM. Review the transcription timing before importing.`); }} />
+      }} onAudioAnalysis={({ key, meter, bpm }) => { onChange({ ...composition, key, timeSignature: meter, bpm }); onMessage(`Audio estimates applied: ${key}, ${meter}, ${bpm} BPM. Review the chord map before exporting.`); }} onMessage={onMessage} onTempoDetected={(bpm) => { onChange({ ...composition, bpm }); onMessage(`Composition tempo updated to ${bpm} BPM. Review the transcription timing before importing.`); }} onTempoMapDetected={applyDetectedTempoMap} onReferenceArrangement={applyReferenceArrangement} />
       {fingerings.length ? <>
         <h3>Playable melody positions</h3>
         <p>Closest positions to the previous fret appear first. Pitches are preserved when changing positions.</p>
@@ -489,6 +553,24 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
     {workspace === "arrange" ? <>
       <h2>Arrangement variations</h2>
       <p>Save acoustic, simplified, fingerstyle, or live arrangements within this song. Loading a version can be undone.</p>
+      <details className="builder-song-sketch" open>
+        <summary>Generate a full-song sketch</summary>
+        <p>Create a common song form with editable parts. Constrain the groove style, playing difficulty, part density, and optional lead register before generating alternatives.</p>
+        <div className="song-builder-fields">
+          <label>Song form<select value={sketchForm} onChange={(event) => setSketchForm(event.target.value as SongSketchForm)}><option value="pop">Pop · intro, verses, pre-chorus, chorus, bridge, outro</option><option value="simple">Verse / chorus / bridge</option><option value="aaba">AABA · verse and bridge</option></select></label>
+          <label>Bars per section<select value={sketchBars} onChange={(event) => setSketchBars(Number(event.target.value) as 4 | 8)}><option value={4}>4 bars</option><option value={8}>8 bars</option></select></label>
+          <label>Chord progression<select value={progression} onChange={(event) => setProgression(event.target.value as ProgressionPattern)}>{PROGRESSION_PATTERNS.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          <label>Style<select value={sketchStyle} onChange={(event) => setSketchStyle(event.target.value as SongSketchStyle)}><option value="acoustic">Acoustic pop</option><option value="rock">Rock</option><option value="folk">Folk</option><option value="soul">Soul</option></select></label>
+          <label>Playing difficulty · {sketchDifficulty}/5<input type="range" min={1} max={5} step={1} value={sketchDifficulty} onChange={(event) => setSketchDifficulty(Number(event.target.value))} /></label>
+          <label>Part density · {sketchDensity}/5<input type="range" min={1} max={5} step={1} value={sketchDensity} onChange={(event) => setSketchDensity(Number(event.target.value))} /></label>
+          <label className="song-builder-check"><input type="checkbox" checked={sketchBass} onChange={(event) => setSketchBass(event.target.checked)} />Include bass foundation</label>
+          <label className="song-builder-check"><input type="checkbox" checked={sketchDrums} onChange={(event) => setSketchDrums(event.target.checked)} />Include drum groove</label>
+          <label className="song-builder-check"><input type="checkbox" checked={sketchMelody} onChange={(event) => setSketchMelody(event.target.checked)} />Generate a constrained lead motif</label>
+          {sketchMelody ? <label>Lead register<select value={sketchMelodyRange} onChange={(event) => setSketchMelodyRange(event.target.value as SongSketchRange)}><option value="low">Low · 48–60 MIDI</option><option value="middle">Middle · 55–72 MIDI</option><option value="high">High · 64–84 MIDI</option></select></label> : null}
+        </div>
+        <p><strong>Preview:</strong> {(() => { try { return chordsForProgression(composition.key, progression).join(" · "); } catch { return "Select a supported key to preview the progression."; } })()}</p>
+        <button className="btn primary" type="button" onClick={() => { try { onChange(generateSongSketch(composition, { progression, form: sketchForm, barsPerSection: sketchBars, includeBass: sketchBass, includeDrums: sketchDrums, style: sketchStyle, difficulty: sketchDifficulty, density: sketchDensity, includeMelody: sketchMelody, melodyRange: sketchMelodyRange })); onMessage(`Generated a ${sketchStyle} sketch at difficulty ${sketchDifficulty}/5 and density ${sketchDensity}/5. Edit each part; undo restores the previous layout.`); } catch (error) { onMessage(error instanceof Error ? error.message : "Could not generate this song sketch."); } }}>Generate constrained sketch</button>
+      </details>
       <div className="song-builder-fields">
         <label>Arrangement name<input value={arrangementName} onChange={e => setArrangementName(e.target.value)} maxLength={80} placeholder="Acoustic" />
         </label>

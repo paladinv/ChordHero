@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -97,10 +100,15 @@ fun SongLibraryScreen(content: ContentBundle, profile: StudentProfileEntity, con
     var showManualEditor by remember { mutableStateOf(false) }
     var manualTitle by remember { mutableStateOf("") }
     var manualArtist by remember { mutableStateOf("") }
-    var manualSection by remember { mutableStateOf("Verse") }
-    var manualChords by remember { mutableStateOf("") }
-    var manualLyrics by remember { mutableStateOf("") }
+    var manualSections by remember { mutableStateOf("Verse | G C D G |\nChorus | C G Am F |") }
     var manualTab by remember { mutableStateOf("") }
+    var manualKey by remember { mutableStateOf("C") }
+    var manualBpm by remember { mutableStateOf("72") }
+    var manualMeter by remember { mutableStateOf("4/4") }
+    var manualInstrument by remember { mutableStateOf("guitar") }
+    var manualTuningId by remember { mutableStateOf("standard") }
+    var manualCapo by remember { mutableStateOf("0") }
+    var manualEditId by remember { mutableStateOf<String?>(null) }
     val savePackLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val text = pendingPackText
         if (uri == null || text == null) { message = "Offline pack export was cancelled."; return@rememberLauncherForActivityResult }
@@ -173,21 +181,63 @@ fun SongLibraryScreen(content: ContentBundle, profile: StudentProfileEntity, con
     fun saveManualSong() {
         val title = manualTitle.trim()
         if (title.isBlank()) { message = "Add a title before saving the song."; return }
-        val id = "manual-${java.util.UUID.randomUUID()}"
-        val blocks = buildList {
-            val chords = manualChords.split(Regex("[\\s,]+")).filter(String::isNotBlank).take(64)
-            if (chords.isNotEmpty()) add(SongBlock(SongBlockType.CHORDS, chords = chords))
-            if (manualLyrics.isNotBlank()) add(SongBlock(SongBlockType.LYRICS, text = manualLyrics.take(4000)))
-            if (manualTab.isNotBlank()) add(SongBlock(SongBlockType.TAB, lines = manualTab.lines().take(32).map { it.take(400) }))
-            if (isEmpty()) add(SongBlock(SongBlockType.ANNOTATION, text = "Add chords, lyrics you are authorized to use, or tab."))
+        val id = manualEditId ?: "manual-${java.util.UUID.randomUUID()}"
+        val sections = manualSections.lines().take(64).mapIndexedNotNull { index, rawLine ->
+            val columns = rawLine.split('|', limit = 3)
+            val name = columns.getOrNull(0)?.trim().orEmpty()
+            val chords = columns.getOrNull(1).orEmpty().split(Regex("[\\s,]+")).filter(String::isNotBlank).take(64)
+            val lyrics = columns.getOrNull(2).orEmpty().trim()
+            val blocks = buildList {
+                if (chords.isNotEmpty()) add(SongBlock(SongBlockType.CHORDS, chords = chords))
+                if (lyrics.isNotBlank()) add(SongBlock(SongBlockType.LYRICS, text = lyrics.take(4000)))
+                if (index == 0 && manualTab.isNotBlank()) add(SongBlock(SongBlockType.TAB, lines = manualTab.lines().take(32).map { it.take(400) }))
+                if (isEmpty()) add(SongBlock(SongBlockType.ANNOTATION, text = "Add chords, lyrics you are authorized to use, or tab."))
+            }
+            if (name.isBlank() && columns.size < 2) null else SongSection("$id-section-${index + 1}", name.ifBlank { "Section ${index + 1}" }.take(120), blocks)
         }
-        val variation = SongVariation("$id-beginner", "Beginner strumming", "strumming", "C", "4/4", 72, "standard", 0, "D - D -", "Start slowly and keep an even pulse.", "guitar", "Standard")
-        val song = SongDefinition(id, title.take(160), manualArtist.trim().ifBlank { "User arrangement" }.take(160), "Created on this device", "User-created arrangement", "beginner", 72, "C", "4/4", listOf("custom", "manual"), listOf(SongSection("$id-section-1", manualSection.trim().ifBlank { "Verse" }.take(120), blocks)), listOf(variation), SongRightsMetadata("user-provided", "Declared by the local creator"), "manual")
+        if (sections.isEmpty()) { message = "Add at least one named section or chord progression."; return }
+        val bpm = manualBpm.toIntOrNull()?.coerceIn(40, 240) ?: 72
+        val capo = manualCapo.toIntOrNull()?.coerceIn(0, 12) ?: 0
+        val tuningLabel = when (manualInstrument) {
+            "ukulele" -> if (manualTuningId == "ukulele-low-g") "G–C–E–A · low G" else "G–C–E–A · high G"
+            "bass" -> if (manualTuningId == "bass-drop-d") "D–A–D–G" else "E–A–D–G"
+            else -> when (manualTuningId) { "drop-d" -> "Drop D"; "dadgad" -> "DADGAD"; "half-step-down" -> "Half-step down"; else -> "Standard guitar" }
+        }
+        val variation = SongVariation("$id-beginner", "Song Builder arrangement", "strumming", manualKey, manualMeter, bpm, manualTuningId, capo, "D - D -", "Start slowly and keep an even pulse.", manualInstrument, tuningLabel)
+        val song = SongDefinition(id, title.take(160), manualArtist.trim().ifBlank { "User arrangement" }.take(160), "Created on this device", "User-created arrangement", "beginner", bpm, manualKey, manualMeter, listOf("custom", "manual"), sections, listOf(variation), SongRightsMetadata("user-provided", "Declared by the local creator"), "manual")
         scope.launch {
             runCatching { container.progress.saveCustomSong(CustomSongEntity(id, profile.id, Json.encodeToString(song))) }
-                .onSuccess { selectedID = id; variationID = variation.id; manualTitle = ""; manualArtist = ""; manualChords = ""; manualLyrics = ""; manualTab = ""; showManualEditor = false; message = "Custom song saved locally and available offline." }
+                .onSuccess { selectedID = id; variationID = variation.id; resetManualSongDraft(); showManualEditor = false; message = "Custom song saved locally and available offline." }
                 .onFailure { message = it.message ?: "Could not save the custom song." }
         }
+    }
+
+    fun resetManualSongDraft() {
+        manualTitle = ""; manualArtist = ""; manualSections = "Verse |  |\nChorus |  |"; manualTab = ""
+        manualKey = "C"; manualBpm = "72"; manualMeter = "4/4"; manualInstrument = "guitar"; manualTuningId = "standard"; manualCapo = "0"; manualEditId = null
+    }
+
+    fun editManualSong(song: SongDefinition) {
+        val variation = song.variations.firstOrNull()
+        manualTitle = song.title; manualArtist = song.artist; manualKey = song.key; manualBpm = (variation?.bpm ?: song.bpm).toString(); manualMeter = variation?.timeSignature ?: song.timeSignature
+        manualInstrument = variation?.instrument ?: "guitar"; manualTuningId = variation?.tuningId ?: "standard"; manualCapo = (variation?.capo ?: 0).toString()
+        manualSections = song.sections.joinToString("\n") { section ->
+            val chords = section.blocks.firstOrNull { it.type == SongBlockType.CHORDS }?.chords.orEmpty().joinToString(" ")
+            val lyrics = section.blocks.firstOrNull { it.type == SongBlockType.LYRICS }?.text.orEmpty()
+            "${section.title} | $chords | $lyrics"
+        }
+        manualTab = song.sections.firstOrNull()?.blocks?.firstOrNull { it.type == SongBlockType.TAB }?.lines.orEmpty().joinToString("\n")
+        manualEditId = song.id; showManualEditor = true
+    }
+
+    fun appendBuilderChord(chord: String) {
+        val lines = manualSections.lines().toMutableList()
+        val index = lines.indexOfLast { it.isNotBlank() }.takeIf { it >= 0 } ?: 0
+        val columns = lines.getOrElse(index) { "" }.split('|', limit = 3).toMutableList()
+        while (columns.size < 3) columns += ""
+        columns[1] = listOf(columns[1].trim(), chord).filter(String::isNotBlank).joinToString(" ")
+        lines[index] = columns.joinToString(" | ")
+        manualSections = lines.joinToString("\n")
     }
 
     fun createQueue(ids: List<String>, name: String) {
@@ -248,7 +298,7 @@ fun SongLibraryScreen(content: ContentBundle, profile: StudentProfileEntity, con
             if (selectedSongIds.isNotEmpty() && collections.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { Text("Add selected to:", modifier = Modifier.alignByBaseline()); collections.take(6).forEach { collection -> TextButton(onClick = { scope.launch { container.progress.saveSongLibrary(collection.copy(songIds = (collection.songIds + selectedSongIds).distinct(), updatedAt = System.currentTimeMillis())); selectedSongIds = emptySet(); message = "Added selected songs to ${collection.name}." } }) { Text(collection.name.take(18)) } } }
         } }
         item { Card(Modifier.fillMaxWidth()) { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Text("Offline rehearsal packs", style = MaterialTheme.typography.titleMedium); Text("Versioned JSON uses the web-compatible pack format. Bundled public-domain sheets can travel with the setlist; commercial source references stay links and need connectivity. No recordings or media are embedded.", style = MaterialTheme.typography.bodySmall); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { OutlinedButton(onClick = { exportPack(recommendedSongs.map { it.id }, "Focused practice") }) { Text("Export focused pack") }; OutlinedButton(onClick = { openPackLauncher.launch(arrayOf("application/json", "text/json")) }) { Text("Import pack") } } } } }
-        item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Button(onClick = { scope.launch { container.progress.saveSongLibrary(SongLibraryEntity(profileId = profile.id, name = "My Songs ${collections.size + 1}")) } }) { Text("New library") }; OutlinedButton(onClick = { createQueue(emptyList(), "Practice queue ${collections.size + 1}") }) { Text("New queue") }; OutlinedButton(onClick = { showManualEditor = true }) { Text("Create custom song") }; Text("${songs.size} results", modifier = Modifier.alignByBaseline()) } }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Button(onClick = { scope.launch { container.progress.saveSongLibrary(SongLibraryEntity(profileId = profile.id, name = "My Songs ${collections.size + 1}")) } }) { Text("New library") }; OutlinedButton(onClick = { createQueue(emptyList(), "Practice queue ${collections.size + 1}") }) { Text("New queue") }; OutlinedButton(onClick = { resetManualSongDraft(); showManualEditor = true }) { Text("Song Builder") }; Text("${songs.size} results", modifier = Modifier.alignByBaseline()) } }
         item { Card(Modifier.fillMaxWidth()) { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Text("Weekly practice goal", style = MaterialTheme.typography.titleMedium); Text("${weeklyGoal?.completedSessions ?: 0} / ${weeklyGoal?.targetSessions ?: 3} sessions"); Button(onClick = { scope.launch { val current = weeklyGoal ?: WeeklyPracticeGoalEntity(profile.id, java.time.LocalDate.now().with(java.time.DayOfWeek.MONDAY).toString()); container.progress.saveWeeklyGoal(current.copy(completedSessions = minOf(current.targetSessions, current.completedSessions + 1))) } }) { Text("Log practice session") } } } }
         if (collections.isNotEmpty()) item { Card(Modifier.fillMaxWidth()) { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Text("Your collections", style = MaterialTheme.typography.titleMedium); collections.forEach { collection -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { if (renameID == collection.id) { OutlinedTextField(renameName, { renameName = it }, label = { Text("Name") }, modifier = Modifier.weight(1f), singleLine = true); Button(onClick = { scope.launch { container.progress.saveSongLibrary(collection.copy(name = renameName.ifBlank { collection.name }, updatedAt = System.currentTimeMillis())); renameID = null } }) { Text(stringResource(R.string.save)) } } else { Text("${collection.name} · ${collection.songIds.size} songs", modifier = Modifier.weight(1f)); if (collection.isQueue && collection.songIds.isNotEmpty()) TextButton(onClick = { val entries = runCatching { Json.decodeFromString<List<com.codingmonkey.chordhero.data.OfflineSetlistEntry>>(collection.setlistEntriesJson) }.getOrNull(); exportPack(collection.songIds, collection.name, entries, collection.targetDurationMinutes, collection.transitionBreakSeconds) }) { Text("Export") }; OutlinedButton(onClick = { renameID = collection.id; renameName = collection.name }) { Text("Rename") }; OutlinedButton(onClick = { scope.launch { container.progress.deleteSongLibrary(collection.id) } }) { Text(stringResource(R.string.delete)) } } } } } } }
         if (songs.isEmpty()) item { Text("No songs match these filters. Clear a filter or try another search.") }
@@ -260,8 +310,10 @@ fun SongLibraryScreen(content: ContentBundle, profile: StudentProfileEntity, con
                     song.variations.forEach { item -> FilterChip(variation?.id == item.id, { variationID = item.id }, { Text("${item.name} · ${item.instrument} · ${item.tuningLabel ?: item.tuningId} · capo ${item.capo}") }) }
                     Text(variation?.pattern ?: song.strumPattern, style = MaterialTheme.typography.titleMedium); Text(variation?.feel ?: song.strumFeel)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (song.sections.isNotEmpty()) Button(onClick = { variation?.let { val existing = practiceRecords.firstOrNull { record -> record.songId == song.id }; scope.launch { container.progress.saveSongPractice((existing ?: SongPracticeEntity(profile.id, song.id)).copy(variationId = it.id, practiceCount = (existing?.practiceCount ?: 0) + 1, lastPracticedAt = System.currentTimeMillis())); onOpenSong(song.id, it.id) } } }) { Text("Open Song Coach") }
+                        if (song.chords.isNotEmpty()) Button(onClick = { variation?.let { val existing = practiceRecords.firstOrNull { record -> record.songId == song.id }; scope.launch { container.progress.saveSongPractice((existing ?: SongPracticeEntity(profile.id, song.id)).copy(variationId = it.id, practiceCount = (existing?.practiceCount ?: 0) + 1, lastPracticedAt = System.currentTimeMillis())); onOpenSong(song.id, it.id) } } }) { Text("Open Song Coach") }
+                        else if (song.sections.isNotEmpty()) Text("Add chord symbols to use Song Coach.", style = MaterialTheme.typography.bodySmall)
                         else OutlinedButton(onClick = { song.sourceUrl?.let { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { message = "Could not open this source link." } } }) { Text("Open original source") }
+                        if (song.origin == "manual") OutlinedButton(onClick = { editManualSong(song) }) { Text("Edit sheet") }
                         OutlinedButton(onClick = { val existing = practiceRecords.firstOrNull { record -> record.songId == song.id }; scope.launch { container.progress.saveSongPractice((existing ?: SongPracticeEntity(profile.id, song.id)).copy(favorite = !(existing?.favorite ?: false))) } }) { Text(if (practiceRecords.firstOrNull { it.songId == song.id }?.favorite == true) "★ Favorite" else "☆ Favorite") }
                         OutlinedButton(onClick = {
                             scope.launch {
@@ -298,17 +350,29 @@ fun SongLibraryScreen(content: ContentBundle, profile: StudentProfileEntity, con
 
     if (showManualEditor) AlertDialog(
         onDismissRequest = { showManualEditor = false },
-        title = { Text("Create custom song") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        title = { Text(if (manualEditId == null) "Song Builder" else "Edit Song Builder") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(manualTitle, { manualTitle = it }, label = { Text("Title") }, singleLine = true)
             OutlinedTextField(manualArtist, { manualArtist = it }, label = { Text("Artist / tradition") }, singleLine = true)
-            OutlinedTextField(manualSection, { manualSection = it }, label = { Text("Section") }, singleLine = true)
-            OutlinedTextField(manualChords, { manualChords = it }, label = { Text("Chords") }, placeholder = { Text("G C D G") }, singleLine = true)
-            OutlinedTextField(manualLyrics, { manualLyrics = it }, label = { Text("Lyrics you are authorized to use") }, minLines = 2, maxLines = 4)
+            OutlinedTextField(manualKey, { manualKey = it.take(8) }, label = { Text("Key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(manualBpm, { manualBpm = it.filter(Char::isDigit).take(3) }, label = { Text("Tempo · 40–240 BPM") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("2/4", "3/4", "4/4", "6/8", "12/8").forEach { value -> FilterChip(manualMeter == value, { manualMeter = value }, { Text(value) }) } }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("guitar", "ukulele", "bass").forEach { value -> FilterChip(manualInstrument == value, { manualInstrument = value; manualTuningId = when (value) { "ukulele" -> "standard"; "bass" -> "bass-standard"; else -> "standard" } }, { Text(value.replaceFirstChar { it.uppercase() }) }) } }
+            val tuningOptions = when (manualInstrument) {
+                "ukulele" -> listOf("standard" to "High G", "ukulele-low-g" to "Low G")
+                "bass" -> listOf("bass-standard" to "E–A–D–G", "bass-drop-d" to "Drop D")
+                else -> listOf("standard" to "Standard", "drop-d" to "Drop D", "dadgad" to "DADGAD", "half-step-down" to "½ step down")
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { tuningOptions.forEach { (id, label) -> FilterChip(manualTuningId == id, { manualTuningId = id }, { Text(label) }) } }
+            OutlinedTextField(manualCapo, { manualCapo = it.filter(Char::isDigit).take(2) }, label = { Text("Capo · fret 0–12") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(manualSections, { manualSections = it.take(24_000) }, label = { Text("Sections · one per line") }, placeholder = { Text("Verse | G C D G | optional original lyrics\nChorus | C G Am F | lyrics") }, minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth())
+            Text("Format: Section | chords | optional lyrics. The chord pad adds to the last non-empty section.", style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("C", "G", "D", "A", "E", "F", "Am", "Em", "Dm", "Bm").forEach { chord -> FilterChip(false, { appendBuilderChord(chord) }, { Text(chord) }) } }
             OutlinedTextField(manualTab, { manualTab = it }, label = { Text("Tab (optional)") }, minLines = 2, maxLines = 5)
+            Text("Choose an instrument, tuning, and capo. Saved song sheets stay on this device and work offline; use Offline pack to transfer them.", style = MaterialTheme.typography.bodySmall)
             Text("Rights: user-provided · saved only on this device · available offline", style = MaterialTheme.typography.bodySmall)
         } },
         confirmButton = { TextButton(enabled = manualTitle.isNotBlank(), onClick = ::saveManualSong) { Text("Save") } },
-        dismissButton = { TextButton(onClick = { showManualEditor = false }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { resetManualSongDraft(); showManualEditor = false }) { Text("Cancel") } },
     )
 }

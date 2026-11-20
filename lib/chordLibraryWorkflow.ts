@@ -9,7 +9,7 @@ export const PENDING_SHAPE_REVIEWS_KEY = "chord-hero-pending-shape-reviews-v1";
 export const LIBRARY_BACKUP_VERSION = 1;
 export const MAX_BACKUP_BYTES = 256_000;
 export const MAX_PERSONAL_CHORD_ALIASES = 500;
-export type LocalChordShape = { id: string; chord: Chord; root: string; quality: string; inversion: "standard" | "inverted"; provenance: "generated" | "manual"; reviewStatus?: "unreviewed" | "user-verified"; reviewedAt?: string; createdAt: string };
+export type LocalChordShape = { id: string; chord: Chord; root: string; quality: string; inversion: "standard" | "inverted"; provenance: "generated" | "manual"; reviewStatus?: "unreviewed" | "user-verified"; reviewedAt?: string; createdAt: string; contributor?: string; source?: string; sourceUrl?: string; license?: string; tuningNotes?: string[]; capo?: number };
 /** Local display aliases are keyed by canonical library id and never alter
  * chart selection, backup, search, or export semantics. */
 export type PersonalChordAliases = Record<string, string>;
@@ -22,6 +22,7 @@ const PITCH_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb",
 const ROOT_PC: Record<string, number> = Object.fromEntries(ROOTS.map((n, i) => [n, i]));
 const FORMULAS = Object.fromEntries(CHORD_QUALITIES.map((quality) => [quality.id, [...quality.intervals]])) as Record<string, number[]>;
 const OPEN_MIDI = [40, 45, 50, 55, 59, 64];
+const OPEN_PITCH = [4, 9, 2, 7, 11, 4];
 const normalizeRoot = (root: string) => ({ Cb: "B", Db: "C#", "D#": "Eb", "E#": "F", Fb: "E", Gb: "F#", "G#": "Ab", "A#": "Bb", "B#": "C" } as Record<string, string>)[root] ?? root;
 const cleanPersonalAlias = (value: unknown) => typeof value === "string" ? value.trim().replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 80) : "";
 
@@ -141,7 +142,11 @@ export function validateLocalChordShapes(value: unknown): LocalChordShape[] {
     if (typeof x.id !== "string" || !/^local-(generated|manual)-[A-Za-z0-9#_-]{1,120}$/.test(x.id) || ids.has(x.id) || typeof x.root !== "string" || !(normalizeRoot(x.root) in ROOT_PC) || typeof x.quality !== "string" || !FORMULAS[x.quality] || !c || typeof c.name !== "string" || c.name.length > 100 || !Array.isArray(c.frets) || c.frets.length !== 6 || !c.frets.every(f => Number.isInteger(f) && (f as number) >= -1 && (f as number) <= 24)) return [];
     ids.add(x.id);
     const frets = c.frets as number[];
-    return [{ id: x.id, root: normalizeRoot(x.root), quality: x.quality, inversion: x.inversion === "inverted" ? "inverted" as const : "standard" as const, provenance: x.provenance === "manual" ? "manual" as const : "generated" as const, reviewStatus: x.reviewStatus === "user-verified" ? "user-verified" as const : "unreviewed" as const, ...(typeof x.reviewedAt === "string" ? { reviewedAt: x.reviewedAt.slice(0, 32) } : {}), createdAt: typeof x.createdAt === "string" ? x.createdAt.slice(0, 32) : "", chord: { name: c.name, frets, fingers: Array.isArray(c.fingers) && c.fingers.length === 6 && c.fingers.every(f => f === null || [1, 2, 3, 4].includes(f as number)) ? c.fingers as Chord["fingers"] : Array(6).fill(null) } }];
+    const source = typeof x.source === "string" ? x.source.trim().replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 200) : undefined;
+    const sourceUrl = typeof x.sourceUrl === "string" && /^https?:\/\//i.test(x.sourceUrl) ? x.sourceUrl.trim().slice(0, 200) : undefined;
+    const tuningNotes = Array.isArray(x.tuningNotes) && x.tuningNotes.length === 6 && x.tuningNotes.every(note => typeof note === "string" && normalizeRoot(note) in ROOT_PC) ? x.tuningNotes.map(note => normalizeRoot(note as string)) : undefined;
+    const capo = Number.isInteger(x.capo) && (x.capo as number) >= 0 && (x.capo as number) <= 24 ? x.capo as number : undefined;
+    return [{ id: x.id, root: normalizeRoot(x.root), quality: x.quality, inversion: x.inversion === "inverted" ? "inverted" as const : "standard" as const, provenance: x.provenance === "manual" ? "manual" as const : "generated" as const, reviewStatus: x.reviewStatus === "user-verified" ? "user-verified" as const : "unreviewed" as const, ...(typeof x.reviewedAt === "string" ? { reviewedAt: x.reviewedAt.slice(0, 32) } : {}), createdAt: typeof x.createdAt === "string" ? x.createdAt.slice(0, 32) : "", ...(typeof x.contributor === "string" ? { contributor: x.contributor.trim().slice(0, 80) } : {}), ...(source ? { source } : {}), ...(sourceUrl ? { sourceUrl } : {}), ...(typeof x.license === "string" ? { license: x.license.trim().slice(0, 80) } : {}), ...(tuningNotes ? { tuningNotes } : {}), ...(capo !== undefined ? { capo } : {}), chord: { name: c.name, frets, fingers: Array.isArray(c.fingers) && c.fingers.length === 6 && c.fingers.every(f => f === null || [1, 2, 3, 4].includes(f as number)) ? c.fingers as Chord["fingers"] : Array(6).fill(null) } }];
   });
 }
 
@@ -336,13 +341,15 @@ export function buildLocalShapeReviewPacket(value: unknown, tuning: ChordLabTuni
   const entries = shapes.map((shape) => {
     const candidate = shape as unknown as ChordLibraryItem;
     const quality = chordQuality(shape.quality);
-    const validation = validateSoundingHarmony(candidate, tuning, capo);
+    const reviewTuning = shape.tuningNotes ? { label: shape.tuningNotes.join(" "), strings: shape.tuningNotes, semitoneOffsets: shape.tuningNotes.map((note, index) => { const pitch = ROOT_PC[note] ?? OPEN_PITCH[index]; let delta = (pitch - OPEN_PITCH[index] + 12) % 12; if (delta > 6) delta -= 12; return delta; }) } : tuning;
+    const reviewCapo = shape.capo ?? capo;
+    const validation = validateSoundingHarmony(candidate, reviewTuning, reviewCapo);
     return {
       shape,
       provenance: shape.provenance,
       reviewStatus: shape.reviewStatus ?? "unreviewed",
       formula: quality ? { qualityId: quality.id, intervals: [...quality.intervals], essential: [...quality.essential], optional: [...quality.optional] } : null,
-      pitchValidation: { status: validation.status, message: validation.message, expectedEssential: validation.status === "unverified" ? [] : completenessAudit(candidate, tuning, capo).expected, soundingNotes: validation.notes, missingEssential: validation.status === "unverified" ? [] : validation.missing, missingOptional: validation.status === "unverified" ? [] : validation.optionalMissing, bassPitch: validation.status === "unverified" ? null : validation.bassPitch }
+      pitchValidation: { status: validation.status, message: validation.message, expectedEssential: validation.status === "unverified" ? [] : completenessAudit(candidate, reviewTuning, reviewCapo).expected, soundingNotes: validation.notes, missingEssential: validation.status === "unverified" ? [] : validation.missing, missingOptional: validation.status === "unverified" ? [] : validation.optionalMissing, bassPitch: validation.status === "unverified" ? null : validation.bassPitch }
     };
   });
   return {

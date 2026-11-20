@@ -13,10 +13,13 @@ export type SongSectionProvenance = { status: "source" | "user-edited" | "verifi
 export type SongSection = { id: string; title: string; blocks: SongBlock[]; kind?: SongSectionKind; provenance?: SongSectionProvenance };
 
 export type SongMapNode = { sectionId: string; label: string; kind: SongSectionKind; order: number };
-export type SongLyricSheet = { id: string; name: string; kind: "original" | "vocal-range" | "sing-along"; rangeLabel?: string; sections: SongSection[] };
+export type SongLyricSheet = { id: string; name: string; kind: "original" | "vocal-range" | "sing-along"; rangeLabel?: string; languageCode?: string; transliteration?: boolean; sections: SongSection[] };
 export type SongTagGroups = { gig: string[]; genre: string[]; mood: string[]; season: string[]; audience: string[] };
 
 export type SongInstrument = "guitar" | "ukulele" | "bass" | "piano" | "vocals" | "percussion";
+export type SongArrangementPartKind = "lead-vocal" | "harmony-vocal" | "rhythm" | "lead" | "bass" | "other";
+export type SongArrangementPartSection = { sectionId: string; content: string };
+export type SongArrangementPart = { id: string; name: string; kind: SongArrangementPartKind; instrument: SongInstrument; performer?: string; notes?: string; sections: SongArrangementPartSection[] };
 
 export type SongCompositionEvent = {
   id: string;
@@ -46,7 +49,8 @@ export type SongCompositionEvent = {
   fret?: number;
 };
 
-export type SongCompositionMeasure = { id: string; events: SongCompositionEvent[]; beats?: number; tempoChanges?: Array<{ beat: number; bpm: number }>; /** Start a new engraved system before this bar. */ systemBreakBefore?: boolean; /** Repeat pass numbers on which this alternate-ending bar is played. */ endingPasses?: number[] };
+export type SongMeasureTempoRamp = { id: string; startBeat: number; endBeat: number; startBpm: number; endBpm: number };
+export type SongCompositionMeasure = { id: string; events: SongCompositionEvent[]; beats?: number; tempoChanges?: Array<{ beat: number; bpm: number }>; tempoRamps?: SongMeasureTempoRamp[]; /** Start a new engraved system before this bar. */ systemBreakBefore?: boolean; /** Repeat pass numbers on which this alternate-ending bar is played. */ endingPasses?: number[] };
 export type SongArrangementCue = { id: string; label: string; measure: number; beat: number };
 export type SongMixAutomationPoint = { id: string; trackId: string; measure: number; beat: number; volume?: number; pan?: number; reverb?: number };
 export type SongBuilderReviewReply = { id: string; author: string; text: string; createdAt: string };
@@ -65,7 +69,14 @@ export type SongCompositionTrack = {
   solo?: boolean;
   sound?: "clean" | "warm" | "bright" | "acoustic" | "electric" | "organ" | "bell" | "synth" | "muted" | "picked" | "round-bass" | "upright-bass" | "soft-piano" | "nylon" | "steel" | "overdrive" | "chorus" | "marimba" | "synth-bass";
   reverb?: number;
+  /** Track-specific swing override, 0–0.5. */
+  swing?: number;
+  /** Track-specific timing and velocity variation override, 0–100. */
+  humanize?: number;
+  /** Standard General MIDI preset number used by an optional local SoundFont bank. */
+  soundfontProgram?: number;
 };
+export type SongCompositionMaster = { lowCutHz: number; lowDb: number; midDb: number; highDb: number; compression: number; limiter: boolean; outputDb: number };
 export type SongCompositionSection = {
   id: string;
   title: string;
@@ -94,6 +105,8 @@ export type SongComposition = {
   subdivision: 4 | 8 | 12 | 16;
   swing?: number;
   humanize?: number;
+  humanizeSeed?: number;
+  master?: SongCompositionMaster;
   tracks: SongCompositionTrack[];
   sections: SongCompositionSection[];
 };
@@ -147,6 +160,8 @@ export type LibrarySong = {
   builderRevisions?: Array<{ id: string; name: string; savedAt: string; composition: SongComposition }>;
   builderPracticeSessions?: Array<{ id: string; sectionId: string; playedAt: string; matched: number; missed: number; early: number; onTime: number; late: number; bpm?: number; measures?: Array<{ measure: number; matched: number; missed: number; early: number; onTime: number; late: number }> }>;
   builderPracticeGoals?: Array<{ id: string; sectionId: string; name: string; targetBpm: number; targetAccuracy: number; targetSessions: number; createdAt: string }>;
+  /** Optional performer-specific lead/harmony/instrument lanes aligned to existing song sections. */
+  partLanes?: SongArrangementPart[];
 };
 
 export type SongLibraryCollection = {
@@ -395,7 +410,7 @@ export type SongConcertOverride = { id: string; songId: string; setlistId?: stri
 
 export type SongLibraryState = {
   libraryCare?: LibraryCare;
-  version: 15;
+  version: 16;
   collections: SongLibraryCollection[];
   songs: LibrarySong[];
   archivedSongIds: string[];
@@ -460,7 +475,7 @@ export type SongResourceShareAccess = { resourceType: "song" | "queue"; resource
 export const SONG_LIBRARY_STORAGE_KEY = "chord-hero-song-library-v1";
 
 export function emptySongLibraryState(): SongLibraryState {
-  return { version: 15, collections: [], songs: [], archivedSongIds: [], favorites: [], recentSongIds: [], practiceProgress: [], practiceQueues: [], preferences: { largePrint: false, handsFree: false, simplifyMode: false, benchmarkOptIn: false, localRole: "owner", stage: { mode: "standard", autoScroll: false, autoScrollSeconds: 12 }, playabilityProfile: { maxFretSpan: 4, maxFret: 7, avoidBarre: false, preferredMode: "simplified" }, chordSpelling: "key", previewMuted: true, voiceCommandsEnabled: false, learningToolsTourCompleted: false, songDisplays: {}, familiarChords: [], dashboardCards: ["resume", "due", "next", "week" ], recommendationFocus: "balanced" }, queueHistory: [], weeklyGoal: { weekStart: getWeekStart(), targetSessions: 3, completedSessions: 0 }, recordings: [], sourceHealth: [], sharedAccess: [], resourceAccess: [], practiceSessions: [], annotations: [], setlists: [], comments: [], appliedTranspositions: {}, adaptiveOverrides: {}, videoReferences: [], practicePaths: [], scheduledItems: [], pendingSyncOps: [], readinessHistory: [], drafts: [], journalEntries: [], assignments: [], assignmentComments: [], tempoRamps: [], rehearsalChecklists: [], checklistProgress: [], transitionGoals: [], songFamilies: [], sectionBookmarks: [], recallAttempts: [], backingTracks: [], voicingPreferences: [], equipmentNotes: [], recordingTargets: [], auditionSessions: [], rehearsalRoles: [], rehearsalAssignments: [], rehearsalEvents: [], arrangementSnapshots: [], stageCues: [], referenceLinks: [], concertOverrides: [], practicePresets: [], savedSearches: [], songAliases: {}, sectionProvenance: {} };
+  return { version: 16, collections: [], songs: [], archivedSongIds: [], favorites: [], recentSongIds: [], practiceProgress: [], practiceQueues: [], preferences: { largePrint: false, handsFree: false, simplifyMode: false, benchmarkOptIn: false, localRole: "owner", stage: { mode: "standard", autoScroll: false, autoScrollSeconds: 12 }, playabilityProfile: { maxFretSpan: 4, maxFret: 7, avoidBarre: false, preferredMode: "simplified" }, chordSpelling: "key", previewMuted: true, voiceCommandsEnabled: false, learningToolsTourCompleted: false, songDisplays: {}, familiarChords: [], dashboardCards: ["resume", "due", "next", "week" ], recommendationFocus: "balanced" }, queueHistory: [], weeklyGoal: { weekStart: getWeekStart(), targetSessions: 3, completedSessions: 0 }, recordings: [], sourceHealth: [], sharedAccess: [], resourceAccess: [], practiceSessions: [], annotations: [], setlists: [], comments: [], appliedTranspositions: {}, adaptiveOverrides: {}, videoReferences: [], practicePaths: [], scheduledItems: [], pendingSyncOps: [], readinessHistory: [], drafts: [], journalEntries: [], assignments: [], assignmentComments: [], tempoRamps: [], rehearsalChecklists: [], checklistProgress: [], transitionGoals: [], songFamilies: [], sectionBookmarks: [], recallAttempts: [], backingTracks: [], voicingPreferences: [], equipmentNotes: [], recordingTargets: [], auditionSessions: [], rehearsalRoles: [], rehearsalAssignments: [], rehearsalEvents: [], arrangementSnapshots: [], stageCues: [], referenceLinks: [], concertOverrides: [], practicePresets: [], savedSearches: [], songAliases: {}, sectionProvenance: {} };
 }
 
 const STATE_LIMITS = { collections: 100, songs: 500, favorites: 500, practiceProgress: 500, practiceQueues: 100, queueHistory: 50, recordings: 500, sourceHealth: 200, sharedAccess: 500, resourceAccess: 500, practiceSessions: 500, annotations: 500, setlists: 100, comments: 500, videoReferences: 500, practicePaths: 50, scheduledItems: 200, pendingSyncOps: 200, readinessHistory: 30, drafts: 100, journalEntries: 200, assignments: 200, assignmentComments: 500, tempoRamps: 200, rehearsalChecklists: 50, checklistProgress: 500, transitionGoals: 500, songFamilies: 100, sectionBookmarks: 500, recallAttempts: 1000, backingTracks: 200, voicingPreferences: 500, equipmentNotes: 500, recordingTargets: 500, auditionSessions: 100, rehearsalRoles: 100, rehearsalAssignments: 500, rehearsalEvents: 500, arrangementSnapshots: 200, stageCues: 500, referenceLinks: 500, concertOverrides: 100, practicePresets: 100, savedSearches: 100, sectionProvenance: 2000 } as const;
@@ -479,6 +494,22 @@ const normalizeSectionProvenance = (value: unknown): SongSectionProvenance | und
   return { status: item.status as SongSectionProvenance["status"], sourceLabel: boundedText(item.sourceLabel, 160), lastEditedAt: date(item.lastEditedAt), lastVerifiedAt: date(item.lastVerifiedAt) };
 };
 const normalizeSection = (section: SongSection, index: number): SongSection => ({ ...section, id: String(section.id || `section-${index + 1}`), title: String(section.title || `Section ${index + 1}`).slice(0, 120), kind: section.kind ?? inferSectionKind(String(section.title || "")), provenance: normalizeSectionProvenance(section.provenance), blocks: bounded<SongBlock>(section.blocks, 24).map((block) => ({ ...block, text: typeof block.text === "string" ? block.text.slice(0, 4000) : undefined, chords: bounded<string>(block.chords, 64).map((chord) => String(chord).slice(0, 32)), lines: bounded<string>(block.lines, 32).map((line) => String(line).slice(0, 400)) })) });
+const normalizeArrangementPartLanes = (value: unknown, sections: SongSection[]): SongArrangementPart[] => {
+  const sectionIds = new Set(sections.map((section) => section.id));
+  const instruments: SongInstrument[] = ["guitar", "ukulele", "bass", "piano", "vocals", "percussion"];
+  const kinds: SongArrangementPartKind[] = ["lead-vocal", "harmony-vocal", "rhythm", "lead", "bass", "other"];
+  return bounded<SongArrangementPart>(value, 4).flatMap((part, index) => {
+    if (!part || !instruments.includes(part.instrument) || !kinds.includes(part.kind)) return [];
+    let budget = 20_000;
+    const alignedSections = bounded<SongArrangementPartSection>(part.sections, 64).flatMap((section) => {
+      if (!section || !sectionIds.has(section.sectionId) || budget <= 0) return [];
+      const content = typeof section.content === "string" ? section.content.slice(0, Math.min(1200, budget)) : "";
+      budget -= content.length;
+      return [{ sectionId: section.sectionId, content }];
+    });
+    return [{ id: String(part.id || `part-${index + 1}`).slice(0, 100), name: String(part.name || "Arrangement part").trim().slice(0, 80) || "Arrangement part", kind: part.kind, instrument: part.instrument, performer: typeof part.performer === "string" ? part.performer.slice(0, 80) : undefined, notes: typeof part.notes === "string" ? part.notes.slice(0, 600) : undefined, sections: alignedSections }];
+  });
+};
 export const normalizeComposition = (input: unknown): SongComposition | undefined => {
   if (!input || typeof input !== "object") return undefined;
   const value = input as Partial<SongComposition>;
@@ -488,7 +519,7 @@ export const normalizeComposition = (input: unknown): SongComposition | undefine
     if (!track || !instruments.includes(track.instrument) || !Array.isArray(track.tuning)) return [];
     const tuning = track.tuning.filter((pitch) => Number.isFinite(pitch)).slice(0, 7).map((pitch) => Math.max(20, Math.min(96, Math.round(pitch))));
     if ((track.instrument === "guitar" || track.instrument === "ukulele" || track.instrument === "bass") && tuning.length < 4) return [];
-    return [{ id: String(track.id || `track-${index + 1}`).slice(0, 100), name: String(track.name || "Track").slice(0, 80), instrument: track.instrument, tuning, tuningLabel: String(track.tuningLabel || "Custom").slice(0, 80), capo: Math.max(0, Math.min(12, Math.round(Number(track.capo) || 0))), muted: track.muted === true, volume: Math.max(0, Math.min(1, Number.isFinite(track.volume) ? track.volume! : 1)), pan: Math.max(-1, Math.min(1, Number(track.pan) || 0)), solo: track.solo === true, sound: (["clean", "warm", "bright", "acoustic", "electric", "organ", "bell", "synth", "muted", "picked", "round-bass", "upright-bass", "soft-piano", "nylon", "steel", "overdrive", "chorus", "marimba", "synth-bass"] as const).find((sound) => sound === track.sound) ?? "clean", reverb: Math.max(0, Math.min(1, Number(track.reverb) || 0)) }];
+    return [{ id: String(track.id || `track-${index + 1}`).slice(0, 100), name: String(track.name || "Track").slice(0, 80), instrument: track.instrument, tuning, tuningLabel: String(track.tuningLabel || "Custom").slice(0, 80), capo: Math.max(0, Math.min(12, Math.round(Number(track.capo) || 0))), muted: track.muted === true, volume: Math.max(0, Math.min(1, Number.isFinite(track.volume) ? track.volume! : 1)), pan: Math.max(-1, Math.min(1, Number(track.pan) || 0)), solo: track.solo === true, sound: (["clean", "warm", "bright", "acoustic", "electric", "organ", "bell", "synth", "muted", "picked", "round-bass", "upright-bass", "soft-piano", "nylon", "steel", "overdrive", "chorus", "marimba", "synth-bass"] as const).find((sound) => sound === track.sound) ?? "clean", reverb: Math.max(0, Math.min(1, Number(track.reverb) || 0)), swing: Number.isFinite(track.swing) ? Math.max(0, Math.min(0.5, Number(track.swing))) : undefined, humanize: Number.isFinite(track.humanize) ? Math.max(0, Math.min(100, Number(track.humanize))) : undefined, soundfontProgram: Number.isFinite(track.soundfontProgram) ? Math.max(0, Math.min(127, Math.round(track.soundfontProgram!))) : undefined }];
   });
   if (!tracks.length) return undefined;
   const sections = bounded<SongCompositionSection>(value.sections, 64).map((section, sectionIndex) => {
@@ -501,6 +532,10 @@ export const normalizeComposition = (input: unknown): SongComposition | undefine
         beats: Number.isFinite(measure?.beats) && measure.beats! > 0 && measure.beats! <= 16 ? measure.beats : undefined,
         systemBreakBefore: measure?.systemBreakBefore === true,
         tempoChanges: bounded<{ beat: number; bpm: number }>(measure?.tempoChanges, 32).filter((mark) => Number.isFinite(mark?.beat) && mark.beat >= 0 && mark.beat < 16).map((mark) => ({ beat: mark.beat, bpm: clampTempo(mark.bpm) })),
+        tempoRamps: bounded<NonNullable<SongCompositionMeasure["tempoRamps"]>[number]>(measure?.tempoRamps, 16).flatMap((ramp, rampIndex) => {
+          if (!ramp || !Number.isFinite(ramp.startBeat) || !Number.isFinite(ramp.endBeat) || ramp.startBeat < 0 || ramp.endBeat <= ramp.startBeat || ramp.endBeat > 16 || !Number.isFinite(ramp.startBpm) || !Number.isFinite(ramp.endBpm)) return [];
+          return [{ id: String(ramp.id || `tempo-ramp-${sectionIndex + 1}-${measureIndex + 1}-${rampIndex + 1}`).slice(0, 100), startBeat: Math.max(0, Math.min(16, ramp.startBeat)), endBeat: Math.max(0, Math.min(16, ramp.endBeat)), startBpm: clampTempo(ramp.startBpm), endBpm: clampTempo(ramp.endBpm) }];
+        }),
         endingPasses: Array.isArray(measure?.endingPasses) ? [...new Set(measure.endingPasses.filter((pass) => Number.isInteger(pass) && pass >= 1 && pass <= 32))].slice(0, 32).sort((a, b) => a - b) : undefined,
         events: bounded<SongCompositionEvent>(measure?.events, 128).flatMap<SongCompositionEvent>((event, eventIndex) => {
           if (!event || !Number.isFinite(event.startBeat) || !Number.isFinite(event.durationBeats) || event.startBeat < 0 || event.durationBeats <= 0 || event.startBeat > 64 || event.durationBeats > 64) return [];
@@ -542,7 +577,8 @@ export const normalizeComposition = (input: unknown): SongComposition | undefine
     return { id: String(section?.id || `composition-section-${sectionIndex + 1}`).slice(0, 100), title: String(section?.title || `Section ${sectionIndex + 1}`).slice(0, 120), kind: kind as SongSectionKind, repeats: Math.max(1, Math.min(32, Math.round(Number(section?.repeats) || 1))), bpm: section?.bpm ? clampTempo(section.bpm) : undefined, timeSignature: typeof section?.timeSignature === "string" ? section.timeSignature.slice(0, 12) : undefined, lyrics: typeof section?.lyrics === "string" ? section.lyrics.slice(0, 4000) : undefined, notes: typeof section?.notes === "string" ? section.notes.slice(0, 2000) : undefined, linkedTo: typeof section?.linkedTo === "string" ? section.linkedTo.slice(0, 100) : undefined, pageBreak: section?.pageBreak === true, mixByTrack, mixAutomation, cues, reviewThreads, measuresByTrack };
   });
   if (!sections.length) return undefined;
-  return { version: 1, key: String(value.key || "C").slice(0, 12), bpm: clampTempo(value.bpm), timeSignature: String(value.timeSignature || "4/4").slice(0, 12), subdivision, swing: Math.max(0, Math.min(0.5, Number(value.swing) || 0)), humanize: Math.max(0, Math.min(100, Number(value.humanize) || 0)), tracks, sections };
+  const master: Partial<SongCompositionMaster> = value.master && typeof value.master === "object" ? value.master : {};
+  return { version: 1, key: String(value.key || "C").slice(0, 12), bpm: clampTempo(value.bpm), timeSignature: String(value.timeSignature || "4/4").slice(0, 12), subdivision, swing: Math.max(0, Math.min(0.5, Number(value.swing) || 0)), humanize: Math.max(0, Math.min(100, Number(value.humanize) || 0)), humanizeSeed: Number.isFinite(value.humanizeSeed) ? Math.max(1, Math.min(2_147_483_647, Math.round(value.humanizeSeed!))) : 1, master: { lowCutHz: Math.max(20, Math.min(250, Number(master.lowCutHz) || 20)), lowDb: Math.max(-12, Math.min(12, Number(master.lowDb) || 0)), midDb: Math.max(-12, Math.min(12, Number(master.midDb) || 0)), highDb: Math.max(-12, Math.min(12, Number(master.highDb) || 0)), compression: Math.max(0, Math.min(100, Number(master.compression) || 0)), limiter: master.limiter === true, outputDb: Math.max(-12, Math.min(6, Number(master.outputDb) || 0)) }, tracks, sections };
 };
 const normalizeLibrarySong = (song: LibrarySong, index: number): LibrarySong => { const sections = bounded<SongSection>(song.sections, 64).map(normalizeSection); const songMap = bounded<SongMapNode>(song.songMap, 64).length ? bounded<SongMapNode>(song.songMap, 64) : sections.map((section, order) => ({ sectionId: section.id, label: section.title, kind: section.kind ?? "other", order })); const lyricSheets = bounded<SongLyricSheet>(song.lyricSheets, 4).length ? bounded<SongLyricSheet>(song.lyricSheets, 4).map((sheet) => ({ ...sheet, name: String(sheet.name || "Lyric sheet").slice(0, 80), rangeLabel: sheet.rangeLabel?.slice(0, 80), sections: bounded<SongSection>(sheet.sections, 64).map(normalizeSection) })) : [{ id: `${song.id || `song-${index + 1}`}-original`, name: "Original", kind: "original" as const, sections }]; const rights = song.rights && ["public-domain", "licensed", "authorized", "user-provided", "unknown"].includes(song.rights.status) ? { status: song.rights.status, evidence: song.rights.evidence?.slice(0, 500), provider: song.rights.provider?.slice(0, 120), verifiedAt: typeof song.rights.verifiedAt === "string" && !Number.isNaN(Date.parse(song.rights.verifiedAt)) ? song.rights.verifiedAt : undefined } as SongRightsMetadata : undefined; return { ...song, rights, id: String(song.id || `song-${index + 1}`), title: String(song.title || "Untitled song").slice(0, 160), artist: String(song.artist || "Unknown artist").slice(0, 160), tags: bounded<string>(song.tags, 32).map((tag) => String(tag).slice(0, 48)), sections, songMap, lyricSheets, tagGroups: { ...defaultTagGroups(song.tags), ...(song.tagGroups ?? {}) }, variations: bounded<SongVariation>(song.variations, 16).map((variation) => ({ ...variation, bpm: clampTempo(variation.bpm, song.bpm), capo: Math.max(0, Math.min(12, Math.round(Number(variation.capo) || 0))), arrangementKind: variation.arrangementKind ?? (/finger/i.test(variation.name) ? "fingerstyle" : /simpl/i.test(variation.name) ? "simplified" : "original") })), bpm: clampTempo(song.bpm), composition: normalizeComposition(song.composition), builderArrangements: bounded<NonNullable<LibrarySong["builderArrangements"]>[number]>(song.builderArrangements, 12).flatMap((item) => { const composition = normalizeComposition(item?.composition); return composition ? [{ id: String(item.id).slice(0, 100), name: String(item.name || "Arrangement").slice(0, 80), composition }] : []; }), builderPhrases: bounded<NonNullable<LibrarySong["builderPhrases"]>[number]>(song.builderPhrases, 40).flatMap((phrase) => { const source = song.composition?.tracks[0]; if (!source || !phrase?.measures) return []; const composition = normalizeComposition({ ...song.composition, tracks: [{ ...source, tuning: phrase.tuning, capo: phrase.capo }], sections: [{ id: "phrase", title: "Phrase", kind: "other", repeats: 1, measuresByTrack: { [source.id]: phrase.measures } }] }); return composition ? [{ id: String(phrase.id).slice(0,100), name: String(phrase.name || "Phrase").slice(0,80), tuning: composition.tracks[0].tuning, capo: composition.tracks[0].capo, measures: composition.sections[0].measuresByTrack[source.id] }] : []; }), builderRevisions: bounded<NonNullable<LibrarySong["builderRevisions"]>[number]>(song.builderRevisions, 20).flatMap((revision) => { const composition = normalizeComposition(revision?.composition); return composition ? [{ id: String(revision.id).slice(0, 100), name: String(revision.name || "Autosave").slice(0, 80), savedAt: String(revision.savedAt).slice(0, 40), composition }] : []; }), builderPracticeSessions: bounded<NonNullable<LibrarySong["builderPracticeSessions"]>[number]>(song.builderPracticeSessions, 100).flatMap((session) => { if (!session || typeof session.sectionId !== "string") return []; const count = (value: unknown) => Math.max(0, Math.min(10000, Math.round(Number(value) || 0))); const playedAt = typeof session.playedAt === "string" && !Number.isNaN(Date.parse(session.playedAt)) ? session.playedAt : new Date(0).toISOString(); return [{ id: String(session.id || `practice-${index}`).slice(0, 100), sectionId: session.sectionId.slice(0, 100), playedAt, matched: count(session.matched), missed: count(session.missed), early: count(session.early), onTime: count(session.onTime), late: count(session.late), bpm: Number.isFinite(session.bpm) ? clampTempo(session.bpm, song.bpm) : undefined, measures: Array.isArray(session.measures) ? session.measures.slice(0, 512).flatMap((item) => Number.isInteger(item?.measure) && item.measure >= 1 && item.measure <= 512 ? [{ measure: item.measure, matched: count(item.matched), missed: count(item.missed), early: count(item.early), onTime: count(item.onTime), late: count(item.late) }] : []) : undefined }]; }), builderPracticeGoals: bounded<NonNullable<LibrarySong["builderPracticeGoals"]>[number]>(song.builderPracticeGoals, 32).flatMap((goal, goalIndex) => { if (!goal || typeof goal.sectionId !== "string") return []; const createdAt = typeof goal.createdAt === "string" && !Number.isNaN(Date.parse(goal.createdAt)) ? goal.createdAt : new Date(0).toISOString(); return [{ id: String(goal.id || `goal-${index}-${goalIndex}`).slice(0, 100), sectionId: goal.sectionId.slice(0, 100), name: String(goal.name || "Practice goal").slice(0, 80), targetBpm: clampTempo(goal.targetBpm, song.bpm), targetAccuracy: clampPercent(goal.targetAccuracy), targetSessions: Math.max(1, Math.min(100, Math.round(Number(goal.targetSessions) || 5))), createdAt }]; }) }; };
 
@@ -551,11 +587,11 @@ const STAGE_CUE_KINDS: SongStageCueKind[] = ["count-in", "mute", "solo", "talk",
 const clampSeconds = (value: unknown) => Math.max(0, Math.min(86400, Math.round(Number(value) || 0)));
 const boundedText = (value: unknown, limit: number) => typeof value === "string" ? value.trim().slice(0, limit) : undefined;
 
-/** Additive v1-v15 reader used by local storage, plain backups, and encrypted backups. */
+/** Additive v1-v16 reader used by local storage, plain backups, and encrypted backups. */
 export function migrateSongLibraryState(input: unknown): SongLibraryState {
   const parsed = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   const defaults = emptySongLibraryState();
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].includes(Number(parsed.version)) || !Array.isArray(parsed.collections) || !Array.isArray(parsed.songs)) return defaults;
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].includes(Number(parsed.version)) || !Array.isArray(parsed.collections) || !Array.isArray(parsed.songs)) return defaults;
   const rawPreferences = parsed.preferences && typeof parsed.preferences === "object" ? parsed.preferences as Partial<SongLibraryState["preferences"]> : {};
   const rawPlayability = (rawPreferences.playabilityProfile && typeof rawPreferences.playabilityProfile === "object" ? rawPreferences.playabilityProfile : {}) as Partial<SongPlayabilityProfile>;
   const rawSongDisplays = boundedRecord<SongDisplayPreferences>(rawPreferences.songDisplays, STATE_LIMITS.songs);
@@ -572,10 +608,19 @@ export function migrateSongLibraryState(input: unknown): SongLibraryState {
   return {
     ...defaults,
     ...parsed,
-    version: 15,
+    version: 16,
     libraryCare: normalizeLibraryCare(parsed.libraryCare),
     collections: bounded<SongLibraryCollection>(parsed.collections, STATE_LIMITS.collections).map((collection) => ({ ...collection, songIds: bounded<string>(collection.songIds, STATE_LIMITS.songs) })),
-    songs: bounded<LibrarySong>(parsed.songs, STATE_LIMITS.songs).map(normalizeLibrarySong),
+    songs: bounded<LibrarySong>(parsed.songs, STATE_LIMITS.songs).map((song, index) => {
+      const normalized = normalizeLibrarySong(song, index);
+      normalized.lyricSheets = normalized.lyricSheets?.map((sheet) => ({
+        ...sheet,
+        languageCode: typeof sheet.languageCode === "string" && /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}$/i.test(sheet.languageCode) ? sheet.languageCode.slice(0, 24) : undefined,
+        transliteration: sheet.transliteration === true,
+      }));
+      normalized.partLanes = normalizeArrangementPartLanes(song.partLanes, normalized.sections);
+      return normalized;
+    }),
     archivedSongIds: bounded<string>(parsed.archivedSongIds, STATE_LIMITS.songs),
     favorites: bounded<string>(parsed.favorites, STATE_LIMITS.favorites),
     recentSongIds: bounded<string>(parsed.recentSongIds, 12),
@@ -886,6 +931,21 @@ export function finishQueue(state: SongLibraryState, queue: SongPracticeQueue, l
 
 export function songChords(song: Pick<LibrarySong, "sections">): string[] {
   return song.sections.flatMap((section) => section.blocks.flatMap((block) => block.type === "chords" ? block.chords ?? [] : []));
+}
+
+/** Let local edits override bundled catalogue entries without duplicating their stable IDs. */
+export function mergeBundledSongOverrides(bundled: LibrarySong[], stored: LibrarySong[]): LibrarySong[] {
+  const overrides = new Map<string, LibrarySong>();
+  for (const song of stored) overrides.set(song.id, song);
+  const bundledIds = new Set(bundled.map((song) => song.id));
+  const merged = bundled.map((song) => overrides.get(song.id) ?? song);
+  const appended = new Set<string>();
+  for (const song of stored) {
+    if (bundledIds.has(song.id) || appended.has(song.id)) continue;
+    appended.add(song.id);
+    merged.push(overrides.get(song.id) ?? song);
+  }
+  return merged;
 }
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -1543,9 +1603,7 @@ export function serializeSongPreset(song: LibrarySong, format: "chordpro" | "pla
   if (!rights.allowed) throw new Error(`Content export blocked: ${rights.reason}`);
   if (format === "musicxml") {
     if (!licensed) throw new Error("MusicXML export requires confirmation that the source is licensed.");
-    const xml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\"/g, "&quot;").replace(/'/g, "&apos;");
-    const measures = song.sections.flatMap((section) => section.blocks.filter((block) => block.type === "chords").flatMap((block) => block.chords ?? [])).map((chord, index) => `<measure number="${index + 1}"><harmony><root><root-step>${xml(chord.replace(/[^A-G].*$/, ""))}</root-step></root></harmony></measure>`).join("");
-    return `<?xml version="1.0" encoding="UTF-8"?><score-partwise version="3.1"><work><work-title>${xml(song.title)}</work-title></work><identification><creator type="composer">${xml(song.artist)}</creator><rights>Licensed source confirmed by user</rights></identification><part-list><score-part id="P1" name="Guitar"/></part-list><part id="P1">${measures}</part></score-partwise>`;
+    throw new Error("Use the async MusicXML export review so the score writer stays out of the initial Song Library bundle.");
   }
   const blockText = (block: SongBlock) => block.text ?? block.lines?.join("\n") ?? "";
   if (format === "chordpro") return [`{title: ${song.title}}`, `{artist: ${song.artist}}`, ...song.sections.flatMap((section) => ["", `{comment: ${section.title}}`, ...section.blocks.flatMap((block) => block.type === "lyrics" ? [blockText(block)] : block.type === "chords" ? [(block.chords ?? []).map((chord) => `[${chord}]`).join("")] : block.type === "tab" ? [block.lines?.join("\n") ?? block.text ?? ""] : [`# ${blockText(block)}`])])].join("\n");

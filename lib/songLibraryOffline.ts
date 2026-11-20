@@ -12,6 +12,40 @@ export type OfflineRehearsalPack = {
   includesMedia: false;
 };
 
+export type RehearsalPackPortability = {
+  platform: "web" | "iOS" | "Android";
+  status: "full-pack" | "core-data";
+  preserves: string[];
+  omitted: string[];
+};
+
+/** Compare the actual pack payload to the three clients' common/imported song contracts. */
+export function reviewRehearsalPackPortability(input: unknown): { targets: RehearsalPackPortability[]; notIncluded: string[] } {
+  const pack = parseOfflineRehearsalPack(input);
+  const core = ["song identity, title/artist and rights notes", "section order, chord/lyric/tab blocks and practice variations", "ordered setlist, capo/tuning changes, durations and source-only links"];
+  const nativeFields: Array<[keyof LibrarySong, string]> = [
+    ["composition", "MusicXML-style composition events"],
+    ["songMap", "explicit song-map labels/order"],
+    ["lyricSheets", "alternate language/transliteration lyric sheets"],
+    ["builderArrangements", "alternate Song Builder arrangements"],
+    ["builderRevisions", "arrangement revision history"],
+    ["builderPhrases", "saved composition phrases"],
+    ["builderPracticeSessions", "Song Builder section-session detail"],
+    ["builderPracticeGoals", "Song Builder section goals"],
+    ["partLanes", "part-specific, section-aligned lyrics, tab, and cues"],
+  ];
+  const present = new Set(nativeFields.filter(([field]) => pack.songs.some((song) => Boolean(song[field]))).map(([, label]) => label));
+  const nativeOmissions = [...present, "external audio/video files (the pack deliberately contains no media)"];
+  return {
+    targets: [
+      { platform: "web", status: "full-pack", preserves: [...core, ...present], omitted: ["external audio/video files"] },
+      { platform: "iOS", status: "core-data", preserves: core, omitted: nativeOmissions },
+      { platform: "Android", status: "core-data", preserves: core, omitted: nativeOmissions },
+    ],
+    notIncluded: ["practice history and mastery timelines", "recordings and local media", "private notes, annotations and device preferences"],
+  };
+}
+
 const offlineRights = (song: LibrarySong) => assessSongContentExport(song).allowed;
 
 /** Builds a bounded, portable pack. Unlicensed imported material is represented only by its source link. */

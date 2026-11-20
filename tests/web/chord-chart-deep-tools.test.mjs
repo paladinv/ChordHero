@@ -25,6 +25,9 @@ import {
   neckChordTones,
 } from "../../lib/chordChartDeepTools.ts";
 import { identifyChordNotes } from "../../lib/chordChartShape.ts";
+import { chordCatalogPackToChordPro, exportChordCatalogPack, formulaNoteNames, importChordCatalogPack, matchingChordQuality, normalizeFormulaIntervals, parseChordProSymbols } from "../../lib/chordLibraryNewTools.ts";
+import { analyzeChordSpectrum, expectedChordMidi } from "../../lib/chordAcousticAnalysis.ts";
+import { chordChartTextDescription } from "../../lib/chordAccessibility.ts";
 
 const item = (id, root, quality, position, frets, name = root) => ({ id, root, quality, position, chord: { name, frets }, practiceFocus: "Keep it relaxed." });
 const pitch = { C: 0, "C#": 1, D: 2, "D#": 3, E: 4, F: 5, "F#": 6, G: 7, "G#": 8, A: 9, "A#": 10, B: 11 };
@@ -237,6 +240,60 @@ test("visual version diff reports cards, order, settings, tags, and notes", () =
     { selectedIds: ["c"], settings: { capo: 2, tuning: "drop-d", layout: "compact" } },
   );
   assert.deepEqual(settingsDiff.changedSettings.map((item) => item.key), ["capo", "tuning", "layout"]);
+});
+
+test("formula workbench validates custom formulas and recognizes catalog qualities", () => {
+  assert.deepEqual(normalizeFormulaIntervals([0, 4, 7, 12]), [0, 4, 7]);
+  assert.equal(normalizeFormulaIntervals([1, 4, 7]), null);
+  assert.equal(normalizeFormulaIntervals([0, 4]), null);
+  assert.equal(matchingChordQuality([0, 3, 7, 10])?.id, "minor7");
+  assert.equal(matchingChordQuality([0, 2, 6]), null);
+  assert.deepEqual(formulaNoteNames("C", [0, 4, 7]), ["C", "E", "G"]);
+  const generated = generateInstrumentVoicings("C", "major", "guitar", 3, { formulaIntervals: [0, 2, 6], maxFretPosition: 10, maxFretSpan: 5 });
+  assert.ok(generated.length > 0);
+  assert.ok(generated.every((shape) => shape.notes.filter((note) => note !== "×").every((note) => ["C", "D", "F#"].includes(note))));
+});
+
+test("new instrument presets produce bounded voicings at their native string counts", () => {
+  for (const instrument of ["mandolin", "banjo", "bass", "five-string-bass"]) {
+    const preset = INSTRUMENT_TUNINGS[instrument];
+    const generated = generateInstrumentVoicings("G", "major", instrument, 2, { tuningNotes: preset.notes, maxFretPosition: 12, maxFretSpan: 5 });
+    assert.ok(generated.length > 0, `${instrument} should return candidates`);
+    assert.ok(generated.every((shape) => shape.frets.length === preset.notes.length));
+  }
+});
+
+test("portable chart packs validate and preserve chart, source, license, and capo metadata", () => {
+  const entry = { name: "C", root: "C", quality: "major", qualityLabel: "Major", frets: [-1, 3, 2, 0, 1, 0], fingers: [null, 3, 2, null, 1, null], tuning: ["E", "A", "D", "G", "B", "E"], capo: 2, contributor: "Ada", source: "Practice notebook", sourceUrl: "https://example.test/charts/c", license: "Self-authored" };
+  const pack = exportChordCatalogPack([entry], "2026-01-01T00:00:00.000Z");
+  const imported = importChordCatalogPack(JSON.parse(JSON.stringify(pack)));
+  assert.equal(imported.pack.entries[0].contributor, "Ada");
+  assert.equal(imported.pack.entries[0].capo, 2);
+  assert.equal(imported.pack.entries[0].sourceUrl, entry.sourceUrl);
+  assert.equal(importChordCatalogPack({ ...pack, entries: [{ ...entry, sourceUrl: "javascript:alert(1)" }] }).pack.entries[0].sourceUrl, undefined);
+  assert.equal(importChordCatalogPack({ ...pack, entries: [{ ...entry, frets: [99] }] }).pack, null);
+  const chordpro = chordCatalogPackToChordPro([entry], "C practice");
+  assert.ok(chordpro.includes("{define: C base-fret 1 frets x32010"));
+  assert.deepEqual(parseChordProSymbols("{title: Test}\n[C] [Am] [G7]"), ["C", "Am", "G7"]);
+});
+
+test("chart narration provides a detailed nonvisual string and fingering summary", () => {
+  const description = chordChartTextDescription({ name: "C", frets: [-1, 3, 2, 0, 1, 0], fingers: [null, 3, 2, null, 1, null] }, ["E", "A", "D", "G", "B", "E"], 2);
+  assert.match(description, /String 6: muted/);
+  assert.match(description, /finger 3/);
+  assert.match(description, /capo 2/);
+  assert.match(description, /sounding/);
+});
+
+test("acoustic analysis returns broad pitch evidence without storing samples", () => {
+  const sampleRate = 44100, fftSize = 8192;
+  const spectrum = new Float32Array(fftSize / 2).fill(-100);
+  for (const midi of [48, 52, 55]) spectrum[Math.round((440 * 2 ** ((midi - 69) / 12)) * fftSize / sampleRate)] = -18;
+  const match = analyzeChordSpectrum(spectrum, sampleRate, fftSize, [48, 52, 55]);
+  assert.equal(match.status, "match");
+  assert.equal(match.confidence, 100);
+  assert.equal(analyzeChordSpectrum(new Float32Array(fftSize / 2).fill(-110), sampleRate, fftSize, [48, 52, 55]).status, "no-signal");
+  assert.deepEqual(expectedChordMidi([-1, 3, 2, 0, 1, 0], ["E", "A", "D", "G", "B", "E"], 0), [48, 52, 55, 60, 64]);
 });
 
 test("history summary includes arrangement changes before restore", () => {

@@ -29,6 +29,7 @@ export type SpectrumChordMatch = {
   detectedNotes: string[];
   matchedNotes: string[];
   missingNotes: string[];
+  otherNotes: string[];
 };
 
 const pitchClass = (midi: number) => ((midi % 12) + 12) % 12;
@@ -155,8 +156,9 @@ export function matchTargetChordSpectrum(spectrumDb: ArrayLike<number>, sampleRa
   const rootPitch = NOTE_INDEX[root.trim().replace("♯", "#").replace("♭", "b")];
   const normalizedQuality = qualityName.toLowerCase().replace(/[\s_-]/g, "");
   const quality = QUALITIES.find((candidate) => candidate.name.replace(/\s/g, "") === normalizedQuality || candidate.suffix === qualityName);
-  if (rootPitch === undefined || !quality || maximum < 0.05) return { score: 0, detectedNotes: [], matchedNotes: [], missingNotes: [] };
-  const detectedNotes = Array.from(strengths, (value, index) => value >= maximum * 0.18 ? NOTE_NAMES[index] : "").filter(Boolean);
+  if (rootPitch === undefined || !quality || maximum < 0.05) return { score: 0, detectedNotes: [], matchedNotes: [], missingNotes: [], otherNotes: [] };
+  const detectedPitchClasses = Array.from(strengths, (value, index) => value >= maximum * 0.18 ? index : -1).filter((pitch) => pitch >= 0);
+  const detectedNotes = detectedPitchClasses.map((pitch) => NOTE_NAMES[pitch]);
   const tones = quality.intervals.map((interval) => pitchClass(rootPitch + interval));
   const matched = tones.filter((tone) => strengths[tone] >= maximum * 0.14);
   const expected = tones.reduce((sum, tone) => sum + strengths[tone], 0);
@@ -167,6 +169,7 @@ export function matchTargetChordSpectrum(spectrumDb: ArrayLike<number>, sampleRa
     detectedNotes: detectedNotes.slice(0, 8),
     matchedNotes: matched.map((tone) => NOTE_NAMES[tone]),
     missingNotes: tones.filter((tone) => !matched.includes(tone)).map((tone) => NOTE_NAMES[tone]),
+    otherNotes: detectedPitchClasses.filter((pitch) => !tones.includes(pitch)).slice(0, 8).map((pitch) => NOTE_NAMES[pitch]),
   };
 }
 

@@ -61,7 +61,7 @@ export default function ChordChartPolyphonicMic({ entries }: { entries: ChordLib
           const evidence = matchTargetChordSpectrum(spectrum, context.sampleRate, analyser.fftSize, target.root, target.quality);
           setMatch(evidence);
           setStatus(evidence.detectedNotes.length
-            ? `${target.chord.name}: spectrum estimate ${evidence.score}/100 · heard ${evidence.detectedNotes.join(" · ") || "no stable pitches"}${evidence.matchedNotes.length ? ` · target tones ${evidence.matchedNotes.join(" · ")}` : ""}${evidence.missingNotes.length ? ` · not detected: ${evidence.missingNotes.join(" · ")}` : " · all formula tones detected"}. Verify by ear before recording a clean mark.`
+            ? `${target.chord.name}: spectrum estimate ${evidence.score}/100 · heard ${evidence.detectedNotes.join(" · ") || "no stable pitches"}${evidence.matchedNotes.length ? ` · target tones ${evidence.matchedNotes.join(" · ")}` : ""}${evidence.missingNotes.length ? ` · not detected: ${evidence.missingNotes.join(" · ")}` : " · all formula tones detected"}${evidence.otherNotes.length ? ` · possible extra notes: ${evidence.otherNotes.join(" · ")}` : ""}. Verify by ear before recording a clean mark.`
             : "No stable pitch peaks yet. Play one chord clearly and let it ring briefly.");
         }
         frameRef.current = window.setTimeout(update, 180);
@@ -76,9 +76,9 @@ export default function ChordChartPolyphonicMic({ entries }: { entries: ChordLib
   return <section className="chart-control-group chart-polyphonic-mic" aria-label="Polyphonic microphone chord check">
     <span className="label">Live chord check · microphone evidence</span>
     <h2>Compare a played chord with its target</h2>
-    <p className="muted">This is a lightweight spectrum matcher, not a trained transcription model. It provides evidence only; it never marks a chord clean or updates confidence automatically. The stream stays in memory and is stopped when you leave this view.</p>
+    <p className="muted">This is a lightweight spectrum matcher, not a trained transcription model. Missing tones and possible non-chord notes are clues only: harmonics, string resonance, and room noise can create false detections. It never marks a chord clean or updates confidence automatically; the stream stays in memory and is stopped when you leave this view.</p>
     <div className="chart-action-row"><label>Target chord<select aria-label="Microphone chord-check target" value={targetId} onChange={(event) => { setTargetId(event.target.value); setMatch(null); }} disabled={active}>{entries.map((entry) => <option key={entry.id} value={entry.id}>{entry.chord.name} · {entry.position}</option>)}</select></label><button className={`btn ${active ? "ghost" : "primary"}`} type="button" onClick={() => active ? stop() : void start()} disabled={!entries.length}>{active ? "Stop microphone check" : "Start microphone chord check"}</button></div>
-    {match ? <dl className="chart-mic-evidence"><div><dt>Matched formula tones</dt><dd>{match.matchedNotes.join(" · ") || "None stable"}</dd></div><div><dt>Possible missing tones</dt><dd>{match.missingNotes.join(" · ") || "None detected"}</dd></div><div><dt>Estimated evidence</dt><dd>{match.score}/100 · heuristic, not probability</dd></div></dl> : null}
+    {match ? <dl className="chart-mic-evidence"><div><dt>Matched formula tones</dt><dd>{match.matchedNotes.join(" · ") || "None stable"}</dd></div><div><dt>Possible missing tones</dt><dd>{match.missingNotes.join(" · ") || "None detected"}</dd></div><div><dt>Possible extra notes</dt><dd>{match.otherNotes.join(" · ") || "None detected"} · may be harmonics/noise</dd></div><div><dt>Estimated evidence</dt><dd>{match.score}/100 · heuristic, not probability</dd></div></dl> : null}
     <p className="chart-evidence" role="status" aria-live="polite">{status}</p>
   </section>;
 }

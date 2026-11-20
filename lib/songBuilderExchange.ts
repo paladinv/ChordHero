@@ -45,7 +45,16 @@ export function exportMidi(song: LibrarySong): Blob {
   timeline.bars.forEach((bar) => {
     starts.set(bar.index, tick);
     const { numerator, denominator } = meterParts(bar.meter);
-    for (const mark of bar.tempoChanges ?? []) conductor.push({ tick: tick + Math.round(mark.beat * ppq), bytes: meta(81, be(Math.round(60000000 / mark.bpm),3)) });
+    const rampTempoPoints = (bar.tempoRamps ?? []).flatMap((ramp) => {
+      const points: Array<{ beat: number; bpm: number }> = [];
+      const steps = Math.max(1, Math.ceil((ramp.endBeat - ramp.startBeat) * 4));
+      for (let step = 0; step <= steps; step += 1) {
+        const progress = step / steps;
+        points.push({ beat: ramp.startBeat + (ramp.endBeat - ramp.startBeat) * progress, bpm: ramp.startBpm + (ramp.endBpm - ramp.startBpm) * progress });
+      }
+      return points;
+    });
+    for (const mark of [...(bar.tempoChanges ?? []), ...rampTempoPoints]) conductor.push({ tick: tick + Math.round(mark.beat * ppq), bytes: meta(81, be(Math.round(60000000 / mark.bpm),3)) });
     conductor.push({ tick, bytes: meta(81, be(Math.round(60000000 / bar.bpm), 3)) }, { tick, bytes: meta(88, [numerator, Math.log2(denominator), 24, 8]) });
     if (bar.measureIndex === 0) conductor.push({ tick, bytes: meta(6, [...new TextEncoder().encode(bar.sectionTitle)]) });
     tick += bar.measureBeats * ppq;
@@ -151,6 +160,14 @@ export function exportMusicXml(song: LibrarySong) {
       const fretted = ["guitar", "ukulele", "bass"].includes(track.instrument);
       let body = `<attributes><divisions>6720</divisions><time><beats>${numerator}</beats><beat-type>${denominator}</beat-type></time><clef><sign>${track.instrument === "bass" ? "F" : track.instrument === "percussion" ? "percussion" : "G"}</sign><line>${track.instrument === "bass" ? 4 : 2}</line></clef>${barIndex === 0 && fretted ? `<staff-details>${track.tuning.map((midi, string) => `<staff-tuning line="${string + 1}">${pitchXml(midi, "tuning-")}</staff-tuning>`).join("")}<capo>${track.capo}</capo></staff-details>` : ""}${track.instrument === "guitar" ? "<transpose><diatonic>0</diatonic><chromatic>0</chromatic><octave-change>-1</octave-change></transpose>" : ""}</attributes><direction><direction-type><words>${escapeXml(bar.sectionTitle)}</words></direction-type><sound tempo="${bar.bpm}"/></direction>`;
       for(const mark of bar.tempoChanges??[]) body += `<direction><offset sound="yes">${Math.round(mark.beat*6720)}</offset><sound tempo="${mark.bpm}"/></direction>`;
+      for (const ramp of bar.tempoRamps ?? []) {
+        const steps = Math.max(1, Math.ceil((ramp.endBeat - ramp.startBeat) * 4));
+        for (let step = 0; step <= steps; step += 1) {
+          const progress = step / steps; const beat = ramp.startBeat + (ramp.endBeat - ramp.startBeat) * progress;
+          const bpm = ramp.startBpm + (ramp.endBpm - ramp.startBpm) * progress;
+          body += `<direction><offset sound="yes">${Math.round(beat * 6720)}</offset><sound tempo="${bpm.toFixed(2)}"/></direction>`;
+        }
+      }
       const events = [...bar.events.filter((cue) => cue.track.id === track.id)].sort((a, b) => a.event.startBeat - b.event.startBeat);
       let cursor = 0;
       const rest = (beats: number) => `<note><rest/><duration>${Math.round(beats * 6720)}</duration></note>`;

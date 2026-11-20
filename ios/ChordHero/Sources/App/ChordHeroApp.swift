@@ -44,6 +44,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var audio: SynthAudioService
     @State private var selection: AppSection = .today
+    @AppStorage("chordHero.pendingLaunch") private var pendingLaunch = ""
 
     var body: some View {
         Group {
@@ -77,6 +78,8 @@ struct RootView: View {
         .environment(\.locale, resolvedLocale)
         .environment(\.layoutDirection, ["ar", "he", "ur"].contains(resolvedLocale.language.languageCode?.identifier ?? "") ? .rightToLeft : .leftToRight)
         .preferredColorScheme(preferredColorScheme)
+        .onAppear { if !pendingLaunch.isEmpty { selection = .songs } }
+        .onChange(of: pendingLaunch) { _, value in if !value.isEmpty { selection = .songs } }
         .onChange(of: scenePhase) { _, phase in if phase != .active { audio.stop() } }
     }
 

@@ -134,6 +134,43 @@ export function songPitchName(midi: number): string {
 export type AudioChordSuggestion = { chord: string; startSeconds: number; durationSeconds: number; confidence: number };
 export type AudioSongAnalysis = { key: string; keyConfidence: number; meter: "3/4" | "4/4" | "6/8"; meterConfidence: number; downbeatSeconds: number; chords: AudioChordSuggestion[] };
 export type AudioAnalysisFrame = { at: number; pitches: number[]; energy: number };
+export type AudioReferenceSection = { title: string; kind: "verse" | "chorus" | "bridge" | "intro" | "ending"; measures: Array<{ chord: string; bpm: number }> };
+
+/** Turns a full-song chord/tempo estimate into a reviewable, editable 4-bar arrangement outline. */
+export function suggestAudioReferenceArrangement(input: { analysis: AudioSongAnalysis; durationSeconds: number; bpm: number; tempoMap?: Array<{ startSeconds: number; bpm: number }> }): AudioReferenceSection[] {
+  const { analysis } = input;
+  const duration = Math.max(0, Math.min(240, input.durationSeconds));
+  if (duration < 2 || !analysis.chords.length) return [];
+  const [, numeratorText, denominatorText] = analysis.meter.match(/^(\d+)\/(\d+)$/) ?? [];
+  const numerator = Math.max(1, Number(numeratorText) || 4);
+  const denominator = Math.max(1, Number(denominatorText) || 4);
+  const quarterBeats = numerator * 4 / denominator;
+  const tempoMap = [...(input.tempoMap ?? [])].sort((a, b) => a.startSeconds - b.startSeconds);
+  const bpmAt = (seconds: number) => [...tempoMap].reverse().find((item) => item.startSeconds <= seconds)?.bpm ?? input.bpm;
+  const measures: Array<{ chord: string; bpm: number }> = [];
+  let cursor = Math.max(0, Math.min(analysis.downbeatSeconds, 1.5));
+  while (cursor < duration && measures.length < 256) {
+    const bpm = Math.max(40, Math.min(240, Math.round(bpmAt(cursor))));
+    const length = quarterBeats * 60 / bpm;
+    const center = cursor + length / 2;
+    const chord = analysis.chords.find((item) => center >= item.startSeconds && center < item.startSeconds + item.durationSeconds)?.chord
+      ?? [...analysis.chords].reverse().find((item) => item.startSeconds <= center)?.chord
+      ?? analysis.chords[0].chord;
+    measures.push({ chord, bpm });
+    cursor += length;
+  }
+  const blocks = Array.from({ length: Math.ceil(measures.length / 4) }, (_, index) => measures.slice(index * 4, index * 4 + 4));
+  const signatures = blocks.map((block) => block.map((item) => item.chord).join("-"));
+  const counts = new Map<string, number>();
+  signatures.forEach((signature) => counts.set(signature, (counts.get(signature) ?? 0) + 1));
+  let verse = 0; let chorus = 0; let bridge = 0;
+  return blocks.map((block, index) => {
+    const repeated = (counts.get(signatures[index]) ?? 0) > 1;
+    const kind: AudioReferenceSection["kind"] = repeated ? "chorus" : index === blocks.length - 1 && blocks.length > 2 ? "ending" : index > 0 && index < blocks.length - 1 && index % 3 === 2 ? "bridge" : index === 0 && block.length <= 2 ? "intro" : "verse";
+    const title = kind === "chorus" ? `Chorus ${++chorus}` : kind === "bridge" ? `Bridge ${++bridge}` : kind === "ending" ? "Outro" : kind === "intro" ? "Intro" : `Verse ${++verse}`;
+    return { title, kind, measures: block };
+  });
+}
 
 const PITCH_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 const MAJOR_PROFILE = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];

@@ -10,6 +10,9 @@
     { "src": "/chord-hero-logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "shortcuts": [
+    { "name": "Song Library", "short_name": "Songs", "description": "Browse your songs and arrangements.", "url": "/song-library?view=browse" },
+    { "name": "Practice queue", "short_name": "Practice", "description": "Open focused song practice.", "url": "/song-library?view=practice" },
+    { "name": "Prepare a setlist", "short_name": "Setlist", "description": "Review songs and setlist tools.", "url": "/song-library?view=setlists#song-profile-tools" },
     { "name": "Daily plan", "url": "/practice" },
     { "name": "Right-hand studio", "url": "/right-hand" },
     { "name": "Chord trainer", "url": "/trainer" }

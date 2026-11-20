@@ -1,15 +1,18 @@
 import { loadRecordedAudio } from "./recordedAudio";
-import type { SongInstrument, SongCompositionTrack, SongCompositionEvent } from "./songLibrary";
+import type { SongInstrument, SongCompositionTrack, SongCompositionEvent, SongCompositionMaster } from "./songLibrary";
+import { defaultSongBuilderSoundFontProgram, parseSoundFont2, type ParsedSoundFont } from "./songBuilderSoundfont";
 
 const SAMPLE_NOTES = [37, 40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84, 86];
 const sampleFor = (midi: number) => SAMPLE_NOTES.reduce((best, candidate) => Math.abs(candidate - midi) < Math.abs(best - midi) ? candidate : best, SAMPLE_NOTES[0]);
 
 export type SongBuilderAudio = {
   context: AudioContext;
+  loadSoundFont: (data: ArrayBuffer, revision?: number) => Promise<void>;
   prepare: (midiNotes: number[], percussion?: boolean, instruments?: SongInstrument[]) => Promise<void>;
   play: (midi: number, when: number, duration: number, instrument: SongInstrument, accent?: boolean, track?: SongCompositionTrack, technique?: SongCompositionEvent["technique"], expression?: SongCompositionEvent & { targetMidi?: number }) => void;
   click: (when: number, accent?: boolean) => void;
   updateMix: (tracks: SongCompositionTrack[], atTime?: number) => void;
+  updateMaster: (master?: SongCompositionMaster, atTime?: number) => void;
   stop: () => void;
   close: () => void;
 };
@@ -20,11 +23,23 @@ export function createSongBuilderAudio(context: OfflineAudioContext): OfflineSon
 export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<SongBuilderAudio, "context"> & { context: AudioContext | OfflineAudioContext } {
   const context = provided ?? new AudioContext();
   const buffers = new Map<number, AudioBuffer | null>();
+  const soundFontBuffers = new Map<number, AudioBuffer>();
   const modelledStrings = new Map<string, AudioBuffer>();
+  let soundFont: ParsedSoundFont | null = null;
+  let soundFontRevision = 0;
   let mutedGuitarBuffer: AudioBuffer | null = null;
   let closedHatBuffer: AudioBuffer | null = null;
   const active = new Set<AudioScheduledSourceNode>();
   const mixers = new Map<string, { volume: GainNode; panner: StereoPannerNode; reverb: GainNode }>();
+  const masterInput = context.createGain();
+  const lowCut = context.createBiquadFilter(); lowCut.type = "highpass"; lowCut.Q.value = 0.707;
+  const low = context.createBiquadFilter(); low.type = "lowshelf"; low.frequency.value = 140;
+  const mid = context.createBiquadFilter(); mid.type = "peaking"; mid.frequency.value = 1100; mid.Q.value = 0.8;
+  const high = context.createBiquadFilter(); high.type = "highshelf"; high.frequency.value = 6500;
+  const compressor = context.createDynamicsCompressor(); compressor.attack.value = 0.012; compressor.release.value = 0.22; compressor.knee.value = 8;
+  const limiter = context.createDynamicsCompressor(); limiter.threshold.value = -1; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.002; limiter.release.value = 0.08;
+  const masterGain = context.createGain();
+  masterInput.connect(lowCut); lowCut.connect(low); low.connect(mid); mid.connect(high); high.connect(compressor); compressor.connect(limiter); limiter.connect(masterGain); masterGain.connect(context.destination);
   const mixerFor = (track: SongCompositionTrack) => {
     let bus = mixers.get(track.id);
     if (!bus) {
@@ -35,7 +50,7 @@ export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<Son
         const samples = impulse.getChannelData(channel);
         for (let i = 0; i < samples.length; i += 1) samples[i] = (Math.random() * 2 - 1) * (1 - i / samples.length) ** 2.8;
       }
-      convolver.buffer = impulse; volume.connect(panner); volume.connect(convolver); convolver.connect(reverb); reverb.connect(panner); panner.connect(context.destination);
+      convolver.buffer = impulse; volume.connect(panner); volume.connect(convolver); convolver.connect(reverb); reverb.connect(panner); panner.connect(masterInput);
       bus = { volume, panner, reverb }; mixers.set(track.id, bus);
     }
     return bus;
@@ -70,6 +85,26 @@ export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<Son
     }
     modelledStrings.set(key, buffer);
     return buffer;
+  };
+  const getSoundFontSample = (midi: number, instrument: SongInstrument, track?: SongCompositionTrack, velocity = 96) => {
+    if (!soundFont || instrument === "percussion") return undefined;
+    const program = Math.max(0, Math.min(127, Math.round(track?.soundfontProgram ?? defaultSongBuilderSoundFontProgram(instrument))));
+    const zone = soundFont.zones.find((item) => item.program === program && midi >= item.keyLow && midi <= item.keyHigh && velocity >= item.velocityLow && velocity <= item.velocityHigh);
+    if (!zone) return undefined;
+    const sample = soundFont.samples[zone.sampleIndex];
+    if (!sample) return undefined;
+    let buffer = soundFontBuffers.get(zone.sampleIndex);
+    if (!buffer) {
+      const length = sample.end - sample.start;
+      if (length <= 0) return undefined;
+      buffer = context.createBuffer(1, length, sample.sampleRate);
+      const channel = buffer.getChannelData(0);
+      for (let index = 0; index < length; index += 1) channel[index] = soundFont.pcm[sample.start + index] / 32768;
+      soundFontBuffers.set(zone.sampleIndex, buffer);
+    }
+    const rootKey = zone.rootKey ?? sample.rootKey;
+    const cents = zone.fineTune + sample.pitchCorrection;
+    return { buffer, playbackRate: 2 ** ((midi - rootKey - zone.coarseTune - cents / 100) / 12), loop: (zone.sampleModes & 1) !== 0 && sample.loopEnd > sample.loopStart, loopStart: (sample.loopStart - sample.start) / sample.sampleRate, loopEnd: (sample.loopEnd - sample.start) / sample.sampleRate };
   };
   const playPercussion = (midi: number, when: number, accent: boolean, track?: SongCompositionTrack) => {
     const start = Math.max(context.currentTime, when);
@@ -122,6 +157,13 @@ export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<Son
 
   return {
     context,
+    async loadSoundFont(data, revision = 0) {
+      if (soundFont && revision !== 0 && soundFontRevision === revision) return;
+      const parsed = parseSoundFont2(data);
+      soundFont = parsed;
+      soundFontRevision = revision;
+      soundFontBuffers.clear();
+    },
     updateMix(tracks, atTime = context.currentTime) {
       const solo = tracks.some((track) => track.solo);
       for (const track of tracks) {
@@ -135,6 +177,24 @@ export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<Son
         if (existing) bus.reverb.gain.setTargetAtTime(wet, atTime, .025);
         else bus.reverb.gain.setValueAtTime(wet, atTime);
       }
+    },
+    updateMaster(master, atTime = context.currentTime) {
+      const settings = master ?? { lowCutHz: 20, lowDb: 0, midDb: 0, highDb: 0, compression: 0, limiter: false, outputDb: 0 };
+      lowCut.frequency.setTargetAtTime(Math.max(20, Math.min(250, settings.lowCutHz)), atTime, 0.025);
+      low.gain.setTargetAtTime(settings.lowDb, atTime, 0.025);
+      mid.gain.setTargetAtTime(settings.midDb, atTime, 0.025);
+      high.gain.setTargetAtTime(settings.highDb, atTime, 0.025);
+      const amount = Math.max(0, Math.min(100, settings.compression)) / 100;
+      compressor.threshold.setTargetAtTime(-3 - amount * 30, atTime, 0.025);
+      compressor.ratio.setTargetAtTime(1 + amount * 7, atTime, 0.025);
+      if (settings.limiter) {
+        limiter.threshold.setTargetAtTime(-1, atTime, 0.025);
+        limiter.ratio.setTargetAtTime(20, atTime, 0.025);
+      } else {
+        limiter.threshold.setTargetAtTime(0, atTime, 0.025);
+        limiter.ratio.setTargetAtTime(1, atTime, 0.025);
+      }
+      masterGain.gain.setTargetAtTime(10 ** (settings.outputDb / 20), atTime, 0.025);
     },
     async prepare(midiNotes, percussion = false, instruments) {
       const needsGuitarSamples = !instruments || instruments.some((instrument) => instrument === "guitar" || instrument === "ukulele");
@@ -153,7 +213,8 @@ export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<Son
       const synthesized = ["synth", "electric", "organ", "bell", "round-bass", "upright-bass", "soft-piano", "nylon", "overdrive", "chorus", "marimba", "synth-bass"].includes(track?.sound ?? "");
       const modeledBass = instrument === "bass" && !["synth-bass", "electric", "overdrive", "organ", "bell", "marimba"].includes(track?.sound ?? "");
       const modeledUkulele = instrument === "ukulele" && !["electric", "synth", "organ", "bell", "overdrive", "chorus", "marimba"].includes(track?.sound ?? "");
-      const buffer = modeledBass || modeledUkulele ? pluckedString(midi, instrument, track?.sound) : instrument === "bass" || instrument === "piano" || instrument === "vocals" || synthesized ? null : track?.sound === "muted" ? mutedGuitarBuffer : buffers.get(sampleMidi);
+      const soundFontSample = getSoundFontSample(midi, instrument, track, Math.round((expression?.velocity ?? 0.75) * 127));
+      const buffer = soundFontSample?.buffer ?? (modeledBass || modeledUkulele ? pluckedString(midi, instrument, track?.sound) : instrument === "bass" || instrument === "piano" || instrument === "vocals" || synthesized ? null : track?.sound === "muted" ? mutedGuitarBuffer : buffers.get(sampleMidi));
       const gain = context.createGain();
       const filter = context.createBiquadFilter();
       filter.type = instrument === "vocals" ? "bandpass" : "lowpass";
@@ -182,8 +243,9 @@ export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<Son
         const source = context.createBufferSource();
         source.buffer = buffer;
         const sourceRoot = modeledBass || modeledUkulele ? midi : track?.sound === "muted" ? 69 : sampleMidi;
-        source.playbackRate.setValueAtTime(2 ** ((midi - sourceRoot) / 12), start);
-        if (technique === "bend" || technique === "slide" || legato) source.playbackRate.exponentialRampToValueAtTime(2 ** ((midi - sourceRoot + shift) / 12), start + Math.min(0.25, duration / 2));
+        source.playbackRate.setValueAtTime(soundFontSample?.playbackRate ?? 2 ** ((midi - sourceRoot) / 12), start);
+        if (soundFontSample?.loop) { source.loop = true; source.loopStart = Math.max(0, soundFontSample.loopStart); source.loopEnd = Math.max(source.loopStart + 0.01, soundFontSample.loopEnd); }
+        if (technique === "bend" || technique === "slide" || legato) source.playbackRate.exponentialRampToValueAtTime((soundFontSample?.playbackRate ?? 2 ** ((midi - sourceRoot) / 12)) * 2 ** (shift / 12), start + Math.min(0.25, duration / 2));
         if (technique === "vibrato" || track?.sound === "chorus") { const lfo = context.createOscillator(); const depth = context.createGain(); lfo.frequency.value = track?.sound === "chorus" ? 0.7 : 5; depth.gain.value = track?.sound === "chorus" ? 5 : 18; lfo.connect(depth); depth.connect(source.detune); trackSource(lfo); lfo.start(start); lfo.stop(end); }
         source.connect(filter);
         trackSource(source);

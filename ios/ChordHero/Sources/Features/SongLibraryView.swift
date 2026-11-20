@@ -134,11 +134,16 @@ struct SongLibraryView: View {
     @State private var showingSongEditor = false
     @State private var manualTitle = ""
     @State private var manualArtist = ""
-    @State private var manualSection = "Verse"
-    @State private var manualChords = ""
-    @State private var manualLyrics = ""
+    @State private var manualSections = "Verse | G C D G |\nChorus | C G Am F |"
     @State private var manualTab = ""
     @State private var manualLicense = "User-created arrangement"
+    @State private var manualKey = "C"
+    @State private var manualBPM = 72
+    @State private var manualMeter = "4/4"
+    @State private var manualInstrument = "guitar"
+    @State private var manualTuningID = "standard"
+    @State private var manualCapo = 0
+    @State private var editingCustomSongID: String?
     @State private var sourceTitle = ""
     @State private var sourceArtist = ""
     @State private var sourceURL = ""
@@ -354,7 +359,7 @@ struct SongLibraryView: View {
                 HStack { Image(systemName: "magnifyingglass"); TextField("Search songs, chords, lyrics, or tab", text: $search) }.padding(11).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal)
                 ScrollView(.horizontal, showsIndicators: false) { HStack { filterChip("All", "All"); filterChip("Strum", "strumming"); filterChip("Fingerpick", "fingerpicking"); filterChip("Plectrum", "plectrum"); Button(favoritesOnly ? "★ Favorites" : "☆ Favorites") { favoritesOnly.toggle() }.buttonStyle(.bordered).tint(favoritesOnly ? ChordHeroStyle.accent : .gray) }.padding(.horizontal) }
                 HStack { Menu("Key · \(keyFilter)") { Button("All") { keyFilter = "All" }; ForEach(Array(Set(allSongs.flatMap { [$0.key] + $0.variations.map(\.key) })).sorted(), id: \.self) { value in Button(value) { keyFilter = value } } }; Menu("Meter · \(meterFilter)") { Button("All") { meterFilter = "All" }; ForEach(Array(Set(allSongs.flatMap { [$0.timeSignature] + $0.variations.map(\.timeSignature) })).sorted(), id: \.self) { value in Button(value) { meterFilter = value } } }; Menu("Level · \(difficultyFilter)") { Button("All") { difficultyFilter = "All" }; ForEach(Array(Set(allSongs.map(\.difficulty))).sorted(), id: \.self) { value in Button(value.capitalized) { difficultyFilter = value } } }; Menu("Origin · \(originFilter)") { ForEach(["All", "Bundled", "Custom", "Imported", "Source links"], id: \.self) { value in Button(value) { originFilter = value } } }; Menu("Library") { Button("All libraries") { libraryFilter = "All" }; ForEach(collections.filter { $0.profileID == profile?.id }) { collection in Button(collection.name) { libraryFilter = collection.id.uuidString } } } }.font(.caption).padding(.horizontal)
-                HStack { Text("\(songs.count) songs · \(customSongs.count) custom sheets saved offline").font(.caption).foregroundStyle(.secondary); Spacer(); Button("New library") { createCollection() }; Button("Create song") { showingSongEditor = true }.buttonStyle(.borderedProminent) }
+                HStack { Text("\(songs.count) songs · \(customSongs.count) custom sheets saved offline").font(.caption).foregroundStyle(.secondary); Spacer(); Button("New library") { createCollection() }; Button("Song Builder") { resetManualSongDraft(); showingSongEditor = true }.buttonStyle(.borderedProminent) }
                     .padding(.horizontal)
                 HStack { Menu("Focus · \(recommendationFocus.replacingOccurrences(of: "-", with: " "))") { Button("Balanced") { recommendationFocus = "balanced" }; Button("Weak sections") { recommendationFocus = "weak-sections" }; Button("New songs") { recommendationFocus = "new-songs" }; Button("Reviews due") { recommendationFocus = "review-due" } }; Button("Build focused queue") { makeQueue(songIDs: recommendedSongs.map(\.id), name: "Focused practice queue") }; Button("Offline pack") { createOfflinePack(songIDs: recommendedSongs.map(\.id), name: "Focused practice queue") }.buttonStyle(.borderedProminent); Button("Import pack") { showingPackImport = true } }.font(.caption).padding(.horizontal)
                 HStack { Text("\(selectedSongIDs.count) selected"); Spacer(); Button(songs.allSatisfy({ selectedSongIDs.contains($0.id) }) && !songs.isEmpty ? "Clear visible" : "Select visible") { selectedSongIDs = songs.allSatisfy({ selectedSongIDs.contains($0.id) }) ? [] : Set(songs.map(\.id)) }; if !selectedSongIDs.isEmpty { Button("Create library", action: makeLibraryFromSelection); Button("Offline queue") { makeQueue(songIDs: Array(selectedSongIDs), name: "Offline rehearsal queue") }; Button("Pack") { createOfflinePack(songIDs: Array(selectedSongIDs), name: "Selected songs") }; ForEach(collections.filter { $0.profileID == profile?.id }.prefix(3)) { collection in Button("Add → \(collection.name)") { collection.songIDs = (collection.songIDs + Array(selectedSongIDs)).uniqued(); collection.updatedAt = .now; try? context.save(); selectedSongIDs = [] } } } } .font(.caption).padding(.horizontal)
@@ -376,7 +381,7 @@ struct SongLibraryView: View {
         .sheet(isPresented: $showingPackShare) { if let packURL { ShareLink(item: packURL) { Label("Share or save offline rehearsal pack", systemImage: "square.and.arrow.up") }.padding(24) } }
         .sheet(isPresented: $showingPackReview) { packReviewSheet }
         .fileImporter(isPresented: $showingPackImport, allowedContentTypes: [.json], allowsMultipleSelection: false, onCompletion: importOfflinePack)
-        .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { Button("Create song") { showingSongEditor = true }; Button("Save source link") { showingSourceForm = true } } }
+        .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { Button("Song Builder") { resetManualSongDraft(); showingSongEditor = true }; Button("Save source link") { showingSourceForm = true } } }
         .onAppear { searchIndex = SongLibrarySearchIndex(songs: allSongs) }
         .onChange(of: allSongs.map(\.id)) { _, _ in searchIndex = SongLibrarySearchIndex(songs: allSongs) }
         .alert("Song Library", isPresented: Binding(get: { !message.isEmpty }, set: { if !$0 { message = "" } })) { Button("OK", role: .cancel) { message = "" } } message: { Text(message) }
@@ -390,7 +395,8 @@ struct SongLibraryView: View {
             StudioCard { Text("Guided song health").font(.headline); if song.sections.isEmpty { Text("No sections: add a named section before rehearsal.").font(.caption) }; if song.variations.isEmpty { Text("No practice variation: add a tempo and technique setup.").font(.caption) }; if song.sections.allSatisfy({ $0.blocks.allSatisfy({ $0.type != .lyrics || ($0.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }) }) { Text("No lyric text found. This may be intentional for instrumental songs; add text only when you have rights.").font(.caption) }; if !song.sections.isEmpty && !song.variations.isEmpty { Text("Review section and variation metadata before sharing an offline set.").font(.caption).foregroundStyle(.secondary) } }
             HStack { Label(song.key, systemImage: "music.quarternote.3"); Label(song.timeSignature, systemImage: "metronome"); Label(song.difficulty.capitalized, systemImage: "chart.bar") }.font(.caption).foregroundStyle(.secondary)
             StudioCard { Text("Practice variations").font(.headline); ForEach(song.variations) { variation in Button { selectedVariationID = variation.id } label: { HStack { VStack(alignment: .leading) { Text(variation.name).bold(); Text("\(variation.technique.capitalized) · \(variation.instrument ?? "guitar") · \(variation.tuningLabel ?? variation.tuningId) · capo \(variation.capo) · \(variation.key) · \(variation.timeSignature) · \(variation.bpm) BPM").font(.caption).foregroundStyle(.secondary); Text(variation.pattern).font(.caption.monospaced()) }; Spacer(); if selectedVariationID == variation.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(ChordHeroStyle.accent) } } }.buttonStyle(.plain); Divider() } }
-            HStack { if !song.sections.isEmpty { NavigationLink { SongCoachView(content: contentWithCustomSongs, initialSongID: song.id, initialVariationID: selectedVariationID) } label: { Label("Open Song Coach", systemImage: "play.fill") }.buttonStyle(.borderedProminent) } else if let url = song.sourceUrl.flatMap(URL.init(string:)) { Link(destination: url) { Label("Open original source", systemImage: "link") }.buttonStyle(.borderedProminent) }; Button("Add to library") { addToCollection(song.id) }.buttonStyle(.bordered); Button(isFavorite(song.id) ? "★ Favorite" : "☆ Favorite") { toggleFavorite(song.id) }.buttonStyle(.bordered) }
+            HStack { if !song.chords.isEmpty { NavigationLink { SongCoachView(content: contentWithCustomSongs, initialSongID: song.id, initialVariationID: selectedVariationID) } label: { Label("Open Song Coach", systemImage: "play.fill") }.buttonStyle(.borderedProminent) } else if !song.sections.isEmpty { Text("Add chord symbols to use Song Coach.").font(.caption).foregroundStyle(.secondary) } else if let url = song.sourceUrl.flatMap(URL.init(string:)) { Link(destination: url) { Label("Open original source", systemImage: "link") }.buttonStyle(.borderedProminent) }; Button("Add to library") { addToCollection(song.id) }.buttonStyle(.bordered); Button(isFavorite(song.id) ? "★ Favorite" : "☆ Favorite") { toggleFavorite(song.id) }.buttonStyle(.bordered) }
+            if song.origin == "manual" { Button("Edit Song Builder sheet") { editManualSong(song) }.buttonStyle(.bordered) }
             if let record = practiceRecords.first(where: { $0.profileID == profile?.id && $0.songID == song.id }), record.practiceCount > 0 { Text("Practiced \(record.practiceCount) time(s)").font(.caption).foregroundStyle(.secondary) }
             StudioCard { Text("Collections").font(.headline); if let profile { let own = collections.filter { $0.profileID == profile.id }; if own.isEmpty { Text("Create a collection to save this song.").foregroundStyle(.secondary) } else { ForEach(own) { collection in Toggle(collection.name, isOn: Binding(get: { collection.songIDs.contains(song.id) }, set: { enabled in if enabled { addToCollection(song.id, collection: collection) } else { collection.songIDs.removeAll { $0 == song.id }; collection.updatedAt = .now; try? context.save() } })) } } } }
             StudioCard { Text("Manage collections").font(.headline); if let profile { ForEach(collections.filter { $0.profileID == profile.id }) { collection in HStack { TextField("Collection name", text: Binding(get: { collection.name }, set: { collection.name = $0; collection.updatedAt = .now })); if collection.isQueue { Button("Export setlist") { let entries = (collection.setlistEntriesJSON ?? "[]").data(using: .utf8).flatMap { try? JSONDecoder().decode([OfflineSetlistEntry].self, from: $0) } ?? collection.songIDs.map { OfflineSetlistEntry(songId: $0) }; let payload = OfflineSetlist(id: collection.id.uuidString, name: collection.name, targetDurationMinutes: collection.targetDurationMinutes ?? 30, entries: entries, createdAt: ISO8601DateFormatter().string(from: collection.createdAt), updatedAt: ISO8601DateFormatter().string(from: collection.updatedAt), transitionBreakSeconds: collection.transitionBreakSeconds ?? 30); createOfflinePack(songIDs: collection.songIDs, name: collection.name, setlist: payload) } }; Button(role: .destructive) { context.delete(collection); try? context.save() } label: { Image(systemName: "trash") } } } } }
@@ -417,12 +423,30 @@ struct SongLibraryView: View {
     private var manualSongForm: some View {
         NavigationStack {
             Form {
-                Section("Song") {
+                Section("Song Builder · offline song sheet") {
                     TextField("Title", text: $manualTitle)
                     TextField("Artist / tradition", text: $manualArtist)
-                    TextField("Section name", text: $manualSection)
-                    TextField("Chord progression", text: $manualChords, prompt: Text("G C D G"))
-                    TextField("Lyrics (only text you may use)", text: $manualLyrics, axis: .vertical).lineLimit(2...6)
+                    Picker("Key", selection: $manualKey) { ForEach(["C", "G", "D", "A", "E", "F", "Bb", "Eb", "Am", "Em", "Dm", "Bm"], id: \.self) { Text($0).tag($0) } }
+                    Stepper("Tempo · \(manualBPM) BPM", value: $manualBPM, in: 40...240)
+                    Picker("Meter", selection: $manualMeter) { ForEach(["2/4", "3/4", "4/4", "6/8", "12/8"], id: \.self) { Text($0).tag($0) } }
+                    Picker("Instrument", selection: Binding(get: { manualInstrument }, set: { value in manualInstrument = value; manualTuningID = value == "bass" ? "bass-standard" : "standard" })) { Text("Guitar").tag("guitar"); Text("Ukulele").tag("ukulele"); Text("Bass").tag("bass") }
+                    Picker("Tuning", selection: $manualTuningID) {
+                        if manualInstrument == "guitar" {
+                            Text("Standard guitar").tag("standard"); Text("Drop D").tag("drop-d"); Text("DADGAD").tag("dadgad"); Text("Half-step down").tag("half-step-down")
+                        } else if manualInstrument == "ukulele" {
+                            Text("G–C–E–A · high G").tag("standard"); Text("G–C–E–A · low G").tag("ukulele-low-g")
+                        } else {
+                            Text("E–A–D–G · standard bass").tag("bass-standard"); Text("D–A–D–G · drop D bass").tag("bass-drop-d")
+                        }
+                    }
+                    Stepper("Capo · fret \(manualCapo)", value: $manualCapo, in: 0...12)
+                    TextField("Sections · one per line", text: $manualSections, axis: .vertical).lineLimit(3...8).font(.system(.body, design: .monospaced))
+                    Text("Use: Section | chords | optional original lyrics. Example: Verse | G C D G | write lyrics you own here").font(.caption).foregroundStyle(.secondary)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
+                        ForEach(["C", "G", "D", "A", "E", "F", "Am", "Em", "Dm", "Bm"], id: \.self) { chord in
+                            Button(chord) { appendManualChord(chord) }.buttonStyle(.bordered).accessibilityLabel("Add \(chord) chord to the last section")
+                        }
+                    }
                     TextField("Tab lines (optional)", text: $manualTab, axis: .vertical).lineLimit(2...8).font(.system(.body, design: .monospaced))
                 }
                 Section("Rights and offline use") {
@@ -430,9 +454,9 @@ struct SongLibraryView: View {
                     Text("This sheet is stored on this device. The rights declaration is retained in portable packs; only share content you own or are authorized to share.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Create song sheet")
+            .navigationTitle(editingCustomSongID == nil ? "Song Builder" : "Edit Song Builder")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showingSongEditor = false } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { resetManualSongDraft(); showingSongEditor = false } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { saveManualSong() }.disabled(manualTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
             }
         }
@@ -459,26 +483,70 @@ struct SongLibraryView: View {
         guard let profile else { message = "Select a profile before saving a custom song."; return }
         let title = manualTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
-        let id = "manual-\(UUID().uuidString.lowercased())"
-        let chords = manualChords.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init).filter { !$0.isEmpty }
-        var blocks: [SongBlock] = []
-        if !chords.isEmpty { blocks.append(SongBlock(type: .chords, text: nil, chords: chords, lines: nil)) }
-        if !manualLyrics.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { blocks.append(SongBlock(type: .lyrics, text: manualLyrics, chords: nil, lines: nil)) }
-        if !manualTab.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { blocks.append(SongBlock(type: .tab, text: nil, chords: nil, lines: manualTab.components(separatedBy: .newlines).prefix(32).map(String.init))) }
-        if blocks.isEmpty { blocks.append(SongBlock(type: .annotation, text: "Add chords, lyrics you are authorized to use, or tab.", chords: nil, lines: nil)) }
-        let section = SongSection(id: "\(id)-section-1", title: manualSection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Verse" : manualSection.trimmingCharacters(in: .whitespacesAndNewlines), blocks: blocks)
-        let variation = SongVariation(id: "\(id)-beginner", name: "Beginner strumming", technique: "strumming", key: "C", timeSignature: "4/4", bpm: 72, tuningId: "standard", capo: 0, pattern: "D - D -", feel: "Start slowly and keep an even pulse.", instrument: "guitar", tuningLabel: "Standard")
-        let song = SongDefinition(id: id, title: title, artist: manualArtist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "User arrangement" : manualArtist.trimmingCharacters(in: .whitespacesAndNewlines), source: "Created on this device", license: manualLicense.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "User-created arrangement" : manualLicense.trimmingCharacters(in: .whitespacesAndNewlines), rights: SongRightsMetadata(status: "user-provided", evidence: "Declared by the local creator", provider: nil, verifiedAt: nil), difficulty: "beginner", bpm: 72, key: "C", timeSignature: "4/4", tags: ["custom", "manual"], sections: [section], variations: [variation], origin: "manual")
+        let id = editingCustomSongID ?? "manual-\(UUID().uuidString.lowercased())"
+        let tabLines = manualTab.components(separatedBy: .newlines).prefix(32).map(String.init)
+        let sections = manualSections.components(separatedBy: .newlines).prefix(64).enumerated().compactMap { index, rawLine -> SongSection? in
+            let columns = rawLine.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            let name = columns.first ?? ""
+            let chords = Array((columns.count > 1 ? columns[1] : "").split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init).filter { !$0.isEmpty }.prefix(64))
+            let lyrics = columns.count > 2 ? columns[2] : ""
+            var blocks: [SongBlock] = []
+            if !chords.isEmpty { blocks.append(SongBlock(type: .chords, text: nil, chords: chords, lines: nil)) }
+            if !lyrics.isEmpty { blocks.append(SongBlock(type: .lyrics, text: String(lyrics.prefix(4000)), chords: nil, lines: nil)) }
+            if index == 0 && !manualTab.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { blocks.append(SongBlock(type: .tab, text: nil, chords: nil, lines: tabLines)) }
+            guard !name.isEmpty || !blocks.isEmpty else { return nil }
+            if blocks.isEmpty { blocks.append(SongBlock(type: .annotation, text: "Add chords, lyrics you are authorized to use, or tab.", chords: nil, lines: nil)) }
+            return SongSection(id: "\(id)-section-\(index + 1)", title: String((name.isEmpty ? "Section \(index + 1)" : name).prefix(120)), blocks: blocks)
+        }
+        guard !sections.isEmpty else { message = "Add at least one named section or chord progression."; return }
+        let tuning = manualTuningID
+        let tuningLabel = manualInstrument == "guitar" ? (["standard": "Standard guitar", "drop-d": "Drop D", "dadgad": "DADGAD", "half-step-down": "Half-step down"][tuning] ?? "Custom guitar") : manualInstrument == "ukulele" ? (tuning == "ukulele-low-g" ? "G–C–E–A · low G" : "G–C–E–A · high G") : (tuning == "bass-drop-d" ? "D–A–D–G" : "E–A–D–G")
+        let variation = SongVariation(id: "\(id)-beginner", name: "Song Builder arrangement", technique: "strumming", key: manualKey, timeSignature: manualMeter, bpm: manualBPM, tuningId: tuning, capo: manualCapo, pattern: "D - D -", feel: "Start slowly and keep an even pulse.", instrument: manualInstrument, tuningLabel: tuningLabel)
+        let song = SongDefinition(id: id, title: title, artist: manualArtist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "User arrangement" : manualArtist.trimmingCharacters(in: .whitespacesAndNewlines), source: "Created on this device", license: manualLicense.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "User-created arrangement" : manualLicense.trimmingCharacters(in: .whitespacesAndNewlines), rights: SongRightsMetadata(status: "user-provided", evidence: "Declared by the local creator", provider: nil, verifiedAt: nil), difficulty: "beginner", bpm: manualBPM, key: manualKey, timeSignature: manualMeter, tags: ["custom", "manual"], sections: sections, variations: [variation], origin: "manual")
         do {
             let data = try JSONEncoder().encode(song)
             guard data.count <= 250_000 else { message = "A custom song sheet must be 250 KB or smaller."; return }
-            let record = CustomSongRecord(id: id, profileID: profile.id, songJSON: String(decoding: data, as: UTF8.self))
-            context.insert(record)
+            if let record = customSongRecords.first(where: { $0.id == id && $0.profileID == profile.id }) {
+                record.songJSON = String(decoding: data, as: UTF8.self); record.updatedAt = .now
+            } else {
+                context.insert(CustomSongRecord(id: id, profileID: profile.id, songJSON: String(decoding: data, as: UTF8.self)))
+            }
             try context.save()
             selectedID = id; selectedVariationID = variation.id
-            manualTitle = ""; manualArtist = ""; manualSection = "Verse"; manualChords = ""; manualLyrics = ""; manualTab = ""
+            resetManualSongDraft()
             showingSongEditor = false; message = "Custom song saved locally and available offline."
         } catch { message = "Could not save the custom song sheet." }
+    }
+
+    private func editManualSong(_ song: SongDefinition) {
+        manualTitle = song.title; manualArtist = song.artist; manualKey = song.key; manualBPM = song.bpm; manualMeter = song.timeSignature
+        let variation = song.variations.first
+        manualInstrument = variation?.instrument ?? "guitar"; manualTuningID = variation?.tuningId ?? "standard"; manualCapo = variation?.capo ?? 0
+        manualSections = song.sections.map { section in
+            let chords = section.blocks.first(where: { $0.type == .chords })?.chords?.joined(separator: " ") ?? ""
+            let lyrics = section.blocks.first(where: { $0.type == .lyrics })?.text ?? ""
+            return "\(section.title) | \(chords) | \(lyrics)"
+        }.joined(separator: "\n")
+        manualTab = song.sections.first?.blocks.first(where: { $0.type == .tab })?.lines?.joined(separator: "\n") ?? ""
+        manualLicense = song.license; editingCustomSongID = song.id; showingSongEditor = true
+    }
+
+    private func appendManualChord(_ chord: String) {
+        var lines = manualSections.components(separatedBy: .newlines)
+        let index = lines.lastIndex(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) ?? 0
+        let columns = (lines.indices.contains(index) ? lines[index] : "Verse |  |")
+            .split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var fields = columns
+        while fields.count < 3 { fields.append("") }
+        fields[1] = ([fields[1], chord].filter { !$0.isEmpty }).joined(separator: " ")
+        if lines.indices.contains(index) { lines[index] = fields.joined(separator: " | ") } else { lines = [fields.joined(separator: " | ")] }
+        manualSections = lines.joined(separator: "\n")
+    }
+
+    private func resetManualSongDraft() {
+        manualTitle = ""; manualArtist = ""; manualSections = "Verse |  |\nChorus |  |"; manualTab = ""; manualLicense = "User-created arrangement"
+        manualKey = "C"; manualBPM = 72; manualMeter = "4/4"; manualInstrument = "guitar"; manualTuningID = "standard"; manualCapo = 0; editingCustomSongID = nil
     }
 
     private var sourceForm: some View { NavigationStack { Form { TextField("Song title", text: $sourceTitle); TextField("Artist", text: $sourceArtist); TextField("Ultimate Guitar URL", text: $sourceURL); TextField("Practice notes", text: $sourceNotes, axis: .vertical); Section { Text("This saves metadata and a source link only. Full tab and lyric import requires an authorized provider.").font(.caption).foregroundStyle(.secondary) } }.navigationTitle("Save source link").toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showingSourceForm = false } }; ToolbarItem(placement: .confirmationAction) { Button("Save") { saveSource() }.disabled(sourceURL.isEmpty) } } } }

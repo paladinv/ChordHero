@@ -50,6 +50,18 @@ class SongLibraryPackJsonTest {
         assertEquals("link-only-song", pack.setlist.entries[2].songId)
     }
 
+    @Test fun advancedSharedFixtureKeepsNativeCoreAndReportsExtensionsAsOptional() {
+        val fixture = File("../../shared/content/v1/song-library-advanced-portability.json").readText()
+        val pack = SongLibraryPackJson.decode(fixture)
+        assertEquals("Portability Song", pack.songs.single().title)
+        assertEquals("G", pack.songs.single().key)
+        assertEquals(listOf("G", "C"), pack.songs.single().chords)
+        assertEquals("portability-easy", pack.setlist.entries.single().variationId)
+        val reencoded = SongLibraryPackJson.encode(pack)
+        assertFalse(reencoded.contains("lyricSheets"))
+        assertFalse(reencoded.contains("composition"))
+    }
+
     @Test fun explicitUnknownRightsCannotBePromotedByLegacyLicenseText() {
         val unknown = song.copy(id = "unknown-rights", rights = com.codingmonkey.chordhero.domain.SongRightsMetadata("unknown"))
         assertThrows(IllegalArgumentException::class.java) {

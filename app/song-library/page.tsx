@@ -6,6 +6,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { applyBulkSongTags, createIntegrityBackup, duplicatePairs, inspectBackup, inspectBackupCompatibility, mergeRestoredLibrary, normalizeLibraryCare, parseSongLibraryTags, previewBulkSongTags, readIntegrityBackup, unresolvedLibraryHealth, updateSongCare } from "../../lib/songLibraryCare";
 import type { libraryHealth } from "../../lib/songLibraryHealth";
+import type { LibraryCareEvent } from "../../lib/songLibraryCare";
 import { matchesQuickSongFilter, type QuickSongFilter } from "../../lib/songLibraryQuickFilter";
 const SongLibraryCare = dynamic(() => import("../../components/SongLibraryCare"));
 const SongLibraryLearningTools = dynamic(() => import("../../components/SongLibraryLearningTools"));
@@ -14,6 +15,15 @@ const SongLibraryVocabulary = dynamic(() => import("../../components/SongLibrary
 const SongLibraryPracticeFocus = dynamic(() => import("../../components/SongLibraryPracticeFocus"), { loading: () => <p className="muted" role="status">Preparing focused practice…</p> });
 const SongLibraryTagSuggestions = dynamic(() => import("../../components/SongLibraryTagSuggestions"));
 const SongScoreFollower = dynamic(() => import("../../components/SongScoreFollower"), { loading: () => <p className="muted" role="status">Preparing score follower…</p> });
+const SongLibraryLyricSheets = dynamic(() => import("../../components/SongLibraryLyricSheets"), { loading: () => <p className="muted" role="status">Preparing lyric editor…</p> });
+const SongLibraryChordFollow = dynamic(() => import("../../components/SongLibraryChordFollow"), { ssr: false, loading: () => <p className="muted" role="status">Preparing live chord follow…</p> });
+const SongLibraryCalendarTools = dynamic(() => import("../../components/SongLibraryCalendarTools"), { loading: () => <p className="muted" role="status">Preparing calendar tools…</p> });
+const SongLibraryPortabilityReview = dynamic(() => import("../../components/SongLibraryPortabilityReview"));
+const SongLibraryEarTraining = dynamic(() => import("../../components/SongLibraryEarTraining"), { loading: () => <p className="muted" role="status">Preparing ear training…</p> });
+const SongLibraryVoicingPath = dynamic(() => import("../../components/SongLibraryVoicingPath"), { loading: () => <p className="muted" role="status">Planning a low-movement voicing path…</p> });
+const SongLibraryPartLanes = dynamic(() => import("../../components/SongLibraryPartLanes"), { loading: () => <p className="muted" role="status">Preparing part lanes…</p> });
+const SongLibraryMediaPackTools = dynamic(() => import("../../components/SongLibraryMediaPackTools"), { loading: () => <p className="muted" role="status">Preparing media pack tools…</p> });
+const SongLibraryRehearsalClock = dynamic(() => import("../../components/SongLibraryRehearsalClock"), { loading: () => <p className="muted" role="status">Connecting clock tools…</p> });
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import featureStyles from "./SongLibraryFeatures.module.css";
 import ChordDiagram from "../../components/ChordDiagram";
@@ -93,6 +103,7 @@ import {
   bookmarksForSong,
   getSongVoicingPreference,
   knownSongChordVoicings,
+  mergeBundledSongOverrides,
   setSongVoicingPreference,
   upsertSongEquipmentNotes,
   upsertSongRecordingTarget,
@@ -147,6 +158,7 @@ import {
   serializeSetlistExport,
   type SongPerformanceOverride,
   type SongInstrument,
+  type SongArrangementPart,
   type LibrarySong,
   type SongLibraryState,
   type SongSavedSearch,
@@ -165,6 +177,7 @@ import {
   writeSongLibraryState,
 } from "../../lib/songLibrary";
 import { deleteRecording, inspectLocalMediaAvailability, loadRecording, saveRecording } from "../../lib/songRecording";
+import type { OfflineMediaAsset } from "../../lib/songLibraryMediaPack";
 import { analyzeRecording, trimRecording as trimAudioRecording } from "../../lib/songRecordingAnalysis";
 import { recommendQueue, setLibraryPermission, setResourcePermission } from "../../lib/songSync";
 import { retrySourceHealth } from "../../lib/songSourceDiagnostics";
@@ -299,6 +312,14 @@ export default function SongLibraryPage() {
   const [practiceSectionId, setPracticeSectionId] = useState("");
   const [returnSectionTarget, setReturnSectionTarget] = useState<{ songId: string; sectionId: string } | null>(null);
   const [selectedLyricSheetId, setSelectedLyricSheetId] = useState("");
+  const [lyricEditorOpen, setLyricEditorOpen] = useState(false);
+  const [lyricEditorNew, setLyricEditorNew] = useState(false);
+  const [liveChordFollowOpen, setLiveChordFollowOpen] = useState(false);
+  const [calendarToolsOpen, setCalendarToolsOpen] = useState(false);
+  const [earTrainingOpen, setEarTrainingOpen] = useState(false);
+  const [voicingPathOpen, setVoicingPathOpen] = useState(false);
+  const [partLanesOpen, setPartLanesOpen] = useState(false);
+  const [rehearsalClockOpen, setRehearsalClockOpen] = useState(false);
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceTitle, setSourceTitle] = useState("");
   const [sourceArtist, setSourceArtist] = useState("");
@@ -374,6 +395,9 @@ export default function SongLibraryPage() {
   const [importReview, setImportReview] = useState<LibrarySong | null>(null);
   const [restorePreview, setRestorePreview] = useState<BackupRestorePreview | null>(null);
   const [offlinePackReview, setOfflinePackReview] = useState<ReturnType<typeof parseOfflineRehearsalPack> | null>(null);
+  const [offlinePackMedia, setOfflinePackMedia] = useState<OfflineMediaAsset[]>([]);
+  const [offlineMediaPack, setOfflineMediaPack] = useState<ReturnType<typeof createOfflineRehearsalPack> | null>(null);
+  const [mediaPackSaving, setMediaPackSaving] = useState(false);
   const [offlinePackChoices, setOfflinePackChoices] = useState<Record<string, OfflinePackConflictChoice>>({});
   const [shareKind, setShareKind] = useState<"lead-sheet" | "setlist">("lead-sheet");
   const [shareCode, setShareCode] = useState("");
@@ -464,10 +488,27 @@ export default function SongLibraryPage() {
 
   const careForFilters = useMemo(() => normalizeLibraryCare(state.libraryCare), [state.libraryCare]);
   const careBySongId = useMemo(() => new Map(careForFilters.songs.map((item) => [item.songId, item])), [careForFilters]);
-  const allSongs = useMemo(() => [...BUNDLED_SONGS, ...state.songs].map((song) => {
+  const allSongs = useMemo(() => mergeBundledSongOverrides(BUNDLED_SONGS, state.songs).map((song) => {
     const personalTags = careBySongId.get(song.id)?.tags ?? [];
     return personalTags.length ? { ...song, tags: [...new Set([...song.tags, ...personalTags])] } : song;
   }), [careBySongId, state.songs]);
+  const offlineMediaCandidates = useMemo(() => {
+    if (!offlineMediaPack) return [];
+    const eligibleSongIds = new Set(offlineMediaPack.songs.map((song) => song.id));
+    const recordings = state.recordings.filter((item) => eligibleSongIds.has(item.songId)).map((item) => ({
+      record: { id: item.id, songId: item.songId, name: `Practice recording · ${new Date(item.createdAt).toLocaleDateString()}`, mimeType: item.mimeType, sizeBytes: 0, storageKey: item.id, sectionId: item.sectionId, kind: "recording" as const, recording: item },
+      label: `Recording · ${Math.round(item.durationMs / 1000)} sec`,
+    }));
+    const backingTracks = state.backingTracks.filter((item) => eligibleSongIds.has(item.songId)).map((item) => ({
+      record: { id: item.id, songId: item.songId, name: item.name, mimeType: item.mimeType, sizeBytes: item.sizeBytes, storageKey: `backing-track:${item.id}`, sectionId: item.sectionId, kind: "backing-track" as const, backingTrack: item },
+      label: `Backing track · ${item.instrument}`,
+    }));
+    const videos = state.videoReferences.filter((item) => item.source === "local-reference" && item.localMimeType && eligibleSongIds.has(item.songId)).map((item) => ({
+      record: { id: item.id, songId: item.songId, name: item.title, mimeType: item.localMimeType!, sizeBytes: item.localSizeBytes ?? 0, storageKey: `video-reference:${item.id}`, sectionId: item.sectionId, kind: "video-reference" as const, videoReference: item },
+      label: `Local technique video · ${item.localFileName ?? "video"}`,
+    }));
+    return [...recordings, ...backingTracks, ...videos].slice(0, 100);
+  }, [offlineMediaPack, state.backingTracks, state.recordings, state.videoReferences]);
   const searchIndex = useMemo(() => searchTools?.buildSongSearchIndex(allSongs, state.songAliases), [allSongs, searchTools, state.songAliases]);
   const offlinePackConflicts = useMemo(() => offlinePackReview?.songs.flatMap((incoming) => {
     const existing = allSongs.find((song) => song.id === incoming.id)
@@ -661,7 +702,7 @@ export default function SongLibraryPage() {
     for (const after of next.songs) {
       const before = state.songs.find(song => song.id === after.id) ?? allSongs.find(song => song.id === after.id);
       if (!before || before === after) continue;
-      const changed = (["title", "artist", "sections", "variations", "tags", "key", "difficulty", "composition"] as const).filter(field => JSON.stringify(before[field]) !== JSON.stringify(after[field]));
+      const changed = (["title", "artist", "sections", "variations", "tags", "key", "difficulty", "composition", "partLanes"] as const).filter(field => JSON.stringify(before[field]) !== JSON.stringify(after[field]));
       if (changed.length) next = updateSongCare(next, after.id, {}, `Changed ${changed.join(", ")}`);
     }
     const withPending = enqueuePendingSync(next, description, kind);
@@ -819,6 +860,13 @@ export default function SongLibraryPage() {
   const createRotationQueue = () => { if (!permissions.canArrange) { setStatus("Your local role cannot create queues."); return; } updateState({ ...state, practiceQueues: [rotationPreview.queue, ...state.practiceQueues] }, "Created a neglected-song rotation queue"); setQueueId(rotationPreview.queue.id); setStatus(rotationPreview.explanation); };
 
   const downloadText = (filename: string, content: string) => { const anchor = document.createElement("a"); anchor.href = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" })); anchor.download = filename; anchor.click(); URL.revokeObjectURL(anchor.href); };
+  const downloadBlob = (blob: Blob, filename: string) => { const url = URL.createObjectURL(blob); const anchor = document.createElement("a"); anchor.href = url; anchor.download = filename; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 30_000); };
+  const openMediaPackExport = (setlist: SongLibraryState["setlists"][number]) => {
+    const pack = createOfflineRehearsalPack(setlist, allSongs);
+    if (!pack.setlist.entries.length) { setStatus("This setlist has no entries to export."); return; }
+    setOfflineMediaPack(pack);
+    setStatus("Choose the audio/video files to include. No local media has been read yet.");
+  };
   const exportSetlist = (setlist: SongLibraryState["setlists"][number]) => {
     if (exportFormat === "lyrics") {
       const items = [...new Set(setlist.entries.map((entry) => entry.songId))].flatMap((songId) => {
@@ -870,19 +918,32 @@ export default function SongLibraryPage() {
     const file = event.target.files?.[0];
     if (!file) return;
     event.target.value = "";
-    if (file.size > 8_000_000) { setStatus("Offline rehearsal packs must be 8 MB or smaller."); return; }
+    const isMediaZip = file.name.toLocaleLowerCase().endsWith(".zip");
+    if (file.size > (isMediaZip ? 110 * 1024 * 1024 : 8_000_000)) { setStatus(isMediaZip ? "Media rehearsal ZIPs must be 110 MB or smaller." : "JSON rehearsal packs must be 8 MB or smaller."); return; }
     try {
-      const pack = parseOfflineRehearsalPack(JSON.parse(await file.text()));
+      let pack: ReturnType<typeof parseOfflineRehearsalPack>;
+      let assets: OfflineMediaAsset[] = [];
+      if (isMediaZip) {
+        const { parseOfflineMediaArchive } = await import("../../lib/songLibraryMediaPack");
+        const parsed = await parseOfflineMediaArchive(await file.arrayBuffer());
+        pack = parsed.pack; assets = parsed.assets;
+      } else pack = parseOfflineRehearsalPack(JSON.parse(await file.text()));
       setOfflinePackReview(pack);
+      setOfflinePackMedia(assets);
       setOfflinePackChoices({});
-      setStatus("Pack validated. Review rights, duplicate matches, chords/sections, and the ordered setlist before saving.");
+      setStatus(`Pack validated${assets.length ? ` · ${assets.length} media file(s) · ${(assets.reduce((sum, asset) => sum + asset.blob.size, 0) / (1024 * 1024)).toFixed(1)} MB` : ""}. Review rights, duplicate matches, chords/sections, media, and the ordered setlist before saving.`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "That offline rehearsal pack could not be imported.");
     }
   };
   const updateOfflinePackAction = (songId: string, action: OfflinePackConflictChoice["action"]) => setOfflinePackChoices((current) => ({ ...current, [songId]: { ...(current[songId] ?? { fields: {} }), action } }));
   const updateOfflinePackField = (songId: string, field: keyof OfflineImportFieldChoice, value: "existing" | "incoming") => setOfflinePackChoices((current) => ({ ...current, [songId]: { ...(current[songId] ?? { action: "keep-existing", fields: {} }), fields: { ...(current[songId]?.fields ?? {}), [field]: value } } }));
-  const confirmOfflinePackImport = (pack: ReturnType<typeof parseOfflineRehearsalPack>) => {
+  const confirmOfflinePackImport = async (pack: ReturnType<typeof parseOfflineRehearsalPack>) => {
+    if (mediaPackSaving) return;
+    setMediaPackSaving(true);
+    const startingRevision = libraryRevision.current;
+    const stagedKeys: string[] = [];
+    try {
     const idMap = new Map<string, string>();
     const additions: LibrarySong[] = [];
     const matchesExisting = (song: LibrarySong) => allSongs.find((current) => current.id === song.id) ?? allSongs.find((current) => current.title.trim().toLocaleLowerCase() === song.title.trim().toLocaleLowerCase() && current.artist.trim().toLocaleLowerCase() === song.artist.trim().toLocaleLowerCase()) ?? (song.sourceUrl ? allSongs.find((current) => current.sourceUrl === song.sourceUrl) : undefined);
@@ -919,10 +980,53 @@ export default function SongLibraryPage() {
       const now = new Date().toISOString();
       importedCollection = { id: `collection-${crypto.randomUUID()}`, name, description: pack.library.description || `Imported from reviewed offline library “${pack.library.name}”.`, songIds: [...new Set(setlist.entries.map((entry) => entry.songId))].slice(0, 500), createdAt: now, updatedAt: now };
     }
-    if (!updateState({ ...state, songs: [...state.songs, ...additions].slice(0, 500), setlists: [setlist, ...state.setlists].slice(0, 100), collections: importedCollection ? [importedCollection, ...state.collections].slice(0, 100) : state.collections }, `Imported offline rehearsal pack: ${setlist.name}`, "import")) return;
+    if (state.setlists.length >= 100 || (importedCollection && state.collections.length >= 100)) { setStatus("The local library is at its setlist or collection limit; nothing from this pack was saved."); return; }
+    const songMap = new Map(state.songs.map((song) => [song.id, song]));
+    for (const song of additions) songMap.set(song.id, song);
+    if (songMap.size > 500) { setStatus("The local song limit would be exceeded; nothing from this pack was saved."); return; }
+    const retainedSongIds = new Set([...allSongs.map((song) => song.id), ...songMap.keys()]);
+    const importedRecordings: SongLibraryState["recordings"] = [];
+    const importedBackingTracks: SongLibraryState["backingTracks"] = [];
+    const importedVideoReferences: SongLibraryState["videoReferences"] = [];
+    const eligibleMedia = offlinePackMedia.filter((asset) => {
+      const mappedSong = idMap.get(asset.record.songId);
+      return Boolean(mappedSong && retainedSongIds.has(mappedSong));
+    });
+    if (state.recordings.length + eligibleMedia.filter((asset) => asset.record.kind === "recording").length > 500 || state.backingTracks.length + eligibleMedia.filter((asset) => asset.record.kind === "backing-track").length > 200 || state.videoReferences.length + eligibleMedia.filter((asset) => asset.record.kind === "video-reference").length > 500) throw new Error("The local media-reference limit would be exceeded; no files were saved.");
+    for (const asset of eligibleMedia) {
+      const record = asset.record;
+      const songId = idMap.get(record.songId);
+      if (!songId || !retainedSongIds.has(songId)) continue;
+      const idPrefix = record.kind === "recording" ? "recording" : record.kind === "backing-track" ? "track" : "video";
+      const id = `${idPrefix}-${crypto.randomUUID()}`;
+      const storageKey = record.kind === "recording" ? id : `${record.kind === "backing-track" ? "backing-track" : "video-reference"}:${id}`;
+      if (await loadRecording(storageKey)) throw new Error("A generated media ID already exists locally; retry the import to avoid replacing any file.");
+      if (record.kind === "recording") {
+        if (!record.recording) throw new Error(`“${record.name}” has no recording metadata.`);
+        importedRecordings.push({ ...record.recording, id, songId, mimeType: record.mimeType });
+      } else if (record.kind === "backing-track") {
+        if (!record.backingTrack) throw new Error(`“${record.name}” has no backing-track metadata.`);
+        importedBackingTracks.push({ ...record.backingTrack, id, songId, mimeType: record.mimeType, sizeBytes: asset.blob.size });
+      } else {
+        if (!record.videoReference || record.videoReference.source !== "local-reference") throw new Error(`“${record.name}” has no local-video metadata.`);
+        importedVideoReferences.push({ ...record.videoReference, id, songId, source: "local-reference", localMimeType: record.mimeType, localSizeBytes: asset.blob.size });
+      }
+      await saveRecording(storageKey, asset.blob);
+      stagedKeys.push(storageKey);
+    }
+    if (libraryRevision.current !== startingRevision) throw new Error("The library changed while this pack was being prepared. Review it again before importing.");
+    const saved = updateState({ ...state, songs: [...songMap.values()], recordings: [...importedRecordings, ...state.recordings], backingTracks: [...importedBackingTracks, ...state.backingTracks], videoReferences: [...importedVideoReferences, ...state.videoReferences], setlists: [setlist, ...state.setlists], collections: importedCollection ? [importedCollection, ...state.collections] : state.collections }, `Imported offline rehearsal pack: ${setlist.name}`, "import");
+    if (!saved) {
+      await Promise.all(stagedKeys.map((key) => deleteRecording(key)));
+      setStatus("Import was cancelled before saving. Staged media files were removed."); return;
+    }
     if (importedCollection) setLibraryId(importedCollection.id);
-    setConcertSetlistId(setlist.id); setTimerSetlistId(setlist.id); setActiveView("setlists"); setOfflinePackReview(null); setOfflinePackChoices({});
-    setStatus(`Imported ${additions.length} song/source record(s), a ${setlist.entries.length}-entry setlist${importedCollection ? `, and collection “${importedCollection.name}”` : ""}. ${pack.sourceOnly.length} reference(s) remain online-only; media files are not embedded.`);
+    setConcertSetlistId(setlist.id); setTimerSetlistId(setlist.id); setActiveView("setlists"); setOfflinePackReview(null); setOfflinePackMedia([]); setOfflinePackChoices({});
+    setStatus(`Imported ${additions.length} song/source record(s), a ${setlist.entries.length}-entry setlist${importedCollection ? `, and collection “${importedCollection.name}”` : ""}. ${pack.sourceOnly.length} reference(s) remain online-only; ${stagedKeys.length} authorized media file(s) were stored locally.`);
+    } catch (error) {
+      await Promise.all(stagedKeys.map((key) => deleteRecording(key).catch(() => undefined)));
+      setStatus(error instanceof Error ? error.message : "The reviewed offline pack could not be saved; staged media was cleaned up.");
+    } finally { setMediaPackSaving(false); }
   };
 
   const clearArchivedMetadata = () => {
@@ -951,6 +1055,15 @@ export default function SongLibraryPage() {
     setBookmarkSectionId(song.sections[0]?.id ?? "");
     setTransposePreview(state.appliedTranspositions[song.id] ?? 0);
     updateState(recordSongPractice(state, song.id, song.variations[0]?.id));
+  };
+
+  const savePartLanes = (partLanes: SongArrangementPart[]) => {
+    if (!selectedSong || !permissions.canEditSongs) return;
+    const savedSong = { ...selectedSong, partLanes };
+    const songs = state.songs.some((song) => song.id === selectedSong.id)
+      ? state.songs.map((song) => song.id === selectedSong.id ? savedSong : song)
+      : [...state.songs, savedSong];
+    if (updateState({ ...state, songs }, `Saved part lanes for ${selectedSong.title}`)) setStatus("Part-level arrangement saved with section alignment.");
   };
 
   const selectFocusSong = (songId: string) => {
@@ -1004,11 +1117,22 @@ export default function SongLibraryPage() {
     setVideoTitle(""); setVideoUrl(""); setVideoSectionId(""); setStatus("Video reference saved as local metadata; no media was downloaded.");
   };
 
-  const attachLocalVideo = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const attachLocalVideo = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!selectedSong || !file || !permissions.canArrange) return;
-    updateState(addVideoReference(state, { songId: selectedSong.id, sectionId: videoSectionId || undefined, title: videoTitle.trim() || file.name, source: "local-reference", localFileName: file.name, localMimeType: file.type, localSizeBytes: file.size }), "Attached a local technique clip reference");
-    setVideoTitle(""); setVideoSectionId(""); event.target.value = ""; setStatus("Local video reference saved. The file stays on this device/browser.");
+    event.target.value = "";
+    if (!file.type.startsWith("video/") || file.size > 50 * 1024 * 1024) { setStatus("Choose a video file no larger than 50 MB to store as a local technique clip."); return; }
+    const next = addVideoReference(state, { songId: selectedSong.id, sectionId: videoSectionId || undefined, title: videoTitle.trim() || file.name, source: "local-reference", localFileName: file.name.slice(0, 160), localMimeType: file.type, localSizeBytes: file.size });
+    const reference = next.videoReferences[0];
+    const storageKey = `video-reference:${reference.id}`;
+    try {
+      await saveRecording(storageKey, file);
+      if (!updateState(next, "Attached a local technique clip reference")) { await deleteRecording(storageKey); return; }
+      setVideoTitle(""); setVideoSectionId(""); setStatus("Local video saved in browser storage. It remains on this device until you explicitly export it.");
+    } catch (error) {
+      await deleteRecording(storageKey).catch(() => undefined);
+      setStatus(error instanceof Error ? `The video could not be saved locally: ${error.message}` : "The video could not be saved locally.");
+    }
   };
 
   const schedulePractice = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -1020,6 +1144,11 @@ export default function SongLibraryPage() {
     notificationOptIn = typeof Notification !== "undefined" && Notification.permission === "granted";
     updateState(scheduleLocalItem(state, { kind: scheduleKind, resourceId, dueAt: new Date(scheduleAt).toISOString(), note: scheduleNote.trim() || undefined, notificationOptIn }), "Scheduled a local practice reminder", "schedule");
     setScheduleAt(""); setScheduleNote(""); setStatus(notificationOptIn ? "Local reminder scheduled with browser notification permission." : "Local reminder scheduled; browser notifications remain off.");
+  };
+  const saveImportedCalendarEvents = (incoming: LibraryCareEvent[]) => {
+    if (incoming.length === 0) return;
+    const care = normalizeLibraryCare(state.libraryCare);
+    updateState({ ...state, libraryCare: normalizeLibraryCare({ ...care, events: [...incoming, ...care.events].slice(0, 200) }) }, "Imported local calendar events");
   };
 
   const toggleArchiveSelected = () => {
@@ -1200,16 +1329,16 @@ export default function SongLibraryPage() {
   const saveComment = (event: React.FormEvent<HTMLFormElement>) => { event.preventDefault(); if (!selectedSong || !commentDraft.trim() || viewerMode || !permissions.canComment) return; updateState(addCollaboratorComment(state, { songId: selectedSong.id, sectionId: annotationDraft.sectionId || undefined, threadId: commentEventId || undefined, body: commentDraft.trim(), authorId: "local-player", role: state.preferences.localRole })); setCommentDraft(""); };
   const createSetlist = (event: React.FormEvent<HTMLFormElement>) => { event.preventDefault(); if (!permissions.canManageSetlists) return; const sourceQueue = selectedQueue; const entries = (sourceQueue?.songIds ?? (selectedSong ? [selectedSong.id] : [])).map((songId) => { const song = allSongs.find((item) => item.id === songId); const variation = song?.variations[0]; return { songId, variationId: variation?.id, capo: variation?.capo ?? 0, tuningId: variation?.tuningId ?? "standard", changeNotes: setlistChangeNotes.trim() || undefined }; }); if (!entries.length) return; const now = new Date().toISOString(); const setlist = { id: `setlist-${crypto.randomUUID()}`, name: setlistName.trim() || "Live set", targetDurationMinutes: Math.max(5, Number(setlistDuration) || 45), entries, transitionBreakSeconds: Math.max(0, Math.min(600, Number(setlistBreakSeconds) || 30)), createdAt: now, updatedAt: now }; updateState({ ...state, setlists: [setlist, ...state.setlists] }, `Created setlist: ${setlist.name}`); setStatus(`Setlist ready · ${entries.length} songs · ${setlist.targetDurationMinutes} min target.`); };
   const launchSetlist = (setlist: SongLibraryState["setlists"][number]) => { const first = setlist.entries[0]; const song = allSongs.find((item) => item.id === first?.songId); if (!first || !song) return; const resolved = resolveSetlistSongVersion(song, first); setConcertSetlistId(setlist.id); window.location.href = `/songs?songId=${encodeURIComponent(song.id)}&variationId=${encodeURIComponent(first.variationId ?? song.variations[0]?.id ?? "")}&tempo=${resolved.tempo}&capo=${resolved.capo}&tuning=${encodeURIComponent(resolved.tuningId)}&simplify=${resolved.simplifiedFallback ? "1" : "0"}&setlistId=${encodeURIComponent(setlist.id)}`; };
-  const exportPreset = () => {
+  const exportPreset = async () => {
     if (!selectedSong) return;
-    const report = reviewSongPresetRoundTrip(selectedSong, presetFormat, licensedMusicXml);
+    const report = await reviewSongPresetRoundTrip(selectedSong, presetFormat, licensedMusicXml);
     setPresetRoundTrip({ songId: selectedSong.id, format: presetFormat, licensed: licensedMusicXml, report });
     setStatus(report.allowed ? report.faithful ? "Export review passed for the supported fields. Check the listed metadata omissions before downloading." : "Export prepared with round-trip differences. Review them before downloading." : report.warnings[0] ?? "Export is not available.");
   };
-  const downloadReviewedPreset = () => {
+  const downloadReviewedPreset = async () => {
     if (!selectedSong) return;
     const matchesCurrent = presetRoundTrip?.songId === selectedSong.id && presetRoundTrip.format === presetFormat && presetRoundTrip.licensed === licensedMusicXml;
-    if (!matchesCurrent) { exportPreset(); setStatus("Review refreshed for the current song and format. Check it before downloading."); return; }
+    if (!matchesCurrent) { await exportPreset(); setStatus("Review refreshed for the current song and format. Check it before downloading."); return; }
     const report = presetRoundTrip.report;
     if (!report.allowed || !report.text) { setStatus(report.warnings[0] ?? "Export is not available."); return; }
     const extension = presetFormat === "musicxml" ? "musicxml" : presetFormat === "chordpro" ? "pro" : "txt";
@@ -1218,7 +1347,25 @@ export default function SongLibraryPage() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setStatus(`${presetFormat} preset exported after review.`);
   };
-  const importPreset = (event: React.ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; if (!file || (presetFormat === "musicxml" && !licensedMusicXml)) { setStatus("MusicXML import requires confirming that you have a license for the file."); return; } void file.text().then((text) => { if (presetFormat === "musicxml") { const title = text.match(/<work-title>([^<]+)/i)?.[1] ?? file.name.replace(/\.musicxml?$/i, ""); const artist = text.match(/<creator[^>]*>([^<]+)/i)?.[1] ?? "Licensed source"; return { title, artist, sections: [{ id: `xml-${crypto.randomUUID()}`, title: "Imported score", blocks: [{ type: "annotation" as const, text: "MusicXML metadata imported; verify the licensed score before sharing." }] }], source: "Licensed MusicXML", license: "Licensed-only import confirmed by user" }; } return parseSongPreset(text, presetFormat, `${presetFormat} preset`); }).then((parsed) => { const song = createManualSong({ title: parsed.title, artist: parsed.artist, key: "C", timeSignature: "4/4", bpm: 90, chords: parsed.sections.flatMap((section) => section.blocks.flatMap((block) => block.chords ?? [])), lyrics: parsed.sections.flatMap((section) => section.blocks.flatMap((block) => block.text ?? "")).join("\n") }); updateState({ ...state, songs: [...state.songs, { ...song, source: parsed.source, license: parsed.license, sections: parsed.sections }] }); setStatus("Preset imported as a local song."); }).catch(() => setStatus("That preset could not be imported.")); event.target.value = ""; };
+  const importPreset = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file || (presetFormat === "musicxml" && !licensedMusicXml)) { setStatus("MusicXML import requires confirming that you have a license for the file."); return; }
+    if (file.size > 5 * 1024 * 1024) { setStatus("Preset files must be 5 MB or smaller."); event.target.value = ""; return; }
+    void file.text().then(async (text) => {
+      if (presetFormat === "musicxml") {
+        const parser = await import("../../lib/songLibraryMusicXML");
+        return parser.parseSongMusicXML(text, "Licensed MusicXML import");
+      }
+      return { ...parseSongPreset(text, presetFormat, presetFormat + " preset"), composition: undefined, rights: undefined };
+    }).then((parsed) => {
+      const composition = parsed.composition;
+      const rights = parsed.rights;
+      const song = createManualSong({ title: parsed.title, artist: parsed.artist, key: composition?.key ?? "C", timeSignature: composition?.timeSignature ?? "4/4", bpm: composition?.bpm ?? 90, chords: parsed.sections.flatMap((section) => section.blocks.flatMap((block) => block.chords ?? [])), lyrics: parsed.sections.flatMap((section) => section.blocks.flatMap((block) => block.text ?? "")).join("\n") });
+      const imported = { ...song, ...parsed, id: song.id, origin: "imported" as const, importedAt: new Date().toISOString(), rights: rights ?? { status: "user-provided" as const, evidence: "Imported text preset; verify rights before sharing." } };
+      updateState({ ...state, songs: [...state.songs, imported] }); setStatus("Preset imported locally with score measures and supported metadata.");
+    }).catch((error) => setStatus(error instanceof Error ? error.message : "That preset could not be imported."));
+    event.target.value = "";
+  };
 
   const buildManualSongDraft = () => {
     const song = createManualSong({ title: manualTitle, artist: manualArtist, key: manualKey, timeSignature: manualMeter, bpm: Math.max(40, Math.min(240, Number(manualBpm) || 90)), chords: manualChords.split(/[,\s]+/).map((chord) => chord.trim()).filter(Boolean), lyrics: manualLyrics });
@@ -1558,6 +1705,8 @@ export default function SongLibraryPage() {
           <div className="detail-kicker">{selectedSong.origin === "imported" ? "Saved source link" : selectedSong.license}</div>
           <h2>{selectedSong.title}</h2>
           <p className="muted">{selectedSong.artist} · {selectedSong.source}</p>
+          <div className="song-detail-section"><button className="text-button" type="button" aria-expanded={liveChordFollowOpen} onClick={() => setLiveChordFollowOpen((open) => !open)}>{liveChordFollowOpen ? "Close live chord follow" : "Try live chord follow"}</button>{liveChordFollowOpen && <SongLibraryChordFollow key={selectedSong.id} chords={songChords(selectedSong)} />}</div>
+          <div className="song-detail-section lyric-language-tools"><span className="label">Multilingual and transliterated lyric sheets</span><p className="muted">{selectedLyricSheet?.languageCode ? "Language: " + selectedLyricSheet.languageCode : "Language not specified"}{selectedLyricSheet?.transliteration ? " · transliteration" : ""} · section structure stays linked to the song map.</p><div className="chip-row"><button className="btn" type="button" onClick={() => { setLyricEditorNew(true); setLyricEditorOpen(true); }} disabled={(selectedSong.lyricSheets?.length ?? 0) >= 4}>Add translation</button><button className="text-button" type="button" onClick={() => { setLyricEditorNew(false); setLyricEditorOpen(true); }}>Edit selected sheet</button></div>{lyricEditorOpen && <SongLibraryLyricSheets song={selectedSong} sheet={lyricEditorNew ? undefined : selectedLyricSheet} createNew={lyricEditorNew} onClose={() => setLyricEditorOpen(false)} onSave={(sheet) => { const oldSheets = selectedSong.lyricSheets ?? []; const exists = oldSheets.some((item) => item.id === sheet.id); const sheets = exists ? oldSheets.map((item) => item.id === sheet.id ? sheet : item) : [...oldSheets, sheet]; if (sheets.length > 4) { setStatus("A song can have at most four lyric sheets."); return; } const updatedSong = { ...selectedSong, lyricSheets: sheets, ...(sheet.kind === "original" ? { sections: sheet.sections } : {}) }; updateState({ ...state, songs: [...state.songs.filter((item) => item.id !== selectedSong.id), updatedSong] }, "Saved a section-linked lyric sheet"); setSelectedLyricSheetId(sheet.id); setLyricEditorOpen(false); setStatus("Lyric sheet saved locally with stable section links."); }} />}</div>
           <p className="muted">Origin: {selectedSong.origin ?? "bundled"} · License: {selectedSong.license || "not specified"} · Rights: {selectedSong.rights?.status ?? "not specified"}{selectedSong.rights?.evidence ? ` · ${selectedSong.rights.evidence}` : ""}</p>
           <label>Recommendation feedback<select value={careBySongId.get(selectedSong.id)?.recommendationFeedback ?? ""} onChange={(event) => { const value = event.target.value as "" | "more" | "too-easy" | "not-relevant"; updateState(updateSongCare(state, selectedSong.id, { recommendationFeedback: value || undefined }, "Updated recommendation feedback"), "Updated recommendation feedback", "practice"); }}><option value="">No feedback</option><option value="more">Recommend this song more</option><option value="too-easy">Too easy</option><option value="not-relevant">Not relevant</option></select></label>
           <div className="song-detail-meta"><span>{selectedSong.key}</span><span>{selectedSong.timeSignature}</span><span>{selectedSong.difficulty}</span><span>{selectedSong.bpm} BPM</span><span>{isArchivedSong(selectedSong) ? "Archived" : "Active"}</span></div>
@@ -1567,6 +1716,7 @@ export default function SongLibraryPage() {
           <div className="song-detail-section song-map-card"><span className="label">Song map · navigate by form</span><div className="chip-row" aria-label="Song map">{selectedMap.map((node) => <button className="chip" type="button" key={node.sectionId} onClick={() => document.getElementById(`library-section-${node.sectionId}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}>{node.order + 1}. {node.label} · {node.kind}</button>)}</div><div className="two-inputs"><label>Practice focus<select value={practiceSection?.id ?? ""} onChange={(event) => setPracticeSectionId(event.target.value)}>{selectedSong.sections.map((section) => <option key={section.id} value={section.id}>{section.title}</option>)}</select></label><label className="lyric-sheet-selector">Lyric sheet<select value={selectedLyricSheet?.id ?? ""} onChange={(event) => setSelectedLyricSheetId(event.target.value)} aria-label="Lyric sheet selector">{selectedSong.lyricSheets?.map((sheet) => <option key={sheet.id} value={sheet.id}>{sheet.name}{sheet.rangeLabel ? ` · ${sheet.rangeLabel}` : ""}</option>) ?? <option value="">Original</option>}</select></label></div><p className="muted">Sections are labeled as intro, verse, chorus, bridge, solo, or ending from stored metadata. No source content is inferred or copied.</p></div>
           {practiceSection && <SongScoreFollower song={selectedSong} sectionId={practiceSection.id} variationId={selectedVariation?.id} tempo={practiceVariation?.bpm ?? selectedSong.bpm} transpose={state.appliedTranspositions[selectedSong.id] ?? 0} leftHanded={selectedDisplay.orientation === "left"} autoScrollDefault={state.preferences.stage.autoScroll} returnTo={`/song-library?view=browse&songId=${encodeURIComponent(selectedSong.id)}&variationId=${encodeURIComponent(selectedVariation?.id ?? "")}&sectionId=${encodeURIComponent(practiceSection.id)}`} />}
           <div className="variation-picker"><span className="label">Arrangements for this song · source and practice history stay grouped</span>{selectedSong.variations.map((variation) => { const shown = state.preferences.simplifyMode ? simplifyVariation(variation) : variation; return <div className={`variation-card ${variation.id === selectedVariation?.id ? "active" : ""}`} key={variation.id}><button type="button" onClick={() => setSelectedVariationId(variation.id)}><strong>{shown.name}</strong><span>{shown.arrangementKind ?? "original"} · {techniqueLabels[shown.technique]} · {shown.instrument ?? "guitar"} · {shown.tuningLabel ?? shown.tuningId} · capo {shown.capo} · {shown.key} · {shown.timeSignature} · {shown.bpm} BPM</span><small>{shown.pattern}</small></button><button className="variation-preview" type="button" onClick={() => previewVariation(shown)}>▶ Preview pattern</button>{state.collections.filter((collection) => collection.songIds.includes(selectedSong.id)).map((collection) => <button className="variation-default" key={collection.id} type="button" onClick={() => setDefaultVariation(collection.id, variation.id)} disabled={!permissions.canArrange}>{collection.defaultVariationId === variation.id ? `Default for ${collection.name}` : `Set default for ${collection.name}`}</button>)}</div>; })}</div>
+          <div className="song-detail-section arrangement-practice-tools"><span className="label">Arrangement practice tools</span><p className="muted">Optional focused tools; their heavier code and any media are loaded only when opened.</p><div className="chip-row"><button className="btn" type="button" aria-expanded={earTrainingOpen} onClick={() => setEarTrainingOpen((open) => !open)}>{earTrainingOpen ? "Hide ear training" : "Practice chord ear training"}</button><button className="btn" type="button" aria-expanded={voicingPathOpen} onClick={() => setVoicingPathOpen((open) => !open)}>{voicingPathOpen ? "Hide voicing path" : "Plan low-movement voicings"}</button><button className="btn" type="button" aria-expanded={partLanesOpen} onClick={() => setPartLanesOpen((open) => !open)}>{partLanesOpen ? "Hide part lanes" : "Edit arrangement parts"}</button><button className="btn" type="button" aria-expanded={rehearsalClockOpen} onClick={() => setRehearsalClockOpen((open) => !open)}>{rehearsalClockOpen ? "Hide shared clock" : "Shared rehearsal clock"}</button></div>{earTrainingOpen && <SongLibraryEarTraining key={selectedSong.id} song={selectedSong} />}{voicingPathOpen && <SongLibraryVoicingPath key={selectedSong.id + ":" + voicingMode} song={selectedSong} mode={voicingMode} profile={state.preferences.playabilityProfile} />}{partLanesOpen && <SongLibraryPartLanes key={selectedSong.id} song={selectedSong} defaultInstrument={selectedVariation?.instrument ?? "guitar"} editable={permissions.canEditSongs && !Boolean(state.libraryCare?.songs.find((item) => item.songId === selectedSong.id)?.locked)} onSave={savePartLanes} />}{rehearsalClockOpen && selectedVariation && <SongLibraryRehearsalClock key={selectedSong.id} songTitle={selectedSong.title} bpm={practiceVariation?.bpm ?? selectedSong.bpm} meter={selectedVariation.timeSignature || selectedSong.timeSignature} />}</div>
           <div className="song-detail-section"><span className="label">Confidence · separate from mastery</span><p className="muted">Mastery measures remembered material; confidence is your editable readiness signal.</p><label>Whole-song confidence <input type="range" min="0" max="100" step="5" value={selectedProgress?.confidence ?? 0} onChange={(event) => updateConfidence(undefined, Number(event.target.value))} /></label><strong>{selectedProgress?.confidence ?? 0}% confidence</strong></div>
           <section className="song-detail-section practice-shortcuts"><span className="label">Practice setup shortcuts</span><p className="muted">Save this song’s variation, tempo, section, transpose, display, simplification, and metronome choices for one-tap reuse.</p><form className="inline-form" onSubmit={savePracticeShortcut}><input aria-label="Practice shortcut name" value={practicePresetName} onChange={(event) => setPracticePresetName(event.target.value)} placeholder="Name this setup (e.g. Slow verse)" maxLength={80} required /><label><input type="checkbox" checked={presetMetronome} onChange={(event) => setPresetMetronome(event.target.checked)} /> Metronome on</label><button className="btn" type="submit" disabled={!permissions.canArrange}>Save setup</button></form>{state.practicePresets.filter((shortcut) => shortcut.songId === selectedSong.id).map((shortcut) => { const returnTo = `/song-library?view=browse&songId=${encodeURIComponent(selectedSong.id)}&variationId=${encodeURIComponent(shortcut.variationId ?? "")}&sectionId=${encodeURIComponent(shortcut.sectionId ?? "")}`; const href = `/songs?songId=${encodeURIComponent(selectedSong.id)}&variationId=${encodeURIComponent(shortcut.variationId ?? "")}&sectionId=${encodeURIComponent(shortcut.sectionId ?? "")}&tempo=${shortcut.tempoBpm}&transpose=${shortcut.transpose}&largePrint=${shortcut.largePrint ? "1" : "0"}&simplify=${shortcut.simplifyMode ? "1" : "0"}&metronome=${shortcut.metronome ? "1" : "0"}&displayChords=${shortcut.display.chords ? "1" : "0"}&displayLyrics=${shortcut.display.lyrics ? "1" : "0"}&displayTab=${shortcut.display.tab ? "1" : "0"}&returnTo=${encodeURIComponent(returnTo)}`; return <div className="practice-shortcut-row" key={shortcut.id}><span><strong>{shortcut.name}</strong><small>{shortcut.tempoBpm} BPM · {selectedSong.sections.find((section) => section.id === shortcut.sectionId)?.title ?? "whole song"} · transpose {shortcut.transpose > 0 ? "+" : ""}{shortcut.transpose}</small></span><button className="text-button" type="button" onClick={() => applyPracticeShortcut(shortcut)}>Apply</button><Link className="text-button" href={href} onClick={() => { const practiced = recordSongPractice(state, selectedSong.id, shortcut.variationId); updateState(saveQueueResumePoint(practiced, { queueId: queueId === "All" ? "direct" : queueId, songId: selectedSong.id, variationId: shortcut.variationId, sectionId: shortcut.sectionId, tempoBpm: shortcut.tempoBpm }), "Started saved practice setup", "practice"); }}>Practice now</Link><button className="text-button" type="button" aria-label={`Delete practice setup ${shortcut.name}`} onClick={() => updateState({ ...state, practicePresets: state.practicePresets.filter((item) => item.id !== shortcut.id) }, `Deleted practice setup “${shortcut.name}”`)}>Delete</button></div>; })}{!state.practicePresets.some((shortcut) => shortcut.songId === selectedSong.id) && <p className="muted">No saved setup yet.</p>}</section>
           <div className="song-detail-actions"><Link className="btn primary" href={`/songs?songId=${encodeURIComponent(selectedSong.id)}&variationId=${encodeURIComponent(selectedVariation?.id ?? "")}&tempo=${practiceVariation?.bpm ?? ""}&loopSection=${encodeURIComponent(adaptiveOverride?.sectionId ?? "")}&instrument=${encodeURIComponent(selectedVariation?.instrument ?? "guitar")}&tuning=${encodeURIComponent(selectedVariation?.tuningId ?? "standard")}&transpose=${state.appliedTranspositions[selectedSong.id] ?? 0}&largePrint=${state.preferences.largePrint ? "1" : "0"}&handsFree=${state.preferences.handsFree ? "1" : "0"}&simplify=${practiceVariation && practiceVariation.id !== selectedVariation?.id ? "1" : "0"}`} onClick={() => { const practiced = recordSongPractice(state, selectedSong.id, practiceVariation?.id); const queue = state.practiceQueues.find((item) => item.id === queueId); updateState(queue ? saveQueueResumePoint(practiced, { queueId: queue.id, songId: selectedSong.id, variationId: practiceVariation?.id }) : practiced, "Opened Song Coach", "practice"); }}>Open Song Coach</Link><button className="btn" type="button" onClick={toggleSongFavorite} aria-pressed={state.favorites.includes(selectedSong.id)}>{state.favorites.includes(selectedSong.id) ? "★ Favorited" : "☆ Favorite"}</button><button className="btn" type="button" onClick={addQueue} disabled={!permissions.canArrange}>Add to queue</button><button className="btn" type="button" onClick={toggleArchiveSelected}>{isArchivedSong(selectedSong) ? "Unarchive song" : "Archive song"}</button>{state.collections.map((collection) => { const saved = collection.songIds.includes(selectedSong.id); return <button className="btn" key={collection.id} type="button" onClick={() => saved ? removeFromLibrary(collection.id) : addToLibrary(collection.id)} disabled={!permissions.canEditSongs}>{saved ? `Remove from ${collection.name}` : `Save to ${collection.name}`}</button>; })}</div>
@@ -1616,6 +1766,7 @@ export default function SongLibraryPage() {
       </section>}
 
       <section className="song-library-bottom-grid" data-song-view-group="practice manage">
+        <div className="library-management-card"><span className="label">Calendar interoperability</span><h2>Move rehearsals between apps</h2><p className="muted">Export or import standard .ics events. This is a local file exchange, not a live calendar-account connection.</p><button className="btn" type="button" aria-expanded={calendarToolsOpen} onClick={() => setCalendarToolsOpen((open) => !open)}>{calendarToolsOpen ? "Hide calendar tools" : "Open calendar tools"}</button>{calendarToolsOpen && <SongLibraryCalendarTools events={careForFilters.events} onImport={saveImportedCalendarEvents} onClose={() => setCalendarToolsOpen(false)} />}</div>
         <div className="library-management-card"><span className="label">Practice paths</span><h2>Start with a named goal</h2><p className="muted">Each path keeps stages, eligible songs, and progress local to this device.</p><div className="path-template-grid">{PRACTICE_PATH_TEMPLATES.map((template) => <button className="path-template" type="button" key={template.id} onClick={() => createPath(template.id)} disabled={!permissions.canArrange}><strong>{template.name}</strong><small>{template.description}</small></button>)}</div>{state.practicePaths.map((path) => <div className="path-row" key={path.id}><span><strong>{path.name}</strong><small>{path.stages.filter((stage) => stage.completedSongIds.length >= stage.eligibleSongIds.length && stage.eligibleSongIds.length > 0).length}/{path.stages.length} stages · {path.stages.reduce((sum, stage) => sum + stage.eligibleSongIds.length, 0)} eligible songs</small></span><button className="text-button" type="button" onClick={() => startPathQueue(path)} disabled={!permissions.canArrange}>Start queue</button></div>)}</div>
         <form className="library-management-card" onSubmit={schedulePractice}><span className="label">Local calendar</span><h2>Schedule practice</h2><p className="muted">Reminders are stored locally. The browser Notification API is opt-in and never sends data to a server.</p><div className="two-inputs"><select aria-label="Schedule item type" value={scheduleKind} onChange={(event) => setScheduleKind(event.target.value as "song" | "queue")}><option value="song">Selected song</option><option value="queue">Selected queue</option></select><input aria-label="Due time" type="datetime-local" value={scheduleAt} onChange={(event) => setScheduleAt(event.target.value)} required /></div><input aria-label="Reminder note" value={scheduleNote} onChange={(event) => setScheduleNote(event.target.value)} placeholder="Reminder note (optional)" /><button className="btn primary" type="submit" disabled={!permissions.canSchedule || (scheduleKind === "song" ? !selectedSong : !selectedQueue)}>Schedule locally</button>{state.scheduledItems.slice(0, 5).map((item) => <p className="schedule-row" key={item.id}>{formatDate(new Date(item.dueAt), { dateStyle: "short", timeStyle: "short" })} · {item.kind} · {item.notificationOptIn ? "notifications on" : "notifications off"}</p>)}</form>
         <div className="library-management-card"><span className="label">Local collaboration role</span><h2>Capabilities on this device</h2><select aria-label="Local collaboration role" value={state.preferences.localRole} onChange={(event) => updateState(setLibraryPreference(state, { localRole: event.target.value as SongLibraryState["preferences"]["localRole"] }), "Changed local collaboration role")}><option value="owner">Owner</option><option value="editor">Editor</option><option value="viewer">Viewer</option><option value="commenter">Commenter</option><option value="arranger">Arranger</option><option value="setlist-manager">Setlist manager</option></select><p className="muted">{permissions.canEditSongs ? "Can edit song data" : "Song data editing disabled"} · {permissions.canComment ? "Can comment" : "Commenting disabled"} · {permissions.canManageSetlists ? "Can manage setlists" : "Setlist management disabled"}</p><p className="muted">{pendingSyncSummary(state)}</p><Link className="text-button" href="/song-library/conflicts">Review offline conflict queue</Link></div>
@@ -1647,7 +1798,7 @@ export default function SongLibraryPage() {
         </form>
         <div className="library-management-card">
           <div className="card-heading"><div><span className="label">Offline lead sheet</span><h2>Export or import a preset</h2></div><button className="btn" type="button" onClick={() => window.print()}>Print lead sheet</button></div>
-          <p className="muted">Review a local round-trip before exporting. ChordPro and plain-text tab work offline; MusicXML is limited to a licensed chord-harmony skeleton.</p>
+          <p className="muted">Review a local round-trip before exporting. MusicXML exchanges licensed, uncompressed score-partwise files (notes, measures, harmony, meter, tuning, and capo); .mxl archives are not supported. App-only lyric/section metadata uses a MusicXML miscellaneous-field extension.</p>
           <div className="two-inputs"><select aria-label="Preset format" value={presetFormat} onChange={(event) => { setPresetFormat(event.target.value as typeof presetFormat); setPresetRoundTrip(null); }}><option value="chordpro">ChordPro</option><option value="plain-tab">Plain-text tab</option><option value="musicxml">MusicXML (licensed only)</option></select><label className="checkbox-label"><input type="checkbox" checked={licensedMusicXml} onChange={(event) => { setLicensedMusicXml(event.target.checked); setPresetRoundTrip(null); }} /> I have rights for MusicXML</label></div>
           <div className="preset-actions"><button className="btn" type="button" onClick={exportPreset} disabled={!selectedSong}>Review export</button><button className="btn primary" type="button" onClick={downloadReviewedPreset} disabled={!selectedSong || presetRoundTrip?.songId !== selectedSong.id || presetRoundTrip.format !== presetFormat || presetRoundTrip.licensed !== licensedMusicXml || !presetRoundTrip.report.allowed}>Download reviewed preset</button><label className="btn">Import preset<input type="file" accept={presetFormat === "musicxml" ? ".musicxml,.xml" : ".txt,.pro,.chopro"} hidden onChange={importPreset} /></label></div>
           {presetRoundTrip?.songId === selectedSong?.id && presetRoundTrip.format === presetFormat && presetRoundTrip.licensed === licensedMusicXml && <div className="export-roundtrip-review" role="status" aria-live="polite"><strong>{presetRoundTrip.report.allowed ? presetRoundTrip.report.faithful ? "Supported content passed round-trip checks" : "Review round-trip differences" : "Export blocked"}</strong>{presetRoundTrip.report.checks.map((item) => <span key={item}>✓ {item}</span>)}{presetRoundTrip.report.warnings.map((item) => <span key={item}>⚠ {item}</span>)}{presetRoundTrip.report.text && <details><summary>Preview exported text</summary><pre>{presetRoundTrip.report.text}</pre></details>}</div>}
@@ -1772,9 +1923,11 @@ export default function SongLibraryPage() {
         <div className="library-management-card feature-card v7-panel"><span className="label">Simplify for tonight</span><h2>Create a reversible emergency override</h2><p className="muted">This creates a named concert override plus a source snapshot. The source arrangement and setlist stay unchanged.</p><button className="btn primary" type="button" onClick={simplifyTonight} disabled={!selectedSong || !permissions.canManageSetlists}>Simplify selected song for tonight</button>{activeOverrides.map((override) => <div className="v7-override" key={override.id}><strong>{override.name}</strong><small>{override.variation.bpm} BPM · capo {override.variation.capo} · {override.variation.tuningId}</small><button className="text-button" type="button" onClick={() => { updateState(removeConcertOverride(state, override.id), `Removed concert override: ${override.name}`); setStatus("Concert override removed; source arrangement remains available."); }}>Remove / restore source</button></div>)}</div>
       </section>
       <section className="song-library-feature-grid print-tools" data-song-view-group="setlists">
-        <div className="library-management-card feature-card"><span className="label">Rehearsal exports</span><h2>Print the run or carry an offline pack</h2><p className="muted">Text exports and versioned JSON packs are built locally. Packs include eligible song sheets, arrangement metadata, and source-link metadata; unverified imported content stays source-only. Audio/video files are never embedded. For lyric sheets, review per-song rights before downloading; this is a metadata check, not legal advice.</p><div className="two-inputs"><select aria-label="Export format" value={exportFormat} onChange={(event) => { setExportFormat(event.target.value as typeof exportFormat); setSetlistExportReview(null); }}><option value="setlist">Printable setlist</option><option value="lyrics">Lyric sheet</option><option value="changeover">Changeover checklist</option></select><button className="btn" type="button" onClick={() => window.print()}>Print current page</button></div>{state.setlists.filter((setlist) => !setlist.archivedAt).map((setlist) => <p className="export-row" key={setlist.id}><strong>{setlist.name}</strong><span><button className="text-button" type="button" onClick={() => exportSetlist(setlist)}><LocalizedCopy id="export" />{" "}{exportFormat}</button> <button className="text-button" type="button" onClick={() => exportOfflinePack(setlist)}>Download offline pack</button></span></p>)}
+        {offlinePackReview && <SongLibraryPortabilityReview pack={offlinePackReview} />}
+        <div className="library-management-card feature-card"><span className="label">Rehearsal exports</span><h2>Print the run or carry an offline pack</h2><p className="muted">JSON packs include eligible song sheets and source-link metadata; unverified content stays source-only. A separate, explicit media ZIP can include selected local recordings, backing tracks, and technique videos after rights confirmation. For lyric sheets, review per-song rights before downloading; this is a metadata check, not legal advice.</p><div className="two-inputs"><select aria-label="Export format" value={exportFormat} onChange={(event) => { setExportFormat(event.target.value as typeof exportFormat); setSetlistExportReview(null); }}><option value="setlist">Printable setlist</option><option value="lyrics">Lyric sheet</option><option value="changeover">Changeover checklist</option></select><button className="btn" type="button" onClick={() => window.print()}>Print current page</button></div>{state.setlists.filter((setlist) => !setlist.archivedAt).map((setlist) => <p className="export-row" key={setlist.id}><strong>{setlist.name}</strong><span><button className="text-button" type="button" onClick={() => exportSetlist(setlist)}><LocalizedCopy id="export" />{" "}{exportFormat}</button> <button className="text-button" type="button" onClick={() => exportOfflinePack(setlist)}>Download JSON pack</button> <button className="text-button" type="button" onClick={() => openMediaPackExport(setlist)}>Include selected media…</button></span></p>)}
+          {offlineMediaPack && <div className="media-pack-export-review" aria-label="Media pack export review"><h3>Build media ZIP · {offlineMediaPack.setlist.name}</h3><button className="text-button" type="button" onClick={() => setOfflineMediaPack(null)}>Close media selection</button><SongLibraryMediaPackTools pack={offlineMediaPack} candidates={offlineMediaCandidates} loadAsset={loadRecording} onExport={(blob, fileName, mediaCount, totalBytes) => { downloadBlob(blob, fileName); setStatus(`Exported ${fileName} · ${mediaCount} local media file(s) · ${(totalBytes / (1024 * 1024)).toFixed(1)} MB.`); }} /></div>}
           {setlistExportReview && <div className="export-rights-review" role="region" aria-label="Lyric export rights review"><strong>Rights review · {state.setlists.find((item) => item.id === setlistExportReview.setlistId)?.name}</strong><p className="muted">Only songs marked cleared by current rights metadata will include lyrics/chords/tab. Other songs remain listed with their source URL and an omission note.</p>{setlistExportReview.items.map((item) => <div key={item.songId}><span><b>{item.title}</b> · {item.artist} · {item.allowed ? "Content may be included" : "Content will be omitted"}</span><small>{item.reason}{item.sourceUrl ? ` · ${item.sourceUrl}` : ""}</small></div>)}<div className="chip-row"><button className="btn primary" type="button" onClick={confirmReviewedSetlistExport}>Export reviewed lyric sheet</button><button className="text-button" type="button" onClick={() => setSetlistExportReview(null)}>Cancel</button></div></div>}
-          <label className="btn">Import offline rehearsal pack<input type="file" accept="application/json,.json" hidden onChange={(event) => void importOfflinePack(event)} /></label>{offlinePackReview && <div className="import-review-panel" aria-live="polite"><h3>Review {offlinePackReview.library ? `library · ${offlinePackReview.library.name}` : offlinePackReview.setlist.name}</h3>{offlinePackReview.library && state.collections.some((collection) => collection.name.trim().toLocaleLowerCase() === offlinePackReview.library?.name.trim().toLocaleLowerCase()) && <p className="muted">A library with this name already exists. The reviewed import will create a clearly named offline copy rather than merge collection membership.</p>}<p>{offlinePackReview.setlist.entries.length} ordered entries · target {offlinePackReview.setlist.targetDurationMinutes} min · {offlinePackReview.setlist.transitionBreakSeconds ?? 30}s default changeover. Repeated songs and per-entry capo, tuning, and performance notes are retained.</p><p>{offlinePackReview.songs.length} song sheets · {offlinePackReview.sourceOnly.length} source-only links · {offlinePackReview.songs.reduce((sum, song) => sum + song.sections.length, 0)} sections · {offlinePackReview.songs.reduce((sum, song) => sum + songChords(song).length, 0)} chord symbols.</p><p>Possible duplicates: {offlinePackConflicts.length} sheets. Rights: {offlinePackReview.songs.filter((song) => song.rights?.status === "public-domain" || /public[ -]domain/i.test(song.license)).length} public-domain-marked, {offlinePackReview.songs.filter((song) => song.rights?.status === "user-provided").length} user-provided, {offlinePackReview.songs.filter((song) => song.rights?.status === "unknown").length + offlinePackReview.sourceOnly.filter((source) => source.rights?.status === "unknown").length} unknown. Unknown source rights remain links; media is not included.</p>{offlinePackConflicts.map(({ incoming, existing, fields }) => { const choice = offlinePackChoices[incoming.id] ?? { action: "keep-existing" as const, fields: {} }; return <article className="offline-import-conflict" key={incoming.id}><h4>{incoming.title} · {incoming.artist}</h4><p className="muted">Matches existing record “{existing.title}” · {fields.length ? `${fields.length} field(s) differ` : "No arrangement fields differ"}.</p><label>Resolve this match<select value={choice.action} onChange={(event) => updateOfflinePackAction(incoming.id, event.target.value as OfflinePackConflictChoice["action"])}><option value="keep-existing">Keep existing record for this setlist</option><option value="merge-fields">Create a new record using selected fields</option><option value="import-separately">Import as a separate song</option></select></label>{choice.action === "merge-fields" && fields.map((field) => <label className="offline-import-field" key={field}><span>{field}</span><small>Existing: {JSON.stringify(existing[field] ?? null).slice(0, 180)}</small><small>Incoming: {JSON.stringify(incoming[field] ?? null).slice(0, 180)}</small><select aria-label={`Use ${field} from`} value={choice.fields[field] ?? "existing"} onChange={(event) => updateOfflinePackField(incoming.id, field, event.target.value as "existing" | "incoming")}><option value="existing">Keep existing {field}</option><option value="incoming">Use incoming {field}</option></select></label>)}</article>; })}<div className="chip-row"><button className="btn primary" type="button" onClick={() => confirmOfflinePackImport(offlinePackReview)}>Import reviewed pack</button><button className="btn" type="button" onClick={() => { setOfflinePackReview(null); setOfflinePackChoices({}); }}>Cancel</button></div></div>}<p className="muted">Offline packs restore authorized/local sheets and setlist structure. External links still need connectivity and any previously attached media must be copied separately by the device.</p></div>
+          <label className="btn">Import offline rehearsal pack<input type="file" accept="application/json,.json,application/zip,.zip" hidden onChange={(event) => void importOfflinePack(event)} /></label>{offlinePackReview && <div className="import-review-panel" aria-live="polite"><h3>Review {offlinePackReview.library ? `library · ${offlinePackReview.library.name}` : offlinePackReview.setlist.name}</h3>{offlinePackReview.library && state.collections.some((collection) => collection.name.trim().toLocaleLowerCase() === offlinePackReview.library?.name.trim().toLocaleLowerCase()) && <p className="muted">A library with this name already exists. The reviewed import will create a clearly named offline copy rather than merge collection membership.</p>}<p>{offlinePackReview.setlist.entries.length} ordered entries · target {offlinePackReview.setlist.targetDurationMinutes} min · {offlinePackReview.setlist.transitionBreakSeconds ?? 30}s default changeover. Repeated songs and per-entry capo, tuning, and performance notes are retained.</p><p>{offlinePackReview.songs.length} song sheets · {offlinePackReview.sourceOnly.length} source-only links · {offlinePackReview.songs.reduce((sum, song) => sum + song.sections.length, 0)} sections · {offlinePackReview.songs.reduce((sum, song) => sum + songChords(song).length, 0)} chord symbols.</p>{offlinePackMedia.length > 0 && <p><strong>{offlinePackMedia.length} selected media file(s) · {(offlinePackMedia.reduce((sum, asset) => sum + asset.blob.size, 0) / (1024 * 1024)).toFixed(1)} MB.</strong> Files passed CRC and SHA-256 validation and will be relinked to new local IDs after review.</p>}<p>Possible duplicates: {offlinePackConflicts.length} sheets. Rights: {offlinePackReview.songs.filter((song) => song.rights?.status === "public-domain" || /public[ -]domain/i.test(song.license)).length} public-domain-marked, {offlinePackReview.songs.filter((song) => song.rights?.status === "user-provided").length} user-provided, {offlinePackReview.songs.filter((song) => song.rights?.status === "unknown").length + offlinePackReview.sourceOnly.filter((source) => source.rights?.status === "unknown").length} unknown. Unknown source rights remain links; media is included only in a validated ZIP.</p>{offlinePackConflicts.map(({ incoming, existing, fields }) => { const choice = offlinePackChoices[incoming.id] ?? { action: "keep-existing" as const, fields: {} }; return <article className="offline-import-conflict" key={incoming.id}><h4>{incoming.title} · {incoming.artist}</h4><p className="muted">Matches existing record “{existing.title}” · {fields.length ? `${fields.length} field(s) differ` : "No arrangement fields differ"}.</p><label>Resolve this match<select value={choice.action} onChange={(event) => updateOfflinePackAction(incoming.id, event.target.value as OfflinePackConflictChoice["action"])}><option value="keep-existing">Keep existing record for this setlist</option><option value="merge-fields">Create a new record using selected fields</option><option value="import-separately">Import as a separate song</option></select></label>{choice.action === "merge-fields" && fields.map((field) => <label className="offline-import-field" key={field}><span>{field}</span><small>Existing: {JSON.stringify(existing[field] ?? null).slice(0, 180)}</small><small>Incoming: {JSON.stringify(incoming[field] ?? null).slice(0, 180)}</small><select aria-label={`Use ${field} from`} value={choice.fields[field] ?? "existing"} onChange={(event) => updateOfflinePackField(incoming.id, field, event.target.value as "existing" | "incoming")}><option value="existing">Keep existing {field}</option><option value="incoming">Use incoming {field}</option></select></label>)}</article>; })}<div className="chip-row"><button className="btn primary" type="button" disabled={mediaPackSaving} onClick={() => void confirmOfflinePackImport(offlinePackReview)}>{mediaPackSaving ? "Saving reviewed pack…" : "Import reviewed pack"}</button><button className="btn" type="button" disabled={mediaPackSaving} onClick={() => { setOfflinePackReview(null); setOfflinePackMedia([]); setOfflinePackChoices({}); }}>Cancel</button></div></div>}<p className="muted">JSON packs contain sheets and metadata only. ZIP media is opt-in and remains local after import; the app never fetches linked media automatically.</p></div>
       </section>
       {restorePreview&&<section className="library-management-card backup-restore-preview" aria-label="Backup restore conflict preview"><span className="label">Restore preview · {restorePreview.integrity==="verified"?"integrity verified":"legacy, no checksum"}</span><h2>Review before merging</h2><p>New songs: {restorePreview.newSongs} · exact matches: {restorePreview.exactSongMatches} · same-ID conflicts: {restorePreview.conflictingIds.length} · title/artist matches with different IDs: {restorePreview.titleArtistMatches.length}.</p>{restorePreview.conflictingIds.length>0&&<p><strong>Same-ID conflicts:</strong> {restorePreview.conflictingIds.slice(0,12).join(", ")}. Your current version will be kept.</p>}{restorePreview.titleArtistMatches.length>0&&<p><strong>Possible duplicate songs:</strong> {restorePreview.titleArtistMatches.slice(0,12).join(", ")}. Existing title/artist records take priority.</p>}<p>Restore merges non-conflicting records. Current device preferences and matching records are retained. This does not replace or delete your current library.</p><button className="btn primary" type="button" onClick={confirmBackupRestore}>Merge backup safely</button><button className="btn" type="button" onClick={()=>setRestorePreview(null)}>Cancel restore</button></section>}
       {restorePreview && <div className="library-management-card backup-restore-preview" aria-label="Backup portability review"><span className="label">Portability checks</span><p>Backup version {restorePreview.sourceVersion ?? "unknown"}{restorePreview.sourceVersion !== undefined && restorePreview.sourceVersion < 9 ? " · will be migrated" : ""} · {restorePreview.audioMetadataCount} local audio reference(s) · {restorePreview.localVideoReferenceCount} local video reference(s).</p>{(restorePreview.audioMetadataCount > 0 || restorePreview.localVideoReferenceCount > 0) && <p>These media files are device-local and are not embedded in the backup; they will need to be relinked or reattached on this device.</p>}{restorePreview.unsupportedFields.length > 0 && <p><strong>Unrecognized fields:</strong> {restorePreview.unsupportedFields.join(" · ")}. Review before continuing; this app may not understand every custom field.</p>}{restorePreview.unsupportedFields.length === 0 && <p>No unknown library or preference fields were found in the backup.</p>}</div>}

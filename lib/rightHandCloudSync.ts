@@ -3,6 +3,7 @@ import type { RightHandBackup } from "./rightHandBackup";
 import { createRevisionSyncClient, type RevisionSyncClient } from "./songSyncClient";
 import { RIGHT_HAND_CLOUD_STATE_SCHEMA, rightHandServerLibraryID, validateRightHandCloudSyncConfig, isRightHandCloudConflict, type RightHandCloudState, type RightHandCloudSyncConfig } from "./rightHandCloudSyncValidation";
 export { RIGHT_HAND_CLOUD_STATE_SCHEMA, rightHandServerLibraryID, validateRightHandCloudSyncConfig, isRightHandCloudConflict };
+export { RIGHT_HAND_CLOUD_LOCATION_KEY, readRightHandCloudLocation, validateRightHandCloudLocation, writeRightHandCloudLocation } from "./rightHandCloudSyncValidation";
 export type { RightHandCloudEnvelope, RightHandCloudState, RightHandCloudSyncConfig } from "./rightHandCloudSyncValidation";
 
 export async function encryptRightHandCloudBackup(backup: RightHandBackup, passphrase: string): Promise<RightHandCloudState> {

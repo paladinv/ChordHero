@@ -8,6 +8,7 @@ import { estimateTrainerTransitionMovement, normalizeTrainerCustomGrooves, type 
 import styles from "./TrainerFurtherPractice.module.css";
 
 const HAND_SPAN_KEY = "chord-hero.trainer.hand-span.v1";
+const STRETCH_KEY = "chord-hero.trainer.stretch-tolerance.v1";
 const GROOVES_KEY = "chord-hero.trainer.custom-grooves.v1";
 const STRING_MIDI = [40, 45, 50, 55, 59, 64];
 const TUNINGS: Record<string, number[]> = {
@@ -19,6 +20,8 @@ const TUNINGS: Record<string, number[]> = {
 const DEFAULT_STEPS: TrainerGrooveStep[] = Array.from({ length: 8 }, (_, index) => ({ direction: index % 2 ? "up" : "down", accent: index === 0 || index === 4 }));
 type Setup = { tuning?: unknown; capo?: unknown; bpm?: unknown };
 type Transition = { from: Chord; to: Chord; index: number };
+type StretchTolerance = "guarded" | "balanced" | "flexible";
+const STRETCH_LIMIT: Record<StretchTolerance, number> = { guarded: 2, balanced: 4, flexible: 6 };
 
 function boundedBpm(value: unknown) {
   const bpm = Number(value);
@@ -42,6 +45,7 @@ export default function TrainerFurtherPractice({ route, setup }: { route: Chord[
   const capo = Math.max(0, Math.min(12, Number(trainerSetup.capo) || 0));
   const bpm = boundedBpm(trainerSetup.bpm);
   const [handSpan, setHandSpan] = useState(19);
+  const [stretchTolerance, setStretchTolerance] = useState<StretchTolerance>("balanced");
   const [grooves, setGrooves] = useState<TrainerCustomGroove[]>([]);
   const [grooveName, setGrooveName] = useState("");
   const [selectedGroove, setSelectedGroove] = useState("");
@@ -58,7 +62,9 @@ export default function TrainerFurtherPractice({ route, setup }: { route: Chord[
   useEffect(() => {
     try {
       const span = Number(localStorage.getItem(HAND_SPAN_KEY));
-      if ([15, 19, 23].includes(span)) setHandSpan(span);
+      if (Number.isFinite(span) && span >= 12 && span <= 24) setHandSpan(Math.round(span * 2) / 2);
+      const savedTolerance = localStorage.getItem(STRETCH_KEY);
+      if (savedTolerance === "guarded" || savedTolerance === "balanced" || savedTolerance === "flexible") setStretchTolerance(savedTolerance);
       const savedGrooves = localStorage.getItem(GROOVES_KEY) || "[]";
       if (savedGrooves.length > 50_000) throw new Error("Local groove data is larger than the supported limit.");
       setGrooves(normalizeTrainerCustomGrooves(JSON.parse(savedGrooves)));
@@ -97,9 +103,11 @@ export default function TrainerFurtherPractice({ route, setup }: { route: Chord[
     return matches.map((entry) => {
       const move = estimateTrainerTransitionMovement(transition.from, entry.chord).estimatedCost;
       const fit = scoreVoicing(entry, handSpan, 25.5, "medium", undefined, tuningOffsets, capo);
-      return { entry, move, fit, value: fit.score - move * 2 };
+      const comfortGap = Math.max(0, fit.span - STRETCH_LIMIT[stretchTolerance]);
+      const comfortPenalty = comfortGap * (stretchTolerance === "guarded" ? 14 : stretchTolerance === "balanced" ? 8 : 3);
+      return { entry, move, fit, comfortGap, value: fit.score - move * 2 - comfortPenalty };
     }).sort((left, right) => right.value - left.value).slice(0, 3);
-  }, [capo, handSpan, transition, tuningOffsets]);
+  }, [capo, handSpan, stretchTolerance, transition, tuningOffsets]);
   const activeGroove = grooves.find((item) => item.id === selectedGroove) ?? grooves[0];
 
   const persistGrooves = (next: TrainerCustomGroove[]) => {
@@ -221,8 +229,12 @@ export default function TrainerFurtherPractice({ route, setup }: { route: Chord[
           <div><ChordDiagram chord={transition.from} /><strong>{transition.from.name}</strong></div><span aria-hidden="true">→</span><div><ChordDiagram chord={transition.to} /><strong>{transition.to.name}</strong></div>
           <p><strong>Shape estimate:</strong> {movement.changedStrings} strings change, {movement.heldFrettedStrings} fretted contacts stay, {movement.fretTravel} total fret steps, {movement.fingerReassignments} finger labels reassigned. This compares stored diagrams only; it does not measure your hand or actual effort.</p>
         </div>}
-        <label>Comfortable hand span<select value={handSpan} onChange={(event) => { const value = Number(event.target.value); setHandSpan(value); try { localStorage.setItem(HAND_SPAN_KEY, String(value)); } catch { setMessage("This visit uses the selected span, but it could not be saved locally."); } }}><option value={15}>Compact · 15 cm</option><option value={19}>Typical · 19 cm</option><option value={23}>Wide · 23 cm</option></select></label>
-        {tuningOffsets ? alternatives.length ? <div className={styles.voicings}><p>Same-name library voicings, ranked by a rough hand-span fit and movement from the previous shape:</p>{alternatives.map(({ entry, move, fit }) => <article key={entry.id}><ChordDiagram chord={entry.chord} /><strong>{entry.position}</strong><small>{move} estimated movement points · {fit.score}/100 fit estimate</small></article>)}</div> : <p>No exact same-name alternative voicings are in the current library for this route shape.</p> : <p>Alternative fit ranking is paused for custom tuning; no standard-tuning assumption is applied.</p>}
+        <div className={styles.comfortPreferences}>
+          <label>Comfortable hand span · <output>{handSpan.toFixed(1)} cm</output><input type="range" min="12" max="24" step="0.5" value={handSpan} onChange={(event) => { const value = Number(event.target.value); setHandSpan(value); try { localStorage.setItem(HAND_SPAN_KEY, String(value)); } catch { setMessage("This visit uses the selected span, but it could not be saved locally."); } }} /></label>
+          <label>Stretch comfort<select value={stretchTolerance} onChange={(event) => { const value = event.target.value as StretchTolerance; setStretchTolerance(value); try { localStorage.setItem(STRETCH_KEY, value); } catch { setMessage("This visit uses the selected stretch preference, but it could not be saved locally."); } }}><option value="guarded">Prefer compact shapes</option><option value="balanced">Balanced stretch</option><option value="flexible">Stretch shapes are okay</option></select></label>
+          <small>These are personal ranking preferences, not a measurement of your anatomy or a medical limit. You can still choose any shape.</small>
+        </div>
+        {tuningOffsets ? alternatives.length ? <div className={styles.voicings}><p>Same-name voicings ranked using your hand-span preference, stretch comfort, and movement from the previous shape:</p>{alternatives.map(({ entry, move, fit, comfortGap }) => <article key={entry.id}><ChordDiagram chord={entry.chord} /><strong>{entry.position}</strong><small>{move} estimated movement points · {fit.score}/100 fit estimate · {comfortGap ? `${comfortGap} fret(s) beyond your stretch preference` : "within your stretch preference"}</small></article>)}</div> : <p>No exact same-name alternative voicings are in the current library for this route shape.</p> : <p>Alternative fit ranking is paused for custom tuning; no standard-tuning assumption is applied.</p>}
       </> : <p>Add at least two chords to the current route to see adjacent transition estimates.</p>}
     </section>
 

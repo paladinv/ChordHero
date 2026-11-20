@@ -55,6 +55,9 @@ struct TodayWorkspaceView: View {
 
 struct SongsWorkspaceView: View {
     let content: AppContent
+    @AppStorage("chordHero.pendingLaunch") private var pendingLaunch = ""
+    @State private var openLibraryShortcut = false
+    @State private var openCoachShortcut = false
 
     var body: some View {
         ScrollView {
@@ -67,6 +70,16 @@ struct SongsWorkspaceView: View {
                     WorkspaceLinkRow(title: "Song Coach", detail: "Practice chord changes in context", symbol: "play.rectangle")
                 }
             }
+        }
+        .navigationDestination(isPresented: $openLibraryShortcut) { SongLibraryView(content: content) }
+        .navigationDestination(isPresented: $openCoachShortcut) { SongCoachView(content: content) }
+        .onAppear {
+            switch pendingLaunch {
+            case "library": openLibraryShortcut = true
+            case "coach": openCoachShortcut = true
+            default: break
+            }
+            if !pendingLaunch.isEmpty { pendingLaunch = "" }
         }
         .studioScreenBackground()
         .navigationTitle("Songs")

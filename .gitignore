@@ -8,3 +8,5 @@ dist
 .vercel
 .DS_Store
 .test-artifacts/chord-build-check/
+/server/sync-store.json
+/server/sync-store.json.media/

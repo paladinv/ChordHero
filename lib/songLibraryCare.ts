@@ -1,7 +1,7 @@
 import type { LibrarySong, SongLibraryState } from "./songLibrary";
 
 export type SongCare = { songId: string; fields: Record<string, string>; tags: string[]; locked: boolean; vocalLow?: number; vocalHigh?: number; privateNote: string; sharedNote: string; updatedAt: string; recommendationFeedback?: "more" | "too-easy" | "not-relevant" };
-export type LibraryCareEvent = { id: string; kind: "rehearsal" | "gig"; date: string; title: string; note?: string };
+export type LibraryCareEvent = { id: string; kind: "rehearsal" | "gig"; date: string; title: string; note?: string; externalUid?: string };
 export type LibraryHealthAcknowledgement = { songId: string; issue: string; note: string; acknowledgedAt: string };
 export type LibraryCare = { songs: SongCare[]; attendance: { id: string; date: string; name: string; present: boolean }[]; changes: { id: string; songId: string; date: string; summary: string }[]; events: LibraryCareEvent[]; healthAcknowledgements: LibraryHealthAcknowledgement[] };
 export const emptyLibraryCare = (): LibraryCare => ({ songs: [], attendance: [], changes: [], events: [], healthAcknowledgements: [] });
@@ -12,7 +12,7 @@ export function normalizeLibraryCare(value: unknown): LibraryCare {
     songs: (Array.isArray(raw.songs) ? raw.songs : []).filter(Boolean).slice(0, 500).map(s => ({ songId: text(s.songId, 160), fields: Object.fromEntries(Object.entries(s.fields ?? {}).slice(0, 20).map(([k,v]) => [k.slice(0, 60), text(v, 240)])), tags: [...new Set((Array.isArray(s.tags) ? s.tags : []).map((tag: unknown) => text(tag, 40).trim()).filter(Boolean))].slice(0, 20), locked: s.locked === true, vocalLow: Number.isFinite(s.vocalLow) ? s.vocalLow : undefined, vocalHigh: Number.isFinite(s.vocalHigh) ? s.vocalHigh : undefined, privateNote: text(s.privateNote), sharedNote: text(s.sharedNote), updatedAt: text(s.updatedAt, 40), recommendationFeedback: ["more", "too-easy", "not-relevant"].includes(s.recommendationFeedback ?? "") ? s.recommendationFeedback : undefined })),
     attendance: (Array.isArray(raw.attendance) ? raw.attendance : []).filter(Boolean).slice(0, 500).map(a => ({ id: text(a.id, 100), date: text(a.date, 40), name: text(a.name, 100), present: a.present === true })),
     changes: (Array.isArray(raw.changes) ? raw.changes : []).filter(Boolean).slice(0, 300).map(c => ({ id: text(c.id,100), songId: text(c.songId,160), date: text(c.date,40), summary: text(c.summary,400) })),
-    events: (Array.isArray(raw.events) ? raw.events : []).filter(Boolean).slice(0, 200).flatMap(event => ["rehearsal", "gig"].includes(event.kind) && !Number.isNaN(Date.parse(event.date)) ? [{ id: text(event.id,100), kind: event.kind as LibraryCareEvent["kind"], date: text(event.date,40), title: text(event.title,160), note: text(event.note,240) }] : []),
+    events: (Array.isArray(raw.events) ? raw.events : []).filter(Boolean).slice(0, 200).flatMap(event => ["rehearsal", "gig"].includes(event.kind) && !Number.isNaN(Date.parse(event.date)) ? [{ id: text(event.id,100), kind: event.kind as LibraryCareEvent["kind"], date: text(event.date,40), title: text(event.title,160), note: text(event.note,240), externalUid: text(event.externalUid,200) || undefined }] : []),
     healthAcknowledgements: (Array.isArray(raw.healthAcknowledgements) ? raw.healthAcknowledgements : []).filter(Boolean).slice(0, 500).map(item => ({ songId: text(item.songId,160), issue: text(item.issue,240), note: text(item.note,240), acknowledgedAt: text(item.acknowledgedAt,40) })),
   };
 }
@@ -172,7 +172,7 @@ export function mergeDuplicateSongs(state: SongLibraryState, keep: LibrarySong, 
 export function inspectBackup(input: unknown): string[] {
   if (!input || typeof input !== "object") return ["Backup must be an object."];
   const b = input as Partial<SongLibraryState>; const issues: string[] = [];
-  if (!Number.isInteger(b.version) || Number(b.version) < 1 || Number(b.version) > 15) issues.push("Unsupported backup version.");
+  if (!Number.isInteger(b.version) || Number(b.version) < 1 || Number(b.version) > 16) issues.push("Unsupported backup version.");
   if (!Array.isArray(b.songs) || !Array.isArray(b.collections)) return [...issues, "Missing songs or collections."];
   const ids = new Set(b.songs.map(s => s.id)); if (ids.size !== b.songs.length) issues.push("Duplicate song IDs.");
   if (b.songs.some(s => !s.id || !s.title || !Array.isArray(s.sections) || !Array.isArray(s.variations))) issues.push("Incomplete song records.");

@@ -1,0 +1,42 @@
+{
+  "format": "chord-hero-rehearsal-pack",
+  "version": 1,
+  "createdAt": "2026-11-17T12:00:00.000Z",
+  "setlist": {
+    "id": "advanced-portability-set",
+    "name": "Advanced portability",
+    "targetDurationMinutes": 20,
+    "transitionBreakSeconds": 30,
+    "createdAt": "2026-11-17T12:00:00.000Z",
+    "updatedAt": "2026-11-17T12:00:00.000Z",
+    "entries": [{ "songId": "portability-song", "variationId": "portability-easy", "capo": 2 }]
+  },
+  "songs": [{
+    "id": "portability-song",
+    "title": "Portability Song",
+    "artist": "Traditional",
+    "source": "Test fixture",
+    "license": "Public domain",
+    "rights": { "status": "public-domain", "evidence": "Shared fixture" },
+    "difficulty": "beginner",
+    "bpm": 72,
+    "key": "G",
+    "timeSignature": "3/4",
+    "tags": ["test"],
+    "sections": [{ "id": "verse", "title": "Verse", "kind": "verse", "blocks": [{ "type": "lyrics", "text": "A test line" }, { "type": "chords", "chords": ["G", "C"] }] }],
+    "variations": [{ "id": "portability-easy", "name": "Easy", "technique": "strumming", "key": "G", "timeSignature": "3/4", "bpm": 72, "tuningId": "standard", "capo": 0, "pattern": "D - D - D -", "feel": "Even" }],
+    "songMap": [{ "sectionId": "verse", "label": "Verse", "kind": "verse", "order": 0 }],
+    "lyricSheets": [{ "id": "verse-es", "name": "Spanish", "kind": "sing-along", "languageCode": "es", "transliteration": false, "sections": [{ "id": "verse", "title": "Verso", "blocks": [{ "type": "lyrics", "text": "Una línea de prueba" }] }] }],
+    "composition": {
+      "version": 1,
+      "key": "G",
+      "bpm": 72,
+      "timeSignature": "3/4",
+      "subdivision": 4,
+      "tracks": [{ "id": "guitar", "name": "Guitar", "instrument": "guitar", "tuning": [40, 45, 50, 55, 59, 64], "tuningLabel": "Standard", "capo": 0 }],
+      "sections": [{ "id": "verse", "title": "Verse", "kind": "verse", "repeats": 1, "measuresByTrack": { "guitar": [{ "id": "bar-1", "beats": 3, "events": [{ "id": "note-1", "kind": "note", "midiPitches": [67], "startBeat": 0, "durationBeats": 1 }] }] } }]
+    }
+  }],
+  "sourceOnly": [],
+  "includesMedia": false
+}

@@ -7,8 +7,21 @@ import {
   applyArrangementBatch,
   normalizeArrangement,
   normalizeMeter,
+  moveArrangementSection,
   serializeArrangement,
 } from "../../lib/chordChartArrangement.ts";
+
+test("moves whole arrangement sections and preserves their occurrence data", () => {
+  const sections = [
+    { id: "verse", title: "Verse", occurrences: [{ chord: "C", beats: 2 }] },
+    { id: "chorus", title: "Chorus", occurrences: [{ chord: "G", beats: 4 }] },
+    { id: "bridge", title: "Bridge", occurrences: [{ chord: "Am", beats: 3 }] },
+  ];
+  const moved = moveArrangementSection(sections, 0, 2);
+  assert.deepEqual(moved.map((section) => section.id), ["chorus", "bridge", "verse"]);
+  assert.deepEqual(moved[2], sections[0]);
+  assert.deepEqual(moveArrangementSection(sections, 9, 0), sections);
+});
 
 test("applies bounded batch edits to selected occurrences without touching other sections", () => {
   const source = { songId: "song", songTitle: "Song", key: "C", sections: [

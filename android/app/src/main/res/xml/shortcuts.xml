@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="song_library"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutShortLabel="Song library"
+        android:shortcutLongLabel="Open Song Library">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.codingmonkey.chordhero"
+            android:targetClass="com.codingmonkey.chordhero.app.MainActivity"
+            android:data="chordhero://song-library?target=library" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="song_coach"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutShortLabel="Song Coach"
+        android:shortcutLongLabel="Open Song Coach">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.codingmonkey.chordhero"
+            android:targetClass="com.codingmonkey.chordhero.app.MainActivity"
+            android:data="chordhero://song-library?target=coach" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="chord_library"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutShortLabel="Chord library"
+        android:shortcutLongLabel="Open Chord Library">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.codingmonkey.chordhero"
+            android:targetClass="com.codingmonkey.chordhero.app.MainActivity"
+            android:data="chordhero://song-library?target=chords" />
+    </shortcut>
+</shortcuts>

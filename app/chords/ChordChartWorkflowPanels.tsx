@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { beatsPerBar, type ExpandedOccurrence } from "../../lib/chordChartArrangement";
+import type { ChartPartInstrument, SavedInstrumentPart } from "../../lib/chordChartParts";
 
 /** The optional section-level material shown alongside the arrangement. */
 export type ArrangementCue = {
@@ -189,6 +190,46 @@ export function ArrangementPreview({ sequence, cues, printable = false }: Arrang
       {printable ? <div className="chord-workflow-print-artifact" data-enabled="true"><PreviewPages pages={pages} cues={cues} /></div> : <div className="chord-arrangement-screen"><PreviewPages pages={pages} cues={cues} /></div>}
     </section>
   );
+}
+
+export function ChartInstrumentPartsEditor({
+  parts, sections, instrumentLabels, tuningChoices, disabled, maxParts, onAdd, onUpdate, onRemove,
+}: {
+  parts: SavedInstrumentPart[];
+  sections: string[];
+  instrumentLabels: Record<ChartPartInstrument, string>;
+  tuningChoices: Record<ChartPartInstrument, Array<{ label: string; notes: string[] }>>;
+  disabled: boolean;
+  maxParts: number;
+  onAdd: () => void;
+  onUpdate: (id: string, patch: Partial<SavedInstrumentPart>) => void;
+  onRemove: (id: string) => void;
+}) {
+  return <section className="chart-control-group chart-instrument-parts" aria-label="Saved multi-instrument parts">
+    <div className="chart-control-heading"><div><span className="label">Arrangement parts · {parts.length}/{maxParts}</span><h2>Save instrument-specific parts</h2></div><button className="btn" type="button" disabled={disabled || parts.length >= maxParts} onClick={onAdd}>Add part</button></div>
+    <p className="muted">Each part keeps its instrument, tuning, capo, section, and chord-symbol sequence with the chart. Symbols are arrangement notes, not verified instrument voicings; use Deeper chord tools for local voicing candidates. Changes remain a draft until you save the chart.</p>
+    {parts.length ? <div className="chart-section-cue-grid">{parts.map((part) => {
+      const choices = tuningChoices[part.instrument];
+      const currentTuning = part.tuning.join(" ");
+      const hasTuningChoice = choices.some((choice) => choice.notes.join(" ") === currentTuning);
+      return <article key={part.id} className="chart-instrument-part">
+        <label>Part name<input disabled={disabled} maxLength={60} value={part.name} onChange={(event) => onUpdate(part.id, { name: event.target.value })} /></label>
+        <label>Instrument<select disabled={disabled} value={part.instrument} onChange={(event) => {
+          const nextInstrument = event.target.value as ChartPartInstrument;
+          const nextTuning = tuningChoices[nextInstrument][0]?.notes ?? part.tuning;
+          onUpdate(part.id, { instrument: nextInstrument, tuning: nextTuning.slice() });
+        }}>{(Object.keys(instrumentLabels) as ChartPartInstrument[]).map((instrument) => <option key={instrument} value={instrument}>{instrumentLabels[instrument]}</option>)}</select></label>
+        <label>Section<select disabled={disabled} value={part.section} onChange={(event) => onUpdate(part.id, { section: event.target.value })}><option value="">Whole arrangement</option>{part.section && !sections.includes(part.section) ? <option value={part.section}>{part.section} · retained</option> : null}{sections.map((section) => <option key={section} value={section}>{section}</option>)}</select></label>
+        <label>Tuning, low to high<select disabled={disabled} value={hasTuningChoice ? currentTuning : "custom"} onChange={(event) => {
+          const choice = choices.find((candidate) => candidate.notes.join(" ") === event.target.value);
+          if (choice) onUpdate(part.id, { tuning: choice.notes.slice() });
+        }}>{!hasTuningChoice ? <option value="custom">Custom · {currentTuning}</option> : null}{choices.map((choice) => <option key={choice.notes.join("-")} value={choice.notes.join(" ")}>{choice.label} · {choice.notes.join(" ")}</option>)}</select></label>
+        <label>Capo<input disabled={disabled} type="number" min={0} max={24} value={part.capo} onChange={(event) => onUpdate(part.id, { capo: Math.max(0, Math.min(24, Number(event.target.value) || 0)) })} /></label>
+        <label>Chord sequence<textarea disabled={disabled} maxLength={4000} value={part.chords} placeholder="e.g. G D Em C" onChange={(event) => onUpdate(part.id, { chords: event.target.value })} /></label>
+        <button className="btn ghost" type="button" disabled={disabled} onClick={() => onRemove(part.id)}>Remove {part.name || "part"}</button>
+      </article>;
+    })}</div> : <p className="muted">No saved instrument parts yet. Add a part to capture a separate progression, tuning, and capo for another band role or instrument.</p>}
+  </section>;
 }
 
 type DialogAction = { label: string; onClick: () => void; variant?: "primary" | "danger" | "ghost" };

@@ -34,14 +34,14 @@ const legacyCollection = {
   updatedAt: "2026-08-09T17:00:00.000Z",
 };
 
-for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]) {
+for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]) {
   const migrated = migrateSongLibraryState({
     version,
     songs: [legacySong],
     collections: [legacyCollection],
     recentSongIds: Array.from({ length: 20 }, (_, index) => `song-${index}`),
   });
-  assert.equal(migrated.version, 15, `v${version} input upgrades to the current version`);
+  assert.equal(migrated.version, 16, `v${version} input upgrades to the current version`);
   assert.equal(migrated.songs[0]?.id, legacySong.id, `v${version} preserves songs`);
   assert.equal(migrated.collections[0]?.songIds[0], legacySong.id, `v${version} preserves collection membership`);
   assert.equal(migrated.recentSongIds.length, 12, `v${version} applies the current recent-song bound`);
@@ -51,15 +51,23 @@ for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]) {
   assert.equal(JSON.stringify(reloaded.collections), JSON.stringify(migrated.collections), `v${version} collections survive serialization and reload`);
 }
 
-for (const invalid of [null, {}, { schemaVersion: 7, songs: [legacySong], collections: [] }, { version: 16, songs: [legacySong], collections: [] }, { version: 8, songs: {}, collections: [] }]) {
+for (const invalid of [null, {}, { schemaVersion: 7, songs: [legacySong], collections: [] }, { version: 17, songs: [legacySong], collections: [] }, { version: 8, songs: {}, collections: [] }]) {
   const recovered = migrateSongLibraryState(invalid);
   const empty = emptySongLibraryState();
-  assert.equal(recovered.version, 15, "invalid input recovers to current empty state");
+  assert.equal(recovered.version, 16, "invalid input recovers to current empty state");
   assert.deepEqual(recovered.songs, empty.songs);
   assert.deepEqual(recovered.collections, empty.collections);
 }
 
-console.log("Song Library production migration is valid for versions v1-v15.");
+console.log("Song Library production migration is valid for versions v1-v16.");
+
+const laneSong = { ...legacySong, partLanes: [
+  { id: "lead", name: "Lead vocal", kind: "lead-vocal", instrument: "vocals", sections: [{ sectionId: "verse", content: "User-authored vocal line" }, { sectionId: "missing", content: "Must be dropped" }] },
+  { id: "invalid", name: "Invalid instrument", kind: "rhythm", instrument: "theremin", sections: [] },
+] };
+const laneMigration = migrateSongLibraryState({ version: 16, songs: [laneSong], collections: [] });
+assert.deepEqual(laneMigration.songs[0].partLanes, [{ id: "lead", name: "Lead vocal", kind: "lead-vocal", instrument: "vocals", performer: undefined, notes: undefined, sections: [{ sectionId: "verse", content: "User-authored vocal line" }] }], "part lanes migrate with valid section links and reject invalid instruments and orphan sections");
+assert.deepEqual(migrateSongLibraryState(JSON.parse(JSON.stringify(laneMigration))).songs[0].partLanes, laneMigration.songs[0].partLanes, "part-level arrangements survive local persistence round trips");
 
 assert.deepEqual(chordFunctionLabels("Am", "C"), { nashville: "6m", roman: "vi", inKey: true, explanation: "The root fits the major scale for C." });
 assert.deepEqual(chordFunctionLabels("D/F#", "G"), { nashville: "5/7", roman: "V/VII", inKey: true, explanation: "The root fits the major scale for G." });
@@ -115,7 +123,7 @@ assert.ok(priorities[0].reasons.some((reason) => reason.includes("review")));
 assert.ok(priorities[0].reasons.some((reason) => reason.includes("needing work")));
 assert.deepEqual(suggestFamiliarChordAlternatives(recallSong, ["C"]), [{ original: "F", suggestion: "C" }]);
 const preferenceMigration = migrateSongLibraryState({ ...emptySongLibraryState(), version: 10, preferences: { familiarChords: ["C", "C", " G "], dashboardCards: ["health", "resume", "health"], onboarding: { instrument: "ukulele", goal: "learn-songs", completedAt: "2026-10-21T00:00:00.000Z" } } });
-assert.equal(preferenceMigration.version, 15);
+assert.equal(preferenceMigration.version, 16);
 assert.deepEqual(preferenceMigration.preferences.familiarChords, ["C", "G"]);
 assert.deepEqual(preferenceMigration.preferences.dashboardCards, ["health", "resume"]);
 assert.equal(preferenceMigration.preferences.onboarding.instrument, "ukulele");

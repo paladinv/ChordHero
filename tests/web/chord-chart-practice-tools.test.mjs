@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { compareFretPositions, findExactPlayableShapeDuplicates, findRehearsalCheckpointIndex, mergeSelectedCardAnnotations, normalizeChartPracticeGoals, normalizeRehearsalCheckpoint, recordChartPracticeGoalOutcome, recordTempoLadderOutcome, removeDuplicateShapeIds, summarizePracticeSkillDimensions } from '../../lib/chordChartPracticeTools.ts';
+import { normalizeSpacedReviewSchedule, recordSpacedReviewOutcome, selectDueSpacedReviews } from '../../lib/chordChartSpacedReview.ts';
 
 const state = { bpm: 80, cleanStreak: 0, cleanTarget: 2, step: 5, minimum: 40, maximum: 100 };
 assert.deepEqual(recordTempoLadderOutcome(state, true), { ...state, cleanStreak: 1 });
@@ -74,5 +75,19 @@ const goal = { targetBpm: 100, cleanChanges: 2, requiredCleanChanges: 3, updated
 assert.equal(recordChartPracticeGoalOutcome(goal, true, 99, 'test').cleanChanges, 2);
 assert.equal(recordChartPracticeGoalOutcome(goal, true, 100, 'test').cleanChanges, 3);
 assert.equal(recordChartPracticeGoalOutcome(goal, false, 100, 'test').cleanChanges, 0);
+
+const reviewAt = '2026-01-01T00:00:00.000Z';
+let schedule = recordSpacedReviewOutcome([], { key: 'chord:c', kind: 'chord', label: 'C major' }, 'clean', reviewAt);
+assert.equal(schedule[0].intervalHours, 24);
+assert.equal(schedule[0].dueAt, '2026-01-02T00:00:00.000Z');
+schedule = recordSpacedReviewOutcome(schedule, { key: 'chord:c', kind: 'chord', label: 'C major' }, 'clean', schedule[0].dueAt);
+assert.equal(schedule[0].intervalHours, 72);
+assert.equal(schedule.length, 1, 'review outcomes update the existing schedule item');
+schedule = recordSpacedReviewOutcome(schedule, { key: 'transition:c-g', kind: 'transition', label: 'C → G' }, 'missed', reviewAt);
+assert.equal(schedule[1].intervalHours, 6);
+assert.equal(schedule[1].lapses, 1);
+assert.deepEqual(selectDueSpacedReviews(schedule, '2026-01-01T06:00:00.000Z').map((item) => item.key), ['transition:c-g']);
+assert.equal(normalizeSpacedReviewSchedule(Array.from({ length: 250 }, (_, index) => ({ ...schedule[0], key: `chord:${index}` }))).length, 240);
+assert.deepEqual(normalizeSpacedReviewSchedule([{ ...schedule[0], dueAt: 'not a date' }]), []);
 
 console.log('Chord chart practice tools: tempo ladder, duplicate shapes, fret movement, and bounded goals passed.');

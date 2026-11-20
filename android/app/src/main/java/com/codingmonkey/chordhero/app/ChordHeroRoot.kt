@@ -94,7 +94,7 @@ private fun Destination.workspace(): Destination = when (this) {
 }
 
 @Composable
-fun ChordHeroRoot(container: AppContainer) {
+fun ChordHeroRoot(container: AppContainer, shortcutTarget: String? = null) {
     var result by remember { mutableStateOf<ContentLoadResult?>(null) }
     var selectedProfile by remember { mutableStateOf<StudentProfileEntity?>(null) }
     var selectedSongForCoach by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -116,12 +116,21 @@ fun ChordHeroRoot(container: AppContainer) {
     val expanded = LocalConfiguration.current.screenWidthDp >= 840
 
     LaunchedEffect(Unit) {
-        val savedDestination = container.settings.settings.first().destination
-        Destination.entries.firstOrNull { it.name == savedDestination }
-            ?.takeIf { it != Destination.Dashboard }
-            ?.let { backStack.add(it) }
         result = container.content.load()
         selectedProfile = container.progress.ensureSelectedProfile()
+    }
+    LaunchedEffect(shortcutTarget) {
+        val shortcutDestination = when (shortcutTarget) {
+            "library" -> Destination.SongLibrary
+            "coach" -> Destination.SongCoach
+            "chords" -> Destination.Library
+            else -> null
+        }
+        val target = shortcutDestination ?: container.settings.settings.first().destination.let { saved ->
+            Destination.entries.firstOrNull { it.name == saved }?.takeIf { it != Destination.Dashboard }
+        }
+        backStack.clear()
+        backStack.add(target ?: Destination.Dashboard)
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current

@@ -100,15 +100,15 @@ const roundTripSong = {
   ] }],
   variations: [{ id: "round-trip-variation", name: "Standard", technique: "strumming", key: "C", timeSignature: "4/4", bpm: 90, tuningId: "standard", capo: 0, pattern: "D U", feel: "steady", instrument: "guitar" }],
 };
-const chordproReview = reviewSongPresetRoundTrip(roundTripSong, "chordpro");
+const chordproReview = await reviewSongPresetRoundTrip(roundTripSong, "chordpro");
 assert.equal(chordproReview.allowed, true);
 assert.equal(chordproReview.faithful, true, "ChordPro round-trip retains title, artist, sections, chords, lyrics, and labeled tab lines");
 assert.ok(chordproReview.warnings.some((warning) => warning.includes("Key, meter")), "round-trip review explains metadata omitted by text presets");
-assert.ok(reviewSongPresetRoundTrip(roundTripSong, "plain-tab").faithful, "plain-text tab round-trip retains supported fields");
-const musicXmlReview = reviewSongPresetRoundTrip(roundTripSong, "musicxml", true);
-assert.equal(musicXmlReview.faithful, false, "MusicXML review does not claim full-score support for the chord skeleton");
+assert.ok((await reviewSongPresetRoundTrip(roundTripSong, "plain-tab")).faithful, "plain-text tab round-trip retains supported fields");
+const musicXmlReview = await reviewSongPresetRoundTrip(roundTripSong, "musicxml", true);
+assert.equal(musicXmlReview.faithful, true, "MusicXML round-trips the supported score and section fields");
 assert.ok(musicXmlReview.text.includes("Round Trip &amp; Test") && musicXmlReview.text.includes("Writer &lt;Example&gt;"), "MusicXML metadata is XML-escaped");
-const rightsBlocked = reviewSongPresetRoundTrip({ ...roundTripSong, origin: "imported", rights: { status: "unknown" } }, "chordpro");
+const rightsBlocked = await reviewSongPresetRoundTrip({ ...roundTripSong, origin: "imported", rights: { status: "unknown" } }, "chordpro");
 assert.equal(rightsBlocked.allowed, false, "unverified imported content cannot be exported as a preset");
 const tabMismatch = auditSongArrangement({ ...roundTripSong, variations: [{ ...roundTripSong.variations[0], tuningId: "drop-d", tuningLabel: "Drop D" }] });
 assert.ok(tabMismatch.some((issue) => issue.includes("do not match")), "arrangement audit flags labeled tab strings that conflict with the selected tuning");

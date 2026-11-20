@@ -28,6 +28,20 @@ final class ContentAndRulesTests: XCTestCase {
         XCTAssertEqual(pack.setlist.entries[2].songId, "link-only-song")
     }
 
+    func testAdvancedSharedPackDecodesPortableCoreAndIdentifiesOptionalExtensions() throws {
+        var repositoryRoot = URL(fileURLWithPath: #filePath)
+        for _ in 0..<4 { repositoryRoot.deleteLastPathComponent() }
+        let fixture = repositoryRoot.appendingPathComponent("shared/content/v1/song-library-advanced-portability.json")
+        let pack = try JSONDecoder().decode(OfflineRehearsalPack.self, from: Data(contentsOf: fixture))
+        XCTAssertEqual(pack.songs.first?.title, "Portability Song")
+        XCTAssertEqual(pack.songs.first?.key, "G")
+        XCTAssertEqual(pack.songs.first?.chords, ["G", "C"])
+        XCTAssertEqual(pack.setlist.entries.first?.variationId, "portability-easy")
+        let reencoded = String(decoding: try JSONEncoder().encode(pack), as: UTF8.self)
+        XCTAssertFalse(reencoded.contains("lyricSheets"))
+        XCTAssertFalse(reencoded.contains("composition"))
+    }
+
     func testBaseFretAndTransposition() {
         XCTAssertEqual(PracticeRules.baseFret(for: ChordDefinition(name: "C", frets: [-1, 3, 2, 0, 1, 0], barre: nil, fingers: [nil, 3, 2, nil, 1, nil])), 1)
         XCTAssertEqual(PracticeRules.baseFret(for: ChordDefinition(name: "C", frets: [-1, 3, 5, 5, 5, 3], barre: BarreDefinition(fret: 3, from: 1, to: 5), fingers: [nil, 1, 3, 4, 4, 1])), 3)

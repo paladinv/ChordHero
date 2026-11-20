@@ -1,4 +1,5 @@
 export const RIGHT_HAND_CLOUD_STATE_SCHEMA = "chord-hero-right-hand-cloud-v1";
+export const RIGHT_HAND_CLOUD_LOCATION_KEY = "chord-hero:right-hand:cloud-location:v1";
 const identifier = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 export type RightHandCloudSyncConfig = {
@@ -13,6 +14,8 @@ export type RightHandCloudState = {
   schema: typeof RIGHT_HAND_CLOUD_STATE_SCHEMA;
   encryptedBackup: string;
 };
+
+export type RightHandCloudLocation = Pick<RightHandCloudSyncConfig, "serviceURL" | "libraryID" | "accountID">;
 
 export type RightHandCloudEnvelope = {
   accountId: string;
@@ -46,6 +49,26 @@ export function validateRightHandCloudSyncConfig(input: Partial<RightHandCloudSy
   const passphrase = input.passphrase ?? "";
   if (passphrase.length < 8) throw new Error("Use a cloud backup passphrase of at least 8 characters.");
   return { serviceURL: parsed.toString().replace(/\/$/, ""), libraryID, accountID, accessToken, passphrase };
+}
+
+/** Persist only the non-secret endpoint and namespace; tokens and encryption passphrases stay transient. */
+export function validateRightHandCloudLocation(input: Partial<RightHandCloudLocation>): RightHandCloudLocation {
+  const validated = validateRightHandCloudSyncConfig({ ...input, accessToken: "x".repeat(32), passphrase: "location-only-check" });
+  return { serviceURL: validated.serviceURL, libraryID: validated.libraryID, accountID: validated.accountID };
+}
+
+export function readRightHandCloudLocation(storage: Pick<Storage, "getItem">): RightHandCloudLocation | null {
+  try {
+    const value = JSON.parse(storage.getItem(RIGHT_HAND_CLOUD_LOCATION_KEY) ?? "null");
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    return validateRightHandCloudLocation(value as Partial<RightHandCloudLocation>);
+  } catch { return null; }
+}
+
+export function writeRightHandCloudLocation(storage: Pick<Storage, "setItem">, input: Partial<RightHandCloudLocation>) {
+  const location = validateRightHandCloudLocation(input);
+  storage.setItem(RIGHT_HAND_CLOUD_LOCATION_KEY, JSON.stringify(location));
+  return location;
 }
 
 export function isRightHandCloudConflict(error: unknown): error is Error & { conflict: RightHandCloudEnvelope } {

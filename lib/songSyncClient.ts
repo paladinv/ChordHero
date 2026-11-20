@@ -1,8 +1,9 @@
 import { mergeLibraryStates, type SongSyncEnvelope } from "./songSync";
 import { prepareSongLibraryForSync, type SongLibraryState } from "./songLibrary";
+import type { SharedRehearsalClock } from "./songLibraryRehearsalClock";
 
 export type RevisionSyncEnvelope<T> = { accountId: string; revision: number; updatedAt: string; state: T; permissions?: Record<string, "viewer" | "editor">; accessRole?: "owner" | "editor" | "viewer" };
-export type SongSyncPresence = { sessionId: string; accountId?: string; active: boolean; songId?: string; songTitle?: string; sectionTitle?: string; measure?: number; trackName?: string; beat?: number; selection?: string; updatedAt?: string };
+export type SongSyncPresence = { sessionId: string; accountId?: string; active: boolean; songId?: string; songTitle?: string; sectionTitle?: string; measure?: number; trackName?: string; beat?: number; selection?: string; clock?: SharedRehearsalClock; updatedAt?: string };
 export type RevisionSyncClient<T> = {
   push: (state: T, revision: number) => Promise<RevisionSyncEnvelope<T>>;
   pull: () => Promise<RevisionSyncEnvelope<T>>;

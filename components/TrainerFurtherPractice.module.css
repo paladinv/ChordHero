@@ -33,6 +33,21 @@
   max-width: 100%;
 }
 
+.comfortPreferences {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(180px, .8fr);
+  align-items: end;
+  gap: .35rem .8rem;
+  max-width: 760px;
+  padding: .6rem;
+  border: 1px solid var(--line, rgba(148, 163, 184, .28));
+  border-radius: 10px;
+}
+
+.comfortPreferences label { display: grid; justify-items: start; }
+.comfortPreferences input[type="range"] { width: min(100%, 280px); }
+.comfortPreferences > small { grid-column: 1 / -1; }
+
 .transition {
   display: grid;
   grid-template-columns: minmax(90px, 1fr) auto minmax(90px, 1fr);
@@ -141,6 +156,9 @@
 }
 
 @media (max-width: 560px) {
+  .comfortPreferences { grid-template-columns: 1fr; }
+  .comfortPreferences > small { grid-column: 1; }
+
   .grooveSteps {
     grid-template-columns: repeat(2, minmax(95px, 1fr));
   }

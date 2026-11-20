@@ -1,6 +1,6 @@
 import type { LibrarySong } from "./songLibrary";
 
-export type SongExchangeFormat = "midi" | "musicxml" | "chordpro" | "portable";
+export type SongExchangeFormat = "midi" | "musicxml" | "guitarpro" | "chordpro" | "portable";
 export type SongCompatibilityNotice = { level: "info" | "warning"; message: string };
 
 /** Explain the musical details that survive each Song Builder interchange format. */
@@ -12,6 +12,7 @@ export function songCompatibilityReport(song: LibrarySong, format: SongExchangeF
   const tracks = composition.tracks;
   const sections = composition.sections;
   const events = sections.flatMap((section) => tracks.flatMap((track) => (section.measuresByTrack[track.id] ?? []).flatMap((measure) => measure.events)));
+  const hasTempoRamps = sections.some((section) => tracks.some((track) => (section.measuresByTrack[track.id] ?? []).some((measure) => measure.tempoRamps?.length)));
   const notices: SongCompatibilityNotice[] = [];
   const warn = (message: string) => notices.push({ level: "warning", message });
 
@@ -22,13 +23,17 @@ export function songCompatibilityReport(song: LibrarySong, format: SongExchangeF
     if (sections.some((section) => section.repeats > 1 || section.linkedTo)) warn("Repeated and linked sections are expanded into the played sequence, so their editable repeat structure is not retained.");
     if (sections.some((section) => section.notes?.trim() || section.cues?.length)) warn("Section rehearsal notes and arrangement cues are not included in the MIDI file.");
     if (composition.swing || composition.humanize) warn("Swing and humanization affect exported timing and velocity, but their editable controls are not retained in MIDI.");
+    if (hasTempoRamps) warn("Smooth tempo ramps are sampled into short MIDI tempo steps; the original ramp curves remain editable in Song Builder.");
     if (tracks.some((track) => track.sound && track.sound !== "clean" || (track.reverb ?? 0) > 0)) warn("Song Builder tone presets and reverb are replaced by standard MIDI instrument programs.");
-  } else if (format === "musicxml") {
-    if (sections.some((section) => section.repeats > 1 || section.linkedTo)) warn("Repeated and linked sections are written as the expanded played sequence rather than editable Song Builder repeats.");
-    if (sections.some((section) => section.notes?.trim() || section.cues?.length)) warn("Section rehearsal notes and arrangement cues are not represented in MusicXML.");
-    if (tracks.some((track) => track.sound && track.sound !== "clean" || (track.reverb ?? 0) > 0) || sections.some((section) => section.mixByTrack || section.mixAutomation?.length)) warn("Song Builder tone presets, reverb, and mix automation are not represented in MusicXML.");
-    if (sections.some((section) => section.lyrics?.trim()) && !events.some((event) => event.lyric)) warn("Section-level lyric blocks are not syllable-timed MusicXML lyrics; align lyrics to note events before exporting to preserve them.");
-    if (composition.swing || composition.humanize) warn("Swing and humanization settings are playback controls and are not stored as editable MusicXML settings.");
+  } else if (format === "musicxml" || format === "guitarpro") {
+    const formatName = format === "guitarpro" ? "Guitar Pro" : "MusicXML";
+    if (sections.some((section) => section.repeats > 1 || section.linkedTo)) warn(`Repeated and linked sections are written as the expanded played sequence rather than editable Song Builder repeats in ${formatName}.`);
+    if (sections.some((section) => section.notes?.trim() || section.cues?.length)) warn(`Section rehearsal notes and arrangement cues are not represented in ${formatName}.`);
+    if (tracks.some((track) => track.sound && track.sound !== "clean" || (track.reverb ?? 0) > 0) || sections.some((section) => section.mixByTrack || section.mixAutomation?.length)) warn(`Song Builder tone presets, reverb, and mix automation are not represented in ${formatName}.`);
+    if (sections.some((section) => section.lyrics?.trim()) && !events.some((event) => event.lyric)) warn(`Section-level lyric blocks are not syllable-timed ${formatName} lyrics; align lyrics to note events before exporting to preserve them.`);
+    if (composition.swing || composition.humanize) warn(`Swing and humanization settings are playback controls and are not stored as editable ${formatName} settings.`);
+    if (hasTempoRamps) warn(`${formatName} receives sampled tempo directions for smooth ramps; the original editable ramp curves are not retained.`);
+    if (format === "guitarpro") notices.push({ level: "info", message: "Downloads are encoded as Guitar Pro 7+ files through MusicXML conversion." });
   } else {
     const chordTracks = tracks.filter((track) => track.instrument !== "percussion" && sections.some((section) => (section.measuresByTrack[track.id] ?? []).some((measure) => measure.events.some((event) => event.kind === "chord"))));
     const lyricTracks = tracks.filter((track) => track.instrument === "vocals" && sections.some((section) => (section.measuresByTrack[track.id] ?? []).some((measure) => measure.events.some((event) => event.lyric))));

@@ -16,7 +16,7 @@ type Props = {
   announcement: "off" | "status" | "chords";
   onHaptic: (value: boolean) => void;
   onAnnouncement: (value: "off" | "status" | "chords") => void;
-  offsetRef: { current: { offsetMs: number } };
+  offsetRef: { current: { offsetMs: number; applyCalibration?: (milliseconds: number) => void } };
   onTestClick: () => void;
 };
 
@@ -35,6 +35,11 @@ export default function TrainerMetronomeControls(props: Props) {
       }
     } catch { /* Timing is optional; retain the zero offset if storage is unavailable. */ }
     setLoaded(true);
+  }, [props.offsetRef]);
+  useEffect(() => {
+    const current = props.offsetRef.current;
+    current.applyCalibration = (value) => setOffset(OFFSETS.includes(value) ? value : 0);
+    return () => { delete current.applyCalibration; };
   }, [props.offsetRef]);
   useEffect(() => {
     if (!loaded) return;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { inspectRightHandMicrophoneSamples, measureRightHandMicrophoneSample, RIGHT_HAND_MIC_PREFLIGHT_NOISE_RMS } from "../../lib/rightHandMicrophonePreflight.ts";
-import { isRightHandCloudConflict, rightHandServerLibraryID, validateRightHandCloudSyncConfig } from "../../lib/rightHandCloudSyncValidation.ts";
+import { isRightHandCloudConflict, readRightHandCloudLocation, rightHandServerLibraryID, RIGHT_HAND_CLOUD_LOCATION_KEY, validateRightHandCloudSyncConfig, validateRightHandCloudLocation, writeRightHandCloudLocation } from "../../lib/rightHandCloudSyncValidation.ts";
 import { feedbackAttachmentFromInput, timestampedTeacherMediaURL } from "../../lib/rightHandTeacher.ts";
 
 const quiet = inspectRightHandMicrophoneSamples([0.004, -0.004, 0.004]);
@@ -23,6 +23,14 @@ assert.throws(() => validateRightHandCloudSyncConfig({ ...config, libraryID: "" 
 assert.equal(isRightHandCloudConflict(Object.assign(new Error("Revision conflict"), { conflict: { revision: 2 } })), true);
 assert.equal(isRightHandCloudConflict(new Error("Revision conflict")), false);
 assert.equal(rightHandServerLibraryID("practice-room"), "rh-practice-room");
+const locationStorage = new Map();
+const locationAdapter = { getItem: (key) => locationStorage.get(key) ?? null, setItem: (key, value) => locationStorage.set(key, value) };
+assert.deepEqual(writeRightHandCloudLocation(locationAdapter, config), { serviceURL: "https://sync.example.test/base", libraryID: "practice-room", accountID: "learner_1" });
+assert.deepEqual(readRightHandCloudLocation(locationAdapter), { serviceURL: "https://sync.example.test/base", libraryID: "practice-room", accountID: "learner_1" });
+assert.equal(locationStorage.get(RIGHT_HAND_CLOUD_LOCATION_KEY).includes("accessToken"), false, "remembered endpoint settings never contain a token");
+assert.equal(locationStorage.get(RIGHT_HAND_CLOUD_LOCATION_KEY).includes("passphrase"), false, "remembered endpoint settings never contain an encryption passphrase");
+assert.throws(() => validateRightHandCloudLocation({ serviceURL: "http://remote.example.test", libraryID: "test", accountID: "learner" }), /HTTPS/);
+assert.equal(readRightHandCloudLocation({ getItem: () => "not-json" }), null);
 assert.equal(timestampedTeacherMediaURL("https://media.example.test/lesson.mp4?clip=1", 12.5), "https://media.example.test/lesson.mp4?clip=1#t=12.5");
 assert.equal(feedbackAttachmentFromInput({ kind: "videoLink", label: "Bar 2", url: "https://media.example.test/lesson.mp4", timestampSeconds: 24, consent: "shared" })?.url, "https://media.example.test/lesson.mp4#t=24");
 console.log("Right-hand microphone preflight thresholds and cloud sync validation passed.");

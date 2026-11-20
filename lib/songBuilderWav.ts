@@ -1,6 +1,7 @@
 import type { LibrarySong, SongSetlist } from "./songLibrary";
 import { barBeatSeconds, buildSongTimeline, measureClickCount, meterParts } from "./songBuilder";
 import { createSongBuilderAudio } from "./songBuilderAudio";
+import { loadSongBuilderSoundFont } from "./songBuilderSoundfont";
 export function encodeWav(buffer: AudioBuffer) {
   const channels = buffer.numberOfChannels;
   const frames = buffer.length;
@@ -32,6 +33,7 @@ export async function renderSongWav(song: LibrarySong, trackId?: string, tempoSc
     throw new Error("WAV export supports up to ten minutes. Export a shorter arrangement.");
   const context = new OfflineAudioContext(2, Math.ceil((timeline.duration + .5) * 44100), 44100);
   const player = createSongBuilderAudio(context);
+  player.updateMaster(song.composition.master);
   const tracks = song.composition.tracks.map((track) => ({ ...track, muted: trackId ? track.id !== trackId : track.muted, solo: trackId ? track.id === trackId : track.solo }));
   player.updateMix(tracks);
   let lastMixSection = "";
@@ -51,6 +53,8 @@ export async function renderSongWav(song: LibrarySong, trackId?: string, tempoSc
       player.updateMix(mixedTracks, bar.startsAt + barBeatSeconds(bar, point.beat));
     }
   }
+  const soundfont = await loadSongBuilderSoundFont().catch(() => undefined);
+  if (soundfont) await player.loadSoundFont(soundfont.data, soundfont.revision);
   await player.prepare(timeline.events.flatMap((cue) => cue.pitches), false, [...new Set(timeline.events.map((cue) => cue.track.instrument))]);
   for (const cue of timeline.events) {
     const track = tracks.find((item) => item.id === cue.track.id)!;

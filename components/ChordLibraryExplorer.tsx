@@ -59,6 +59,7 @@ import { chordFunctionCoverage, chordLibraryCoverage, rankVoicings, scoreVoicing
 import { classifyFingerMovements, findCatalogChordMatches, provenanceConfidence, TRANSITION_LOG_KEY, validateSoundingHarmony, validateTransitionLog, type TransitionEvent } from "../lib/chordLibraryWorkflow";
 import { analyzeFingeringFeasibility, chordInversionLabel, chordInversionOptions, findNearEquivalentVoicings, inversionLabelForBass, normalizeEarEvidence, recordEarEvidence, skillEvidenceForChord, type EarEvidence } from "../lib/chordLibraryExperience";
 import { createProgressionPackExport, importProgressionPacks, type PortableProgressionPack, type UnresolvedChordReference } from "../lib/progressionPackExchange";
+import { chordChartTextDescription } from "../lib/chordAccessibility";
 import {
   addChartFeedback,
   addChartIssueReport,
@@ -90,6 +91,8 @@ const GuitarTechnique3D = dynamic(() => import("./GuitarTechnique3D"), {
 });
 const ChordLabPanel = dynamic(() => import("./ChordLabPanel"), { ssr: false, loading: () => <section className="chord-lab" aria-label="Loading chord lab">Loading focused chord tools...</section> });
 const ChordSearchFallback = dynamic(() => import("./ChordSearchFallback"), { ssr: false, loading: () => <div role="status">Loading local voicing generator...</div> });
+const ChordCatalogWorkbench = dynamic(() => import("./ChordCatalogWorkbench"), { ssr: false, loading: () => <section className="catalog-tool-card" aria-label="Loading catalog workbench">Loading local chord tools...</section> });
+const ChordMicCheck = dynamic(() => import("./ChordMicCheck"), { ssr: false, loading: () => <p role="status">Loading microphone pitch check...</p> });
 
 const RECENTS_STORAGE_KEY = "chord-hero-library-recents";
 const FAVORITES_STORAGE_KEY = "chord-hero-library-favorites";
@@ -475,6 +478,9 @@ export default function ChordLibraryExplorer() {
   const [stringMistakes, setStringMistakes] = useState<Record<string, number[]>>({});
   const [shareSearchStatus, setShareSearchStatus] = useState("");
   const [showRecoveryAlternatives, setShowRecoveryAlternatives] = useState(false);
+  const [micCheckOpen, setMicCheckOpen] = useState(false);
+  const [catalogWorkbenchOpen, setCatalogWorkbenchOpen] = useState(false);
+  const [catalogWorkbenchMounted, setCatalogWorkbenchMounted] = useState(false);
 
   const deferredLibrarySearch = useDeferredValue(librarySearch.trim().toLowerCase());
   const restorePendingRef = useRef(false);
@@ -2292,6 +2298,7 @@ export default function ChordLibraryExplorer() {
                   <div className="library-primary-diagram">
                     {sightReadingMode ? <div className="library-chart-hidden" role="status">Chart hidden until you answer in sight-reading mode.</div> : <ChordDiagram chord={selectedLibraryEntry.chord} orientation={displaySettings.handedness} highContrast={displaySettings.highContrast} largeChart={displaySettings.largeCharts} simplifiedChart={displaySettings.simplifiedCharts} selectedContact={selectedChartContact} contactLabels={selectedChartContacts} onContactSelect={(contact) => { setSelectedChartContact(contact); const row = selectedChartPitchRows?.supported ? selectedChartPitchRows.rows.find((item) => item.string === 6 - contact.string && item.fret === contact.fret) : null; if (row?.midi !== null && row?.midi !== undefined) void playChordTone(row.midi); }} />}
                     {!sightReadingMode ? <p className="library-chart-note-feedback" role="status" aria-live="polite">{selectedChartNote ? `String ${selectedChartNote.string} · ${selectedChartNote.note} · ${selectedChartNote.role}. Playing isolated note.` : "Tap or focus a fretboard note to hear it and inspect its chord role."}</p> : null}
+                    {!sightReadingMode ? <details className="chord-text-description"><summary>Read chart as text</summary><p>{chordChartTextDescription(selectedLibraryEntry.chord, selectedTuning.strings.slice(-selectedLibraryEntry.chord.frets.length), capoFret)}</p></details> : null}
                   </div>
                   <div className="library-primary-copy">
                     <div className="library-tag-row">
@@ -2307,6 +2314,7 @@ export default function ChordLibraryExplorer() {
                       <div><span className="label">Practice focus</span><p>{selectedLibraryEntry.practiceFocus}</p></div>
                       <div><span className="label">Frets</span><p>{selectedLibraryEntry.chord.frets.map((fret) => fret < 0 ? "X" : fret === 0 ? "O" : fret).join(" ")}</p></div>
                     </div>
+                    {!sightReadingMode ? <details className="chord-acoustic-disclosure" onToggle={(event) => setMicCheckOpen(event.currentTarget.open)}><summary>Check this chord with your microphone</summary>{micCheckOpen ? <ChordMicCheck key={`${selectedLibraryEntry.id}-${tuningId}-${capoFret}`} entry={selectedLibraryEntry} tuning={selectedTuning.strings.slice(-selectedLibraryEntry.chord.frets.length)} capo={capoFret}/> : <p>Microphone access is requested only when you start the check.</p>}</details> : null}
                     {selectedFeasibility ? <section className={`library-feasibility feasibility-${selectedFeasibility.status}`} aria-label="Conservative fingering feasibility review">
                       <span className="label">Chart feasibility · {selectedFeasibility.status}</span>
                       <p>{selectedFeasibility.status === "clear" ? "No definite chart-data conflict or broad reach flag was found." : "This is a conservative chart-data review, not a claim about exact hand biomechanics."}</p>
@@ -2600,6 +2608,10 @@ export default function ChordLibraryExplorer() {
                         {customFrets.every((fret) => fret < 0) ? <p className="muted">Add at least two sounding notes to check the catalog.</p> : customCatalogMatches.length ? <ul>{customCatalogMatches.map(({ entry, match, sharedTones, missingTones, extraTones }) => <li key={entry.id}><span><strong>{entry.chord.name}</strong><small>{match === "exact" ? "Same sounding pitch set" : `Similar note set · ${sharedTones} shared, ${missingTones} missing, ${extraTones} extra`}</small></span><button className="btn ghost" type="button" onClick={() => { setSelectedLibraryId(entry.id); setWorkspace("browse"); }}>Open chart</button></li>)}</ul> : <p className="muted">No close catalog match found in the bounded search. Keep editing or use the note inspector for the custom shape.</p>}
                       </section>
                     </div>
+                  </details>
+                  <details className="library-tool-disclosure" onToggle={(event) => { const isOpen = event.currentTarget.open; setCatalogWorkbenchOpen(isOpen); if (isOpen) setCatalogWorkbenchMounted(true); }}>
+                    <summary><span className="label">Catalog and instruments</span><strong>Formula lab, chart intake, and portable packs</strong></summary>
+                    {catalogWorkbenchMounted ? <ChordCatalogWorkbench selected={selectedLibraryEntry} tuning={selectedTuning} capo={capoFret} open={catalogWorkbenchOpen} syncBaseURL={profileSyncConfig.baseURL} accountID={profileSyncConfig.accountID} accessToken={profileSyncToken}/> : <p className="muted">Open this section to load optional chart intake, instrument, and sharing tools.</p>}
                   </details>
                   <section>
                     <div className="library-section-heading">

@@ -66,6 +66,18 @@ export type ArrangementBatchOperation =
   | { type: "set-ending"; ending: ArrangementEnding }
   | { type: "set-section-timing"; meter?: string; bpm?: number; repeats?: number };
 
+/** Move a bounded section by index without editing any of its musical fields. */
+export function moveArrangementSection<T>(sections: readonly T[], fromIndex: number, toIndex: number): T[] {
+  const bounded = sections.slice(0, MAX_SECTIONS);
+  if (!Number.isInteger(fromIndex) || !Number.isInteger(toIndex)
+    || fromIndex < 0 || fromIndex >= bounded.length || toIndex < 0 || toIndex >= bounded.length
+    || fromIndex === toIndex) return [...bounded];
+  const next = [...bounded];
+  const [section] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, section);
+  return next;
+}
+
 export type ExpandedOccurrence = ChordOccurrence & {
   sectionId: string;
   sectionTitle: string;

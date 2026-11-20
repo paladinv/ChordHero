@@ -19,10 +19,13 @@ test("spectrum matcher reports chord tones and missing notes without claiming a 
   const complete = matchTargetChordSpectrum(spectrum, sampleRate, fftSize, "C", "major");
   assert.deepEqual(complete.matchedNotes.sort(), ["C", "E", "G"]);
   assert.deepEqual(complete.missingNotes, []);
+  assert.deepEqual(complete.otherNotes, []);
   assert.equal(complete.score, 100);
   const partial = matchTargetChordSpectrum(spectrum, sampleRate, fftSize, "C", "minor");
   assert.deepEqual(partial.missingNotes, ["D#"]);
   assert(partial.score < complete.score);
+  addPeak(spectrum, sampleRate, fftSize, 293.66);
+  assert.deepEqual(matchTargetChordSpectrum(spectrum, sampleRate, fftSize, "C", "major").otherNotes, ["D"]);
 });
 
 test("local PCM analysis drafts a bounded chord segment and merges adjacent frames", () => {

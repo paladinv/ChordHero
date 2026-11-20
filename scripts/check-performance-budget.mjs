@@ -143,6 +143,39 @@ try {
   const maximumLazyBytes = 20000;
   console.log(`${lazyGzipBytes <= maximumLazyBytes ? "PASS" : "FAIL"} lazy Song Library score follower: ${lazyGzipBytes} / ${maximumLazyBytes} gzip bytes`);
   if (lazyGzipBytes > maximumLazyBytes) failed = true;
+
+  const deferredFeatures = [
+    ["calendar tools", "SongLibraryCalendarTools", 5000],
+    ["live chord follow", "SongLibraryChordFollow", 20000],
+    ["lyric sheets", "SongLibraryLyricSheets", 10000],
+    ["pack portability review", "SongLibraryPortabilityReview", 5000],
+    ["MusicXML parser", "songLibraryMusicXML", 30000],
+    ["arrangement ear training", "SongLibraryEarTraining", 20000],
+    ["voicing path planner", "SongLibraryVoicingPath", 30000],
+    ["part arrangement lanes", "SongLibraryPartLanes", 10000],
+    ["media ZIP tools", "SongLibraryMediaPackTools", 25000],
+    ["shared rehearsal clock", "SongLibraryRehearsalClock", 25000]
+  ];
+  for (const [label, match, maximumBytes] of deferredFeatures) {
+    const entries = Object.entries(loadable).filter(([key]) => key.includes(match));
+    const files = [...new Set(entries.flatMap(([, entry]) => entry.files ?? []))];
+    if (!files.length) {
+      failed = true;
+      console.error(`FAIL ${label} was not emitted as a deferred feature chunk`);
+      continue;
+    }
+    const eager = files.filter((file) => routeFiles.includes(file));
+    if (eager.length) {
+      failed = true;
+      console.error(`FAIL ${label} must remain lazy: ${eager.join(", ")}`);
+      continue;
+    }
+    let bytes = 0;
+    for (const file of files) bytes += gzipSync(await readFile(resolve(buildDir, String(file).replace(/^\/+/, "")))).length;
+    const status = bytes <= maximumBytes ? "PASS" : "FAIL";
+    console.log(`${status} lazy Song Library ${label}: ${bytes} / ${maximumBytes} gzip bytes`);
+    if (bytes > maximumBytes) failed = true;
+  }
 } catch (error) {
   failed = true;
   console.error(`FAIL Song Library performance assets: ${error instanceof Error ? error.message : "build manifest unavailable"}`);
