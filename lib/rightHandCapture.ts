@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef } from "react";
+import { readRightHandMicrophoneDevice, rightHandMicrophoneConstraints } from "./rightHandMicrophonePreferences";
 
 /** Owns every temporary microphone, clock and timer for one recording operation. */
-export function useRightHandCapture(exerciseId: string) {
+export function useRightHandCapture(exerciseId: string, microphoneProfileId = "default") {
   const generation = useRef(0);
   const busy = useRef(false);
   const stream = useRef<MediaStream | null>(null);
@@ -15,11 +16,13 @@ export function useRightHandCapture(exerciseId: string) {
     recorder.current = null; stream.current?.getTracks().forEach((track) => track.stop()); stream.current = null;
     if (context.current && context.current.state !== "closed") void context.current.close(); context.current = null;
   }, []);
-  useEffect(() => cleanup, [cleanup, exerciseId]);
+  useEffect(() => cleanup, [cleanup, exerciseId, microphoneProfileId]);
   const begin = () => { if (busy.current) return null; cleanup(); busy.current = true; return generation.current; };
   const valid = (token: number) => generation.current === token;
   const microphone = async (token: number) => {
-    const next = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    let deviceId = "";
+    try { deviceId = readRightHandMicrophoneDevice(localStorage, microphoneProfileId); } catch { /* browser default input remains usable */ }
+    const next = await navigator.mediaDevices.getUserMedia({ audio: rightHandMicrophoneConstraints(deviceId) });
     if (!valid(token)) { next.getTracks().forEach((track) => track.stop()); return null; }
     stream.current = next; return next;
   };

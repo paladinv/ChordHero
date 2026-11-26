@@ -14,6 +14,7 @@ import { generateSongSketch, type SongSketchForm, type SongSketchRange, type Son
 import type { AudioReferenceSection } from "@/lib/songBuilderPitch";
 import SongBuilderCapture, { type CapturedSongChord, type CapturedSongNote } from "./SongBuilderCapture";
 import SongBuilderSync from "./SongBuilderSync";
+import type { SharedRehearsalClock } from "@/lib/songLibraryRehearsalClock";
 import SongBuilderProjectBundleExport from "./SongBuilderProjectBundleExport";
 import { addSongAnnotation, normalizeComposition } from "@/lib/songLibrary";
 const BUILDER_TEMPLATES_STORAGE_KEY = "chord-hero-song-builder-templates-v1";
@@ -38,8 +39,9 @@ type Props = {
   onApplyLibrary: (state: SongLibraryState) => void;
   onMessage: (text: string) => void;
   onDownload: (blob: Blob, name: string) => void;
+  transport: { songId: string; songTitle: string; bpm: number; meter: string; scope: string; tempoScale: number; loop: boolean; onClock: (clock: SharedRehearsalClock, elapsedSeconds: number, startInSeconds: number) => void };
 };
-export default function SongBuilderStudio({ sharedPhrases, library, song, composition, section, track, measureIndex, eventId, workspace, startBeat, onCapture, onLocate, onChange, onSaveSong, onApplyLibrary, onMessage, onDownload }: Props) {
+export default function SongBuilderStudio({ sharedPhrases, library, song, composition, section, track, measureIndex, eventId, workspace, startBeat, onCapture, onLocate, onChange, onSaveSong, onApplyLibrary, onMessage, onDownload, transport }: Props) {
   const [pattern, setPattern] = useState<PatternKind>("strum");
   const [sourceId, setSourceId] = useState("");
   const [phraseName, setPhraseName] = useState("");
@@ -76,7 +78,7 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
   const [templateName, setTemplateName] = useState("");
   const [personalTemplates, setPersonalTemplates] = useState<Array<{ id: string; name: string; savedAt: string; composition: SongComposition }>>([]);
   const [templatesLoaded, setTemplatesLoaded] = useState(false);
-  const [grooveRows, setGrooveRows] = useState<StepGroove>({ kick: Array.from({ length: 16 }, (_, step) => step === 0 || step === 8), snare: Array.from({ length: 16 }, (_, step) => step === 4 || step === 12), hat: Array.from({ length: 16 }, (_, step) => step % 2 === 0) });
+  const [grooveRows, setGrooveRows] = useState<StepGroove>({ kick: Array.from({ length: 16 }, (_, step) => step === 0 || step === 8), snare: Array.from({ length: 16 }, (_, step) => step === 4 || step === 12), hat: Array.from({ length: 16 }, (_, step) => step % 2 === 0), ghostSnare: Array(16).fill(false), fill: false });
   const [grooveName, setGrooveName] = useState("My custom groove");
   const [savedGrooves, setSavedGrooves] = useState<Array<{ id: string; name: string; rows: StepGroove }>>([]);
   const [strumPattern, setStrumPattern] = useState<StrumPattern>(() => Array.from({ length: 16 }, (_, index) => ({ direction: index % 2 ? "rest" : (index / 2) % 2 ? "up" : "down", accent: index % 4 === 0 })));
@@ -185,7 +187,7 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
     }
   }
   useEffect(() => { setPattern((current) => track.instrument === "percussion" ? current.startsWith("drum-") ? current : "drum-rock" : current.startsWith("drum-") ? "strum" : current); }, [track.instrument]);
-  useEffect(() => { try { const stored = JSON.parse(localStorage.getItem(BUILDER_GROOVES_STORAGE_KEY) ?? "[]"); if (Array.isArray(stored)) setSavedGrooves(stored.filter((item) => item && typeof item.name === "string" && item.rows?.kick?.length === 16 && item.rows?.snare?.length === 16 && item.rows?.hat?.length === 16).slice(-24)); } catch { setSavedGrooves([]); } }, []);
+  useEffect(() => { try { const stored = JSON.parse(localStorage.getItem(BUILDER_GROOVES_STORAGE_KEY) ?? "[]"); if (Array.isArray(stored)) setSavedGrooves(stored.filter((item) => item && typeof item.name === "string" && item.rows?.kick?.length === 16 && item.rows?.snare?.length === 16 && item.rows?.hat?.length === 16).map((item) => ({ ...item, rows: { ...item.rows, ghostSnare: item.rows.ghostSnare?.length === 16 ? item.rows.ghostSnare : Array(16).fill(false), fill: item.rows.fill === true } })).slice(-24)); } catch { setSavedGrooves([]); } }, []);
   useEffect(() => { try { localStorage.setItem(BUILDER_GROOVES_STORAGE_KEY, JSON.stringify(savedGrooves.slice(-24))); } catch { onMessage("Custom grooves could not be saved in this browser."); } }, [savedGrooves, onMessage]);
   useEffect(() => {
     try {
@@ -480,10 +482,10 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
         <p>Replaces chord events in the selected track’s first progression bars. Existing melody and rhythm notes are kept; missing bars are added automatically.</p>
       </details>
       {track.instrument === "percussion" ? <details className="builder-custom-groove"><summary>Edit a 16-step drum groove · {savedGrooves.length} saved</summary>
-        <p>Toggle kick, snare, and closed hi-hat hits. The pattern repeats across the selected section and scales to each bar.</p>
-        <div className="builder-groove-grid" role="group" aria-label="Custom 16-step drum groove">{(["kick", "snare", "hat"] as const).map((row) => <div className="builder-groove-row" key={row}><strong>{row === "kick" ? "Kick" : row === "snare" ? "Snare" : "Hi-hat"}</strong>{grooveRows[row].map((active, step) => <button key={step} type="button" className={active ? "active" : ""} aria-label={`${row} step ${step + 1}`} aria-pressed={active} onClick={() => setGrooveRows((current) => ({ ...current, [row]: current[row].map((value, index) => index === step ? !value : value) }))}>{step + 1}</button>)}</div>)}</div>
-        <div className="song-builder-fields"><label>Groove name<input maxLength={60} value={grooveName} onChange={(event) => setGrooveName(event.target.value)} /></label><button className="btn" type="button" onClick={() => { const item = { id: crypto.randomUUID(), name: grooveName.trim() || "Custom groove", rows: structuredClone(grooveRows) }; setSavedGrooves((current) => [...current, item].slice(-24)); onMessage(`Saved groove: ${item.name}.`); }}>Save groove</button><button className="btn primary" type="button" onClick={() => { try { onChange(generateStepGroove(composition, section.id, track.id, grooveRows)); onMessage(`Applied the custom groove to ${section.title}.`); } catch (error) { onMessage(error instanceof Error ? error.message : "Could not apply the custom groove."); } }}>Apply to section</button></div>
-        {savedGrooves.map((item) => <div className="builder-inline-actions" key={item.id}><strong>{item.name}</strong><button className="btn" type="button" onClick={() => setGrooveRows(structuredClone(item.rows))}>Load groove</button><button className="text-button" type="button" onClick={() => setSavedGrooves((current) => current.filter((groove) => groove.id !== item.id))}>Remove</button></div>)}
+        <p>Toggle kick, snare, and closed hi-hat hits. Mark quiet ghost snares, then add a short fill at the end of the section.</p>
+        <div className="builder-groove-grid" role="group" aria-label="Custom 16-step drum groove">{(["kick", "snare", "hat", "ghostSnare"] as const).map((row) => <div className={`builder-groove-row${row === "ghostSnare" ? " builder-groove-ghost-row" : ""}`} key={row}><strong>{row === "kick" ? "Kick" : row === "snare" ? "Snare" : row === "hat" ? "Hi-hat" : "Ghost snare"}</strong>{(row === "ghostSnare" ? grooveRows.ghostSnare ?? Array(16).fill(false) : grooveRows[row]).map((active, step) => <button key={step} type="button" className={`${active ? "active" : ""}${row === "ghostSnare" && active ? " ghost" : ""}`} aria-label={`${row === "ghostSnare" ? "Ghost snare" : row} step ${step + 1}`} aria-pressed={active} onClick={() => setGrooveRows((current) => row === "ghostSnare" ? ({ ...current, snare: current.snare.map((value, index) => index === step ? true : value), ghostSnare: (current.ghostSnare ?? Array(16).fill(false)).map((value, index) => index === step ? !value : value) }) : ({ ...current, [row]: current[row].map((value, index) => index === step ? !value : value), ...(row === "snare" ? { ghostSnare: (current.ghostSnare ?? Array(16).fill(false)).map((value, index) => index === step ? false : value) } : {}) }))}>{row === "ghostSnare" && active ? "g" : step + 1}</button>)}</div>)}</div>
+        <div className="song-builder-fields"><label className="song-builder-check"><input type="checkbox" checked={grooveRows.fill ?? false} onChange={(event) => setGrooveRows((current) => ({ ...current, fill: event.target.checked }))} />Add a tom and snare fill on the last bar</label><label>Groove name<input maxLength={60} value={grooveName} onChange={(event) => setGrooveName(event.target.value)} /></label><button className="btn" type="button" onClick={() => { const item = { id: crypto.randomUUID(), name: grooveName.trim() || "Custom groove", rows: structuredClone(grooveRows) }; setSavedGrooves((current) => [...current, item].slice(-24)); onMessage(`Saved groove: ${item.name}.`); }}>Save groove</button><button className="btn primary" type="button" onClick={() => { try { onChange(generateStepGroove(composition, section.id, track.id, grooveRows)); onMessage(`Applied the custom groove to ${section.title}.`); } catch (error) { onMessage(error instanceof Error ? error.message : "Could not apply the custom groove."); } }}>Apply to section</button></div>
+        {savedGrooves.map((item) => <div className="builder-inline-actions" key={item.id}><strong>{item.name}</strong><button className="btn" type="button" onClick={() => setGrooveRows({ ...item.rows, ghostSnare: item.rows.ghostSnare?.length === 16 ? item.rows.ghostSnare : Array(16).fill(false), fill: item.rows.fill === true })}>Load groove</button><button className="text-button" type="button" onClick={() => setSavedGrooves((current) => current.filter((groove) => groove.id !== item.id))}>Remove</button></div>)}
       </details> : null}
       {["guitar", "ukulele"].includes(track.instrument) ? <details className="builder-strum-pattern-tools"><summary>Build and save a custom strum pattern · {savedStrumPatterns.length} saved</summary>
         <p>Each of 16 positions is a down strum, up strum, or rest. Add accents, save the groove for another song, then apply it to the selected section’s chord changes.</p>
@@ -634,6 +636,6 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
       <p>Local text data: {(bytes / 1048576).toFixed(2)} MB. {quota}</p>
       <p>{lastBackup ? `Last composition backup: ${new Date(lastBackup).toLocaleString()}` : "No composition backup downloaded yet."}</p>{!lastBackup || Date.now() - Date.parse(lastBackup) > 7 * 86400000 ? <p role="status">Download a composition file or Song Library backup to keep a copy outside this browser.</p> : null}<a className="btn" href="/song-library">Open library backups</a>
     </> : null}
-    <SongBuilderSync library={library} location={{ songId: song.id, songTitle: song.title, sectionTitle: section.title, measure: measureIndex + 1, trackName: track.name, beat: startBeat + 1, selection: event ? `${event.kind}${event.chord ? ` · ${event.chord}` : event.lyric ? ` · ${event.lyric}` : ""}` : undefined }} onApply={onApplyLibrary} onMessage={onMessage} />
+    <SongBuilderSync library={library} location={{ songId: song.id, songTitle: song.title, sectionTitle: section.title, measure: measureIndex + 1, trackName: track.name, beat: startBeat + 1, selection: event ? `${event.kind}${event.chord ? ` · ${event.chord}` : event.lyric ? ` · ${event.lyric}` : ""}` : undefined }} onApply={onApplyLibrary} onMessage={onMessage} transport={transport} />
   </section>;
 }

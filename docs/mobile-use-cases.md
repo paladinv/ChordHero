@@ -59,6 +59,7 @@ This catalogue is the product contract for the native iOS 17+ app and the later 
 - **UC-47:** Export/import a bounded, versioned rehearsal pack; review rights, duplicate candidates, song-sheet structure, and setlist details before committing. Preserve repeated ordered entries, target duration, per-entry variation/capo/tuning/performance notes, and metadata-only source links. Persist custom song-sheet bodies locally on web, iOS, and Android. Reject malformed or non-shareable sheets before persistence; source-link content remains online-only unless an authorized provider supplies importable content.
 - **UC-48:** Apply bulk library actions only to selected songs and offer an undo for reversible queue/library creation.
 - **UC-49:** Review guided song-health hints and open the specific song or section requiring attention.
+- **UC-70:** Create/edit up to four portable arrangement part lanes, anchor cues to existing sections, render them on iOS and Android, and preserve them through local storage and rehearsal-pack round trips.
 
 ## Chord library and study
 
@@ -107,7 +108,7 @@ This catalogue is the product contract for the native iOS 17+ app and the later 
 | Persistence | First profile seed; CRUD; selected-profile restoration; isolation; custom pack deduplication and ten-item limit. |
 | Audio/MIDI | Correct frequencies/envelopes; mute state; interruptions; note-on acceptance; note-off/zero-velocity rejection; octave-independent root matching. |
 | Import/export/PDF | Legacy and envelope import; deterministic export round trip; atomic invalid-file rejection; nine-card teacher PDF. |
-| Song Library | Search/filter combinations including chord-aware and typo-ranked queries; cached native index scale checks; collection and custom-sheet persistence; profile isolation; recommendation focus; import review; ordered repeated setlist and rights-metadata golden-pack round trips; source-link duplicate checks; bulk undo; offline/source-only indicators; guided health states; variation-to-coach handoff. |
+| Song Library | Search/filter combinations including chord-aware and typo-ranked queries; cached native index scale checks; collection and custom-sheet persistence; profile isolation; recommendation focus; import review; ordered repeated setlist and rights-metadata golden-pack round trips; source-link duplicate checks; bulk undo; offline/source-only indicators; guided health states; variation-to-coach handoff; bounded part-lane JSON editing/rendering and cross-platform round trips. |
 | SwiftUI UI | Launch; primary tabs; representative trainer, exercise, song, library, profile, pack, ear-training, and PDF flows. |
 | Accessibility | Labels/traits, traversal order, accessibility text sizes, reduced motion, contrast, and non-color status cues. |
 

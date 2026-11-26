@@ -18,14 +18,79 @@ type Props = {
   onMessage: (message: string) => void;
 };
 
+type WaveformData = { peaks: number[]; duration: number; transients: number[]; error?: string };
+
+async function analyzeWaveform(blob: Blob): Promise<WaveformData> {
+  if (blob.size > 30_000_000) throw new Error("Waveform preview is limited to audio files under 30 MB to keep memory use reasonable.");
+  const AudioContextConstructor = window.AudioContext;
+  if (!AudioContextConstructor) throw new Error("Waveform display is unavailable in this browser.");
+  const context = new AudioContextConstructor();
+  try {
+    const buffer = await context.decodeAudioData(await blob.arrayBuffer());
+    const binCount = 1600;
+    const peaks = Array.from({ length: binCount }, (_, bin) => {
+      const start = Math.floor(bin * buffer.length / binCount);
+      const end = Math.max(start + 1, Math.floor((bin + 1) * buffer.length / binCount));
+      let peak = 0;
+      for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+        const samples = buffer.getChannelData(channel);
+        for (let index = start; index < Math.min(end, buffer.length); index += 1) peak = Math.max(peak, Math.abs(samples[index]));
+      }
+      return peak;
+    });
+    const maximum = Math.max(...peaks, 0.001);
+    const normalized = peaks.map((peak) => Math.max(0.025, peak / maximum));
+    const transients: number[] = [];
+    for (let index = 5; index < normalized.length - 5; index += 1) {
+      if (normalized[index] < 0.58 || normalized[index] < normalized[index - 1] || normalized[index] <= normalized[index + 1]) continue;
+      if (!transients.length || index - transients[transients.length - 1] >= 12) transients.push(index);
+    }
+    return { peaks: normalized, duration: buffer.duration, transients: transients.slice(0, 100) };
+  } finally { await context.close().catch(() => undefined); }
+}
+
 function referenceTempo(track: SongBackingTrack, measure: number, fallback: number) {
   return [...(track.tempoMap ?? [])].filter((point) => point.measure <= measure).sort((left, right) => left.measure - right.measure).at(-1)?.bpm ?? track.alignmentBpm ?? fallback;
+}
+
+function referenceElapsedAtPosition(track: SongBackingTrack, timeline: SongTimeline, position: Props["position"], composition: SongComposition) {
+  if (!position || track.sectionId && position.sectionId !== track.sectionId) return undefined;
+  const startIndex = timeline.bars.findIndex((bar) => (!track.sectionId || bar.sectionId === track.sectionId) && (!track.measure || bar.measureIndex + 1 === track.measure));
+  if (startIndex < 0 || position.barIndex < startIndex) return undefined;
+  let elapsed = 0;
+  for (let index = startIndex; index <= position.barIndex; index += 1) {
+    const bar = timeline.bars[index];
+    if (!bar || track.sectionId && bar.sectionId !== track.sectionId) continue;
+    const tempo = referenceTempo(track, bar.measureIndex + 1, composition.bpm);
+    elapsed += (index === position.barIndex ? Math.max(0, Math.min(bar.measureBeats, position.beat)) : bar.measureBeats) * 60 / tempo;
+  }
+  return elapsed;
+}
+
+function referenceBeatMarkers(track: SongBackingTrack, composition: SongComposition, timeline: SongTimeline, duration: number) {
+  const startIndex = timeline.bars.findIndex((bar) => (!track.sectionId || bar.sectionId === track.sectionId) && (!track.measure || bar.measureIndex + 1 === track.measure));
+  if (startIndex < 0) return [] as Array<{ seconds: number; downbeat: boolean }>;
+  const markers: Array<{ seconds: number; downbeat: boolean }> = [];
+  let elapsed = track.offsetMs / 1000;
+  for (let index = startIndex; index < timeline.bars.length && markers.length < 600; index += 1) {
+    const bar = timeline.bars[index];
+    if (track.sectionId && bar.sectionId !== track.sectionId) continue;
+    const tempo = referenceTempo(track, bar.measureIndex + 1, composition.bpm);
+    for (let beat = 0; beat < bar.measureBeats && markers.length < 600; beat += 1) {
+      const seconds = elapsed + beat * 60 / tempo;
+      if (seconds >= 0 && seconds <= duration) markers.push({ seconds, downbeat: beat < 0.001 });
+    }
+    elapsed += bar.measureBeats * 60 / tempo;
+  }
+  return markers;
 }
 
 export default function SongBuilderReferenceTracks({ song, composition, library, sectionId, playbackState, timeline, position, currentBpm, onApplyLibrary, onMessage }: Props) {
   const tracks = useMemo(() => library.backingTracks.filter((item) => item.songId === song.id).slice(0, 16), [library.backingTracks, song.id]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
+  const [waveforms, setWaveforms] = useState<Record<string, WaveformData>>({});
+  const [waveformPoints, setWaveformPoints] = useState<Record<string, number>>({});
   const [busyId, setBusyId] = useState("");
   const [name, setName] = useState("");
   const [instrument, setInstrument] = useState<SongBackingTrack["instrument"]>("other");
@@ -51,6 +116,8 @@ export default function SongBuilderReferenceTracks({ song, composition, library,
       if (!blob) throw new Error(`${track.name} is not available on this device. Relink it in Song Library.`);
       const url = URL.createObjectURL(blob);
       setUrls((current) => ({ ...current, [track.id]: url }));
+      try { const waveform = await analyzeWaveform(blob); setWaveforms((current) => ({ ...current, [track.id]: waveform })); }
+      catch (error) { setWaveforms((current) => ({ ...current, [track.id]: { peaks: [], duration: 0, transients: [], error: error instanceof Error ? error.message : "Waveform decoding failed." } })); }
     } catch (error) { onMessage(error instanceof Error ? error.message : "Could not load the reference audio."); }
     finally { setBusyId(""); }
   }
@@ -99,8 +166,30 @@ export default function SongBuilderReferenceTracks({ song, composition, library,
       await deleteRecording(`backing-track:${track.id}`);
       setSelectedIds((current) => current.filter((id) => id !== track.id));
       setUrls((current) => { const next = { ...current }; if (next[track.id]) URL.revokeObjectURL(next[track.id]); delete next[track.id]; return next; });
+      setWaveforms((current) => { const next = { ...current }; delete next[track.id]; return next; });
+      setWaveformPoints((current) => { const next = { ...current }; delete next[track.id]; return next; });
       onApplyLibrary({ ...library, backingTracks: library.backingTracks.filter((item) => item.id !== track.id) });
     } catch (error) { onMessage(error instanceof Error ? error.message : "Could not remove the local reference audio."); }
+  }
+
+  function chooseWaveformPoint(trackId: string, seconds: number) {
+    setWaveformPoints((current) => ({ ...current, [trackId]: seconds }));
+    const audio = elements.current[trackId];
+    if (audio && playbackState !== "playing") {
+      audio.pause();
+      const seek = () => { try { audio.currentTime = seconds; } catch { /* media metadata may still be loading */ } };
+      if (audio.readyState >= 1) seek(); else audio.addEventListener("loadedmetadata", seek, { once: true });
+    }
+  }
+
+  function alignWaveformToScore(track: SongBackingTrack) {
+    const waveform = waveforms[track.id];
+    const elapsed = referenceElapsedAtPosition(track, timeline, position, composition);
+    if (!waveform?.duration || elapsed === undefined) { onMessage("Pause playback at the score beat you want to align, then choose an audio point on the waveform."); return; }
+    const audioPoint = waveformPoints[track.id] ?? 0;
+    const offsetMs = Math.round(Math.max(-3_600_000, Math.min(3_600_000, (audioPoint - elapsed) * 1000)));
+    onApplyLibrary({ ...library, backingTracks: library.backingTracks.map((item) => item.id === track.id ? { ...item, offsetMs } : item) });
+    onMessage(`Aligned ${track.name} at ${audioPoint.toFixed(2)} seconds to the paused score position.`);
   }
 
   useEffect(() => {
@@ -134,9 +223,36 @@ export default function SongBuilderReferenceTracks({ song, composition, library,
 
   return <section className="song-builder-card card builder-reference-tracks" aria-label="Reference audio tracks">
     <h2>Reference audio</h2>
-    <p>Attach local backing tracks or stems, map tempo changes by bar, then select tracks to follow the arrangement playhead. Audio is stored on this device and excluded from library backups.</p>
+    <p>Attach local backing tracks or stems and map tempo changes by bar. Loading a track draws its waveform and beat grid; choose an audio attack, pause the score on a beat, then align the two. Audio is stored on this device and excluded from library backups.</p>
     <details><summary>Add a reference track</summary><form className="song-builder-fields" onSubmit={(event) => void addTrack(event)}><label>Audio file<input name="reference-audio" type="file" accept="audio/*" required /></label><label>Track name<input maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. reference mix" /></label><label>Part<select value={instrument} onChange={(event) => setInstrument(event.target.value as SongBackingTrack["instrument"])}><option value="other">Other</option><option value="vocals">Vocals</option><option value="guitar">Guitar</option><option value="bass">Bass</option><option value="drums">Drums</option></select></label><label>Section<select value={anchorSectionId} onChange={(event) => setAnchorSectionId(event.target.value)}><option value="">Whole song</option>{composition.sections.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><label>Start bar<input type="number" min={1} max={9999} value={anchorMeasure} onChange={(event) => setAnchorMeasure(event.target.value)} /></label><label>Audio offset · ms<input type="number" min={-3600000} max={3600000} step={50} value={offset} onChange={(event) => setOffset(event.target.value)} /></label><label>Reference tempo · BPM<input type="number" min={40} max={240} value={referenceBpm} onChange={(event) => setReferenceBpm(Math.max(40, Math.min(240, Number(event.target.value) || composition.bpm)))}/></label><label><input type="checkbox" checked={rightsConfirmed} onChange={(event) => setRightsConfirmed(event.target.checked)}/>I have permission to use this audio</label><button className="btn primary" type="submit">Store local reference track</button></form></details>
-    {tracks.map((track) => <article className="builder-reference-track" key={track.id}><label className="song-builder-check"><input type="checkbox" checked={selectedIds.includes(track.id)} onChange={(event) => { setSelectedIds((current) => event.target.checked ? [...current, track.id] : current.filter((id) => id !== track.id)); if (event.target.checked) void loadTrack(track); else elements.current[track.id]?.pause(); }}/><strong>{track.name}</strong></label><span className="song-builder-muted">{track.instrument} · {track.sectionId ? composition.sections.find((item) => item.id === track.sectionId)?.title ?? "Section" : "Whole song"} · start bar {track.measure ?? 1} · offset {track.offsetMs} ms · {track.alignmentBpm ?? composition.bpm} BPM</span><label>Tempo map · bar:BPM<input aria-label={`Tempo map for ${track.name}`} value={tempoMapDrafts[track.id] ?? (track.tempoMap ?? []).map((point) => `${point.measure}:${point.bpm}`).join(", ")} placeholder="1:92, 5:104" onChange={(event) => setTempoMapDrafts((current) => ({ ...current, [track.id]: event.target.value }))} /></label><button className="text-button" type="button" onClick={() => saveTempoMap(track)}>Save tempo map</button>{urls[track.id] ? <audio ref={(element) => { elements.current[track.id] = element; }} controls preload="metadata" src={urls[track.id]} aria-label={`${track.name} reference audio`} /> : <button className="btn" type="button" disabled={busyId === track.id} onClick={() => void loadTrack(track)}>{busyId === track.id ? "Loading…" : "Load audio"}</button>}<button className="text-button" type="button" onClick={() => void removeTrack(track)}>Remove reference</button></article>)}
+    {tracks.map((track) => {
+      const waveform = waveforms[track.id];
+      const markers = waveform?.duration ? referenceBeatMarkers(track, composition, timeline, waveform.duration) : [];
+      const selectedPoint = Math.max(0, Math.min(waveform?.duration ?? 0, waveformPoints[track.id] ?? 0));
+      const scoreElapsed = referenceElapsedAtPosition(track, timeline, position, composition);
+      const playheadSeconds = scoreElapsed === undefined ? undefined : track.offsetMs / 1000 + scoreElapsed;
+      return <article className="builder-reference-track" key={track.id}>
+        <label className="song-builder-check"><input type="checkbox" checked={selectedIds.includes(track.id)} onChange={(event) => { setSelectedIds((current) => event.target.checked ? [...current, track.id] : current.filter((id) => id !== track.id)); if (event.target.checked) void loadTrack(track); else elements.current[track.id]?.pause(); }}/><strong>{track.name}</strong></label>
+        <span className="song-builder-muted">{track.instrument} · {track.sectionId ? composition.sections.find((item) => item.id === track.sectionId)?.title ?? "Section" : "Whole song"} · start bar {track.measure ?? 1} · offset {track.offsetMs} ms · {track.alignmentBpm ?? composition.bpm} BPM</span>
+        <label>Tempo map · bar:BPM<input aria-label={`Tempo map for ${track.name}`} value={tempoMapDrafts[track.id] ?? (track.tempoMap ?? []).map((point) => `${point.measure}:${point.bpm}`).join(", ")} placeholder="1:92, 5:104" onChange={(event) => setTempoMapDrafts((current) => ({ ...current, [track.id]: event.target.value }))} /></label>
+        <div className="builder-inline-actions"><button className="text-button" type="button" onClick={() => saveTempoMap(track)}>Save tempo map</button><button className="text-button" type="button" onClick={() => void removeTrack(track)}>Remove reference</button></div>
+        {urls[track.id] ? <audio ref={(element) => { elements.current[track.id] = element; }} controls preload="metadata" src={urls[track.id]} aria-label={`${track.name} reference audio`} /> : <button className="btn" type="button" disabled={busyId === track.id} onClick={() => void loadTrack(track)}>{busyId === track.id ? "Loading…" : "Load audio and waveform"}</button>}
+        {waveform?.peaks.length ? <>
+          <div className="builder-reference-waveform" role="img" aria-label={`${track.name} waveform with ${markers.length} beat markers and ${waveform.transients.length} detected transients`}>
+            <svg viewBox={`0 0 ${waveform.peaks.length} 100`} preserveAspectRatio="none" onClick={(event) => { if (playbackState === "playing") return; const rect = event.currentTarget.getBoundingClientRect(); const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)); chooseWaveformPoint(track.id, ratio * waveform.duration); }}>
+              {markers.map((marker, index) => <line key={`beat-${index}`} className={marker.downbeat ? "builder-waveform-downbeat" : "builder-waveform-beat"} x1={marker.seconds / waveform.duration * waveform.peaks.length} x2={marker.seconds / waveform.duration * waveform.peaks.length} y1="3" y2="97" />)}
+              {waveform.peaks.map((peak, index) => { const height = peak * 82; return <rect key={index} x={index} y={(100 - height) / 2} width="0.62" height={height} rx="0.28" />; })}
+              {waveform.transients.map((transient) => <line key={`transient-${transient}`} className="builder-waveform-transient" x1={transient} x2={transient} y1="5" y2="95" />)}
+              <line className="builder-waveform-selected" x1={selectedPoint / waveform.duration * waveform.peaks.length} x2={selectedPoint / waveform.duration * waveform.peaks.length} y1="0" y2="100" />
+              {playheadSeconds !== undefined && playheadSeconds >= 0 && playheadSeconds <= waveform.duration ? <line className="builder-waveform-playhead" x1={playheadSeconds / waveform.duration * waveform.peaks.length} x2={playheadSeconds / waveform.duration * waveform.peaks.length} y1="0" y2="100" /> : null}
+            </svg>
+          </div>
+          <div className="builder-waveform-controls"><label>Audio point · {selectedPoint.toFixed(2)} s<input type="range" min="0" max={waveform.duration} step="0.02" value={selectedPoint} disabled={playbackState === "playing"} aria-label={`Reference audio point for ${track.name}`} onChange={(event) => chooseWaveformPoint(track.id, Number(event.target.value))} /></label><button className="btn" type="button" disabled={!position || playbackState === "playing" || !markers.length} onClick={() => alignWaveformToScore(track)}>Align point to paused score beat</button></div>
+          {waveform.transients.length ? <details className="builder-waveform-transients"><summary>Detected attacks · {waveform.transients.length}</summary><div>{waveform.transients.slice(0, 40).map((index, transientIndex) => { const seconds = index / waveform.peaks.length * waveform.duration; return <button className="btn" type="button" key={index} disabled={playbackState === "playing"} onClick={() => chooseWaveformPoint(track.id, seconds)}>Attack {transientIndex + 1} · {seconds.toFixed(2)} s</button>; })}</div></details> : null}
+          <small className="song-builder-muted">Beat grid follows the tempo map. Thin red markers are detected transients; click the waveform or use the slider to pick a clear attack.</small>
+        </> : urls[track.id] ? <p className="song-builder-muted">{waveform?.error ?? "This browser could not decode a waveform preview."} The audio track remains available for playback.</p> : null}
+      </article>;
+    })}
     {!tracks.length ? <p className="song-builder-muted">No reference audio saved for this song yet.</p> : null}
     <p role="status" aria-live="polite">{selectedIds.length ? `${selectedIds.length} reference track${selectedIds.length === 1 ? "" : "s"} selected for score playback.` : "Select a reference track to sync it with the moving playhead."}</p>
   </section>;

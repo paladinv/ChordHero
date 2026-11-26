@@ -24,7 +24,8 @@ const teacher = await pure("rightHandTeacher");
 const participants = await pure("rightHandParticipantValidation");
 const recordingAnalysisURL = moduleUrl(compile(source("songRecordingAnalysis").replace('"./rightHandAudioEvidence"', JSON.stringify(moduleUrl(compile(source("rightHandAudioEvidence"))))).replace('"./rightHandTimingReview"', JSON.stringify(moduleUrl(compile(source("rightHandTimingReview"))))).replace('"./rightHandRecordingQuality"', JSON.stringify(moduleUrl(compile(source("rightHandRecordingQuality")))))));
 const recordingAnalysis = await import(recordingAnalysisURL);
-const pitch = await pure("rightHandPitchAnalysis");
+const meterModuleURL = new URL("../lib/rightHandMeter.ts", import.meta.url).href;
+const pitch = await pure("rightHandPitchAnalysis", [["\"./rightHandMeter\"", JSON.stringify(meterModuleURL)]]);
 const sessionSummarySource = source("rightHandSessionSummary").replace('import type { RecordingAnalysis } from "./songRecordingAnalysis";\n', "").replace('import { summarizeHarmonicListeningClues } from "./songRecordingAnalysis";', `const { summarizeHarmonicListeningClues } = await import(${JSON.stringify(recordingAnalysisURL)});`);
 const sessionSummary = await import(moduleUrl(compile(sessionSummarySource)));
 
@@ -92,6 +93,12 @@ courseStorage.set("chord-hero:right-hand:recording-history:v2", JSON.stringify({
 const measuredKey = trend.rightHandTrendCohortKey(measuredEvents[0]);
 const availability = trend.rightHandTrendMetricAvailability(measuredEvents, now, measuredKey);
 assert.deepEqual(availability.chordAccuracy, { sampleCount: 2, evidenceCount: 7, averageConfidence: 70 }, "metric availability retains observation counts and confidence separately from scores");
+const skillEvidence = trend.rightHandSkillEvidenceSummary(measuredEvents, now);
+assert.deepEqual(skillEvidence.rhythm, { score: 86, sampleCount: 2, observationCount: 8, averageConfidence: null }, "skill map summarizes only accepted retained timing takes");
+assert.deepEqual(skillEvidence.dynamics, { score: 80, sampleCount: 1, observationCount: 4, averageConfidence: 70 }, "skill map leaves missing dynamics evidence out rather than treating it as zero");
+assert.equal(skillEvidence.stringAccuracy.score, null, "microphone pitch does not claim individual-string accuracy");
+assert.equal(skillEvidence.muting.score, null, "unsupported muting is shown as not measured");
+assert.equal(skillEvidence.thumbIndependence.score, null, "polyphonic mic analysis does not claim thumb independence");
 assert.deepEqual(trend.rightHandFourWeekTrend(measuredEvents, now, measuredKey, "chordAccuracy")[1].techniques.strumming, { count: 2, average: 80 }, "weekly selector averages only supported measurements");
 assert.deepEqual(trend.rightHandFourWeekTrend(measuredEvents, now, measuredKey, "deliberateAccentMatch")[1].techniques.strumming, { count: 1, average: 91 }, "missing accent evidence is excluded rather than scored as zero");
 const invalidMetricEvent = recorded({ id: "invalid-metric", recordingId: "invalid-metric", practisedAt: "2026-10-03T13:00:00Z" });

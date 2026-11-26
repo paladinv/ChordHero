@@ -59,7 +59,7 @@ function retainedRecordingTakes(): Map<string, StoredTakeAnalysis | undefined> |
 export function rightHandTrendCohortKey(event: Pick<PracticeResult, "itemId" | "rightHandContext">) {
   const context = event.rightHandContext;
   if (!context) return null;
-  return [event.itemId, context.tempo, JSON.stringify(context.pattern), JSON.stringify(context.chordProgression), context.scoringMode, context.instrumentProfile].join("|");
+  return [event.itemId, context.tempo, JSON.stringify(context.pattern), JSON.stringify(context.chordProgression), context.scoringMode, context.instrumentProfile, context.meter ?? "4/4"].join("|");
 }
 
 export function isValidRightHandTrendEvidence(event: PracticeResult): event is PracticeResult & { recordingId: string; score: number; scoreReliability: "reliable"; rightHandContext: RightHandContext } {
@@ -102,6 +102,27 @@ function metricFromAnalysis(analysis: StoredTakeAnalysis | undefined, metric: Ri
 function measuredMetric(event: AcceptedEvent, metric: RightHandTrendMetric) {
   if (metric === "timing") return typeof event.score === "number" && Number.isFinite(event.score) && event.score >= 0 && event.score <= 100 && Number.isInteger(event.timingEvidenceCount) && (event.timingEvidenceCount ?? 0) > 0 ? { score: event.score, evidenceCount: event.timingEvidenceCount!, confidence: null } : null;
   return metricFromAnalysis(event.retainedAnalysis, metric);
+}
+
+export function rightHandSkillEvidenceSummary(events: readonly PracticeResult[], now = Date.now()) {
+  const accepted = retainedAcceptedEvents(events, Number.isFinite(now) ? now : Date.now());
+  const summarize = (metric: RightHandTrendMetric) => {
+    const samples = accepted.flatMap((event) => { const evidence = measuredMetric(event, metric); return evidence ? [evidence] : []; });
+    const confidence = samples.flatMap((sample) => sample.confidence === null ? [] : [sample.confidence]);
+    return {
+      score: samples.length ? Math.round(samples.reduce((sum, sample) => sum + sample.score, 0) / samples.length) : null,
+      sampleCount: samples.length,
+      observationCount: samples.reduce((sum, sample) => sum + sample.evidenceCount, 0),
+      averageConfidence: confidence.length ? Math.round(confidence.reduce((sum, value) => sum + value, 0) / confidence.length) : null
+    };
+  };
+  return {
+    rhythm: summarize("timing"),
+    dynamics: summarize("dynamicsConsistency"),
+    stringAccuracy: { score: null, sampleCount: 0, observationCount: 0, averageConfidence: null },
+    muting: { score: null, sampleCount: 0, observationCount: 0, averageConfidence: null },
+    thumbIndependence: { score: null, sampleCount: 0, observationCount: 0, averageConfidence: null }
+  };
 }
 
 export function rightHandTrendMetricAvailability(events: readonly PracticeResult[], now = Date.now(), selectedCohortKey?: string) {

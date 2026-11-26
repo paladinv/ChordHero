@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { analyzePracticeRecording, type PitchScoringMode, type RecordingAnalysis } from "../lib/songRecordingAnalysis";
 import { useRightHandCapture } from "../lib/rightHandCapture";
+import { createRightHandRecordingContext } from "../lib/rightHandRecordingContext";
 import { reviewRightHandTake, useRightHandTakeLibrary } from "../lib/rightHandTakeLibrary";
 import RightHandSetupProfiles from "./RightHandSetupProfiles";
 import type { ChordCalibrationProfile } from "./RightHandChordCalibration";
@@ -22,6 +23,7 @@ type PrivacyMode = "device" | "manual" | "teacher";
 type Props = {
   bpm: number;
   subdivisionsPerBeat: number;
+  meter: string;
   expectedSteps: number;
   exerciseId: string;
   expectedChordProgression: string[];
@@ -39,7 +41,7 @@ const SETTINGS_KEY = "chord-hero:right-hand:recording-settings:v1";
 const readJSON = <T,>(key: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback; } catch { return fallback; } };
 const download = (blob: Blob, filename: string) => { const anchor = document.createElement("a"); anchor.href = URL.createObjectURL(blob); anchor.download = filename; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(anchor.href), 1000); };
 
-export default function RightHandRecordingCoach({ bpm, subdivisionsPerBeat, expectedSteps, exerciseId, expectedChordProgression, onAnalysis, onLoopTrouble, onBeforeRecord, expectedPattern, expectedAccents, onRetryRange, targetTechnique, targetSound }: Props) {
+export default function RightHandRecordingCoach({ bpm, subdivisionsPerBeat, meter, expectedSteps, exerciseId, expectedChordProgression, onAnalysis, onLoopTrouble, onBeforeRecord, expectedPattern, expectedAccents, onRetryRange, targetTechnique, targetSound }: Props) {
   const [status, setStatus] = useState<"idle" | "requesting" | "recording" | "analysing" | "ready" | "calibrating" | "error">("idle");
   const [analysis, setAnalysis] = useState<RecordingAnalysis | null>(null);
   const [selectedProfile, setSelectedProfile] = useState<RightHandCalibrationProfile | null>(null);
@@ -52,7 +54,7 @@ export default function RightHandRecordingCoach({ bpm, subdivisionsPerBeat, expe
   const [currentBlob, setCurrentBlob] = useState<Blob | null>(null);
   const [personalTiming, setPersonalTiming] = useState(DEFAULT_TIMING_PROFILE);
   const [message, setMessage] = useState("Calibrate, then record.");
-  const capture=useRightHandCapture(exerciseId);
+  const capture=useRightHandCapture(exerciseId, selectedProfile?.id);
   const { takes, audioURLs, retain, updateTake } = useRightHandTakeLibrary(exerciseId, setMessage);
   const recordingStartedAtRef = useRef(0);
   const playCueAtRef = useRef(0);
@@ -103,7 +105,7 @@ export default function RightHandRecordingCoach({ bpm, subdivisionsPerBeat, expe
     if (timingBusy || chordBusy) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { setStatus("error"); setMessage("Microphone recording is not supported in this browser."); return; }
     const token = capture.begin(); if (token === null) return;
-    const practiceContext = { bpm, pattern: [...(expectedPattern ?? [])], chordProgression: [...expectedChordProgression], tuning: selectedProfile?.tuning?.trim() || DEFAULT_RIGHT_HAND_TUNING, profileId: selectedProfile?.id ?? "", subdivisionsPerBeat, technique: targetTechnique ?? "strumming" as const, targetSound: targetSound ?? "clean-electric" as const };
+    const practiceContext = createRightHandRecordingContext(bpm, expectedPattern, expectedChordProgression, selectedProfile?.tuning, selectedProfile?.id, subdivisionsPerBeat, targetTechnique, targetSound, meter);
     const personalSnapshot = timingProfile(personalTiming);
     try {
       setStatus("requesting");
@@ -118,7 +120,7 @@ export default function RightHandRecordingCoach({ bpm, subdivisionsPerBeat, expe
           const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
           const room = calibration;
           const expectedFirstOnsetMs = Math.max(0, playCueAtRef.current - recordingStartedAtRef.current);
-          const next = await analyzePracticeRecording(blob, { referenceBpm: bpm, subdivisionsPerBeat, expectedSteps, expectedPattern: practiceContext.pattern, expectedAccents, expectedChordProgression: practiceContext.chordProgression, calibrationNoiseFloor: room?.noiseFloor, instrumentProfile: profile, pitchScoringMode: scoringMode, targetSignatures: chordProfile?.signatures, expectedFirstOnsetMs, timingProfile: personalSnapshot });
+          const next = await analyzePracticeRecording(blob, { referenceBpm: bpm, subdivisionsPerBeat, meter, expectedSteps, expectedPattern: practiceContext.pattern, expectedAccents, expectedChordProgression: practiceContext.chordProgression, calibrationNoiseFloor: room?.noiseFloor, instrumentProfile: profile, pitchScoringMode: scoringMode, targetSignatures: chordProfile?.signatures, expectedFirstOnsetMs, timingProfile: personalSnapshot });
           next.practiceContext = practiceContext;
           next.referenceVoice = { technique: targetTechnique, sound: targetSound };
           next.recordingId = `right-hand:${exerciseId}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`; next.reviewAccepted = true;
@@ -158,7 +160,7 @@ export default function RightHandRecordingCoach({ bpm, subdivisionsPerBeat, expe
       <label>Scoring<select value={scoringMode} onChange={(event) => setScoringMode(event.target.value as PitchScoringMode)}><option value="timing">Timing only</option><option value="root">Chord root evidence</option><option value="quality">Root + quality evidence</option></select></label>
       <label>Recording privacy<select value={privacy} onChange={(event) => setPrivacy(event.target.value as PrivacyMode)}><option value="device">Keep last two on device</option><option value="manual">Export manually; do not retain</option><option value="teacher">Teacher-share-ready metadata</option></select></label>
     </div>
-    <MicPreflight disabled={busy} onBeforeRecord={onBeforeRecord} onStatusChange={setStatus} />
+    <MicPreflight disabled={busy} profileId={selectedProfile?.id} onBeforeRecord={onBeforeRecord} onStatusChange={setStatus} />
     <TimingProfile value={personalTiming} onChange={setPersonalTiming} disabled={busy} />
     <p className="recording-privacy-note">{privacy === "device" ? "Audio stays only in this browser’s IndexedDB until you delete it or clear site data. Two recent takes are kept; up to four references can be pinned across drills." : privacy === "manual" ? "New audio remains in memory only for this open session. Nothing is uploaded." : "Only a JSON score summary can be prepared. Audio is never attached or uploaded automatically."} Wear headphones if another device supplies a reference; Chord Hero pauses its practice audio before recording.</p>
     <div className="recording-actions"><button type="button" onClick={status === "recording" ? stop : () => void start()} disabled={busy && status !== "recording"}>{status === "recording" ? "Stop & score" : status === "analysing" ? "Analysing…" : status === "requesting" ? "Requesting microphone…" : current ? "Record another take" : "Record 8-sec take"}</button>{currentBlob && privacy !== "device" ? <button type="button" onClick={() => download(currentBlob, `chord-hero-${exerciseId}-take.webm`)}>Export audio manually</button> : null}{analysis && privacy === "teacher" ? <button type="button" onClick={exportMetadata}>Export teacher summary</button> : null}</div>

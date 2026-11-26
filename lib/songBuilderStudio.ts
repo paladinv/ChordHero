@@ -147,7 +147,7 @@ export function generatePattern(composition: SongComposition, sectionId: string,
   return next;
 }
 
-export type StepGroove = { kick: boolean[]; snare: boolean[]; hat: boolean[] };
+export type StepGroove = { kick: boolean[]; snare: boolean[]; hat: boolean[]; ghostSnare?: boolean[]; fill?: boolean };
 export type StrumPatternStep = { direction: "down" | "up" | "rest"; accent: boolean };
 export type StrumPattern = StrumPatternStep[];
 /** Apply a reusable 16-step strum pattern to the chord changes across a section. */
@@ -201,9 +201,19 @@ export function generateStepGroove(composition: SongComposition, sectionId: stri
       const startBeat = beats * step / 16;
       for (const [row, midi] of [[groove.kick, 36], [groove.snare, 38], [groove.hat, 42]] as const) {
         if (!row[step]) continue;
-        const accent = midi !== 42 && (step === 0 || step === 8);
-        events.push({ id: uid(), kind: "note", startBeat, durationBeats: Math.min(.15, beats - startBeat), midiPitches: [midi], velocity: accent ? .95 : midi === 42 ? .52 : .72, accent });
+        const ghost = midi === 38 && groove.ghostSnare?.[step] === true;
+        const accent = midi !== 42 && !ghost && (step === 0 || step === 8);
+        events.push({ id: uid(), kind: "note", startBeat, durationBeats: Math.min(.15, beats - startBeat), midiPitches: [midi], velocity: ghost ? .28 : accent ? .95 : midi === 42 ? .52 : .72, accent });
       }
+    }
+    if (groove.fill && measureIndex === count - 1) {
+      const fillPitches = [45, 47, 48, 50];
+      const fillStep = Math.min(0.25, beats / 4);
+      const fillStart = Math.max(0, beats - fillStep * fillPitches.length);
+      fillPitches.forEach((pitch, index) => {
+        const startBeat = fillStart + index * fillStep;
+        events.push({ id: uid(), kind: "note", startBeat, durationBeats: Math.min(.15, fillStep, beats - startBeat), midiPitches: [pitch], velocity: index === 3 ? .92 : .62 + index * .06, accent: index === 3 });
+      });
     }
     next = editMeasure(next, sectionId, trackId, measureIndex, (measure) => ({ ...measure, events: events.sort((left, right) => left.startBeat - right.startBeat || (left.midiPitches?.[0] ?? 0) - (right.midiPitches?.[0] ?? 0)) }));
   }

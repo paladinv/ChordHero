@@ -133,7 +133,7 @@ struct SongDefinition: Codable, Identifiable, Hashable, Sendable {
     let artist: String
     let source: String
     let license: String
-    let rights: SongRightsMetadata? = nil
+    let rights: SongRightsMetadata?
     let difficulty: String
     let bpm: Int
     let key: String
@@ -141,9 +141,31 @@ struct SongDefinition: Codable, Identifiable, Hashable, Sendable {
     let tags: [String]
     let sections: [SongSection]
     let variations: [SongVariation]
-    let origin: String? = nil
-    let sourceUrl: String? = nil
-    let notes: String? = nil
+    let origin: String?
+    let sourceUrl: String?
+    let notes: String?
+    let partLanes: [SongArrangementPart]?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, artist, source, license, rights, difficulty, bpm, key, timeSignature, tags, sections, variations, origin, sourceUrl, notes, partLanes
+    }
+
+    init(id: String, title: String, artist: String, source: String, license: String, rights: SongRightsMetadata? = nil, difficulty: String, bpm: Int, key: String, timeSignature: String, tags: [String], sections: [SongSection], variations: [SongVariation], origin: String? = nil, sourceUrl: String? = nil, notes: String? = nil, partLanes: [SongArrangementPart]? = nil) {
+        self.id = id; self.title = title; self.artist = artist; self.source = source; self.license = license; self.rights = rights
+        self.difficulty = difficulty; self.bpm = bpm; self.key = key; self.timeSignature = timeSignature; self.tags = tags
+        self.sections = sections; self.variations = variations; self.origin = origin; self.sourceUrl = sourceUrl; self.notes = notes; self.partLanes = partLanes
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id); title = try values.decode(String.self, forKey: .title); artist = try values.decode(String.self, forKey: .artist)
+        source = try values.decode(String.self, forKey: .source); license = try values.decode(String.self, forKey: .license); rights = try values.decodeIfPresent(SongRightsMetadata.self, forKey: .rights)
+        difficulty = try values.decode(String.self, forKey: .difficulty); bpm = try values.decode(Int.self, forKey: .bpm); key = try values.decode(String.self, forKey: .key)
+        timeSignature = try values.decode(String.self, forKey: .timeSignature); tags = try values.decode([String].self, forKey: .tags)
+        sections = try values.decode([SongSection].self, forKey: .sections); variations = try values.decode([SongVariation].self, forKey: .variations)
+        origin = try values.decodeIfPresent(String.self, forKey: .origin); sourceUrl = try values.decodeIfPresent(String.self, forKey: .sourceUrl)
+        notes = try values.decodeIfPresent(String.self, forKey: .notes); partLanes = try values.decodeIfPresent([SongArrangementPart].self, forKey: .partLanes)
+    }
 
     var chords: [String] {
         sections.flatMap { section in section.blocks.compactMap { block in block.type == .chords ? block.chords : nil }.flatMap { $0 } }
@@ -151,6 +173,21 @@ struct SongDefinition: Codable, Identifiable, Hashable, Sendable {
 
     var strumPattern: String { variations.first?.pattern ?? "D - D -" }
     var strumFeel: String { variations.first?.feel ?? "Practice the changes slowly." }
+}
+
+struct SongArrangementPart: Codable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let kind: String
+    let instrument: String
+    let performer: String?
+    let notes: String?
+    let sections: [SongArrangementPartSection]
+}
+
+struct SongArrangementPartSection: Codable, Hashable, Sendable {
+    let sectionId: String
+    let content: String
 }
 
 struct SongRightsMetadata: Codable, Hashable, Sendable {

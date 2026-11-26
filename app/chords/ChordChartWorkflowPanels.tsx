@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { beatsPerBar, type ExpandedOccurrence } from "../../lib/chordChartArrangement";
-import type { ChartPartInstrument, SavedInstrumentPart } from "../../lib/chordChartParts";
+import { beatsPerBar, paginateArrangementItems, type ExpandedOccurrence } from "../../lib/chordChartArrangement";
+import type { ChartPartInstrument, SavedInstrumentPart, SavedPartVoicing } from "../../lib/chordChartParts";
 
 /** The optional section-level material shown alongside the arrangement. */
 export type ArrangementCue = {
@@ -36,6 +36,7 @@ type ArrangementBar = {
   bpm: number;
   beats: number;
   number: number;
+  manualPageBreakBefore?: boolean;
   segments: ArrangementSegment[];
 };
 
@@ -108,6 +109,7 @@ const groupedBars = (sequence: ExpandedOccurrence[]): ArrangementBar[] => {
           bpm: first.bpm,
           beats: beatsInBar,
           number: barIndex + 1,
+          ...(barIndex === 0 && occurrence.manualPageBreakBefore ? { manualPageBreakBefore: true } : {}),
           segments: [segment],
         });
         position += segmentDuration;
@@ -119,12 +121,7 @@ const groupedBars = (sequence: ExpandedOccurrence[]): ArrangementBar[] => {
 };
 
 const pageGroups = (bars: ArrangementBar[]): ArrangementPage[] => {
-  const pages: ArrangementPage[] = [];
-  for (let index = 0; index < bars.length; index += 8) {
-    const pageBars = bars.slice(index, index + 8);
-    pages.push({ key: `page-${index / 8 + 1}`, bars: pageBars });
-  }
-  return pages;
+  return paginateArrangementItems(bars, 8).map((pageBars, index) => ({ key: `page-${index + 1}`, bars: pageBars }));
 };
 
 const sectionCue = (cues: Record<string, ArrangementCue> | undefined, sectionId: string, sectionTitle: string) => cues?.[sectionId] ?? cues?.[sectionTitle];
@@ -181,6 +178,33 @@ const PreviewPages = ({ pages, cues }: { pages: ArrangementPage[]; cues?: Record
   </div>
 );
 
+function SavedPartDiagram({ voicing, label }: { voicing: SavedPartVoicing; label: string }) {
+  const strings = voicing.frets.length;
+  const left = 30, right = 30 + Math.max(1, strings - 1) * 24, top = 36, bottom = 126;
+  const fretCount = 5;
+  const base = Math.max(1, voicing.baseFret);
+  const descriptions = voicing.frets.map((fret, index) => `string ${index + 1} ${fret < 0 ? "muted" : fret === 0 ? "open" : `fret ${fret}`}`).join(", ");
+  return <svg className="chart-part-diagram" viewBox="0 0 190 150" role="img" aria-label={`${label}: ${descriptions}; base fret ${base}`}>
+    <title>{label} · fretboard diagram, base fret {base}</title>
+    {Array.from({ length: fretCount + 1 }, (_, index) => <line key={`fret-${index}`} x1={left} x2={right} y1={top + (bottom - top) * index / fretCount} y2={top + (bottom - top) * index / fretCount} stroke="currentColor" strokeWidth={index === 0 && base === 1 ? 2 : 1} />)}
+    {Array.from({ length: strings }, (_, index) => <line key={`string-${index}`} x1={left + index * 24} x2={left + index * 24} y1={top} y2={bottom} stroke="currentColor" strokeWidth={1} />)}
+    <text x="4" y="22" fontSize="10" fill="currentColor">{base === 1 ? "open" : `fret ${base}`}</text>
+    {voicing.frets.map((fret, index) => {
+      const x = left + index * 24;
+      if (fret < 0 || fret === 0) return <text key={`mark-${index}`} x={x} y={24} textAnchor="middle" fontSize="12" fontWeight="bold" fill="currentColor">{fret < 0 ? "×" : "○"}</text>;
+      const row = Math.max(0, Math.min(fretCount - 1, fret - base));
+      const y = top + (bottom - top) * (row + 0.5) / fretCount;
+      return <g key={`mark-${index}`}><circle cx={x} cy={y} r="7" fill="currentColor" /><text x={x} y={y + 3} textAnchor="middle" fontSize="8" fill="var(--surface, white)">{voicing.intervals[index] || "•"}</text></g>;
+    })}
+    <text x={right + 9} y={bottom + 12} fontSize="9" fill="currentColor">{strings} strings</text>
+  </svg>;
+}
+
+function SavedPartDiagramDisclosure({ voicing, label }: { voicing: SavedPartVoicing; label: string }) {
+  const [open, setOpen] = useState(false);
+  return <div><button className="btn ghost" type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{open ? "Hide fretboard diagram" : "Show fretboard diagram"}</button>{open ? <SavedPartDiagram voicing={voicing} label={label} /> : null}</div>;
+}
+
 /** A bounded, repeat-aware chart preview that is suitable for screen or print. */
 export function ArrangementPreview({ sequence, cues, printable = false }: ArrangementPreviewProps) {
   const pages = useMemo(() => pageGroups(groupedBars(sequence)), [sequence]);
@@ -193,7 +217,7 @@ export function ArrangementPreview({ sequence, cues, printable = false }: Arrang
 }
 
 export function ChartInstrumentPartsEditor({
-  parts, sections, instrumentLabels, tuningChoices, disabled, maxParts, onAdd, onUpdate, onRemove,
+  parts, sections, instrumentLabels, tuningChoices, disabled, maxParts, practiceSummary, onAdd, onUpdate, onRemove, onGenerateVoicings, onPractice,
 }: {
   parts: SavedInstrumentPart[];
   sections: string[];
@@ -201,13 +225,16 @@ export function ChartInstrumentPartsEditor({
   tuningChoices: Record<ChartPartInstrument, Array<{ label: string; notes: string[] }>>;
   disabled: boolean;
   maxParts: number;
+  practiceSummary: Record<string, { checks: number; clean: number; missed: number; hitRatePercent: number | null; latestAt: string | null }>;
   onAdd: () => void;
   onUpdate: (id: string, patch: Partial<SavedInstrumentPart>) => void;
   onRemove: (id: string) => void;
+  onGenerateVoicings: (part: SavedInstrumentPart) => SavedPartVoicing[];
+  onPractice: (part: SavedInstrumentPart, chord: string, outcome: "clean" | "missed") => void;
 }) {
   return <section className="chart-control-group chart-instrument-parts" aria-label="Saved multi-instrument parts">
     <div className="chart-control-heading"><div><span className="label">Arrangement parts · {parts.length}/{maxParts}</span><h2>Save instrument-specific parts</h2></div><button className="btn" type="button" disabled={disabled || parts.length >= maxParts} onClick={onAdd}>Add part</button></div>
-    <p className="muted">Each part keeps its instrument, tuning, capo, section, and chord-symbol sequence with the chart. Symbols are arrangement notes, not verified instrument voicings; use Deeper chord tools for local voicing candidates. Changes remain a draft until you save the chart.</p>
+    <p className="muted">Each part keeps its instrument, tuning, capo, chord-symbol sequence, and generated shapes with the chart. Shape generation is bounded; each saved voicing is rechecked against its chord formula and the part&apos;s tuning/capo. Changes remain a draft until you save the chart.</p>
     {parts.length ? <div className="chart-section-cue-grid">{parts.map((part) => {
       const choices = tuningChoices[part.instrument];
       const currentTuning = part.tuning.join(" ");
@@ -217,15 +244,20 @@ export function ChartInstrumentPartsEditor({
         <label>Instrument<select disabled={disabled} value={part.instrument} onChange={(event) => {
           const nextInstrument = event.target.value as ChartPartInstrument;
           const nextTuning = tuningChoices[nextInstrument][0]?.notes ?? part.tuning;
-          onUpdate(part.id, { instrument: nextInstrument, tuning: nextTuning.slice() });
+          onUpdate(part.id, { instrument: nextInstrument, tuning: nextTuning.slice(), voicings: [] });
         }}>{(Object.keys(instrumentLabels) as ChartPartInstrument[]).map((instrument) => <option key={instrument} value={instrument}>{instrumentLabels[instrument]}</option>)}</select></label>
         <label>Section<select disabled={disabled} value={part.section} onChange={(event) => onUpdate(part.id, { section: event.target.value })}><option value="">Whole arrangement</option>{part.section && !sections.includes(part.section) ? <option value={part.section}>{part.section} · retained</option> : null}{sections.map((section) => <option key={section} value={section}>{section}</option>)}</select></label>
         <label>Tuning, low to high<select disabled={disabled} value={hasTuningChoice ? currentTuning : "custom"} onChange={(event) => {
           const choice = choices.find((candidate) => candidate.notes.join(" ") === event.target.value);
-          if (choice) onUpdate(part.id, { tuning: choice.notes.slice() });
+          if (choice) onUpdate(part.id, { tuning: choice.notes.slice(), voicings: [] });
         }}>{!hasTuningChoice ? <option value="custom">Custom · {currentTuning}</option> : null}{choices.map((choice) => <option key={choice.notes.join("-")} value={choice.notes.join(" ")}>{choice.label} · {choice.notes.join(" ")}</option>)}</select></label>
-        <label>Capo<input disabled={disabled} type="number" min={0} max={24} value={part.capo} onChange={(event) => onUpdate(part.id, { capo: Math.max(0, Math.min(24, Number(event.target.value) || 0)) })} /></label>
-        <label>Chord sequence<textarea disabled={disabled} maxLength={4000} value={part.chords} placeholder="e.g. G D Em C" onChange={(event) => onUpdate(part.id, { chords: event.target.value })} /></label>
+        <label>Capo<input disabled={disabled} type="number" min={0} max={24} value={part.capo} onChange={(event) => onUpdate(part.id, { capo: Math.max(0, Math.min(24, Number(event.target.value) || 0)), voicings: [] })} /></label>
+        <label>Chord sequence<textarea disabled={disabled} maxLength={4000} value={part.chords} placeholder="e.g. G D Em C" onChange={(event) => onUpdate(part.id, { chords: event.target.value, voicings: [] })} /></label>
+        <div className="chart-action-row"><button className="btn" type="button" disabled={disabled || !part.chords.trim()} onClick={() => onUpdate(part.id, { voicings: onGenerateVoicings(part) })}>Generate &amp; validate playable shapes</button><span className="muted">Search uses this part&apos;s tuning and capo; up to 32 symbols × 2 shapes.</span></div>
+        {part.voicings?.length ? <div className="chart-generated-list" aria-label={`${part.name} verified voicings`}>{part.voicings.map((voicing, index) => {
+          const stats = practiceSummary[`${part.id}:${voicing.chord}`] ?? { checks: 0, clean: 0 };
+          return <article key={`${voicing.chord}-${index}`} className="chart-generated-voicing"><strong>{voicing.chord} · {voicing.likelyBarre ? "likely barre" : "no likely barre"}</strong><SavedPartDiagramDisclosure voicing={voicing} label={`${part.name} ${voicing.chord}`} /><span>Fret positions, low to high: {voicing.frets.map((fret) => fret < 0 ? "×" : fret).join(" ")}</span><span>Sounding notes: {voicing.notes.filter((note) => note !== "×").join(" · ")}</span><span>Intervals: {voicing.intervals.filter((interval) => interval !== "×").join(" · ")} · base fret {voicing.baseFret}</span><div className="chart-action-row"><button className="btn ghost" type="button" disabled={disabled} onClick={() => onPractice(part, voicing.chord, "clean")}>Mark clean</button><button className="btn ghost" type="button" disabled={disabled} onClick={() => onPractice(part, voicing.chord, "missed")}>Mark missed</button><span className="muted">Part evidence: {stats.clean} clean / {stats.checks} checks</span></div></article>;
+        })}</div> : null}
         <button className="btn ghost" type="button" disabled={disabled} onClick={() => onRemove(part.id)}>Remove {part.name || "part"}</button>
       </article>;
     })}</div> : <p className="muted">No saved instrument parts yet. Add a part to capture a separate progression, tuning, and capo for another band role or instrument.</p>}

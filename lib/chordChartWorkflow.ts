@@ -26,12 +26,18 @@ export type ChordProLine = {
   raw: string;
   lyrics: string;
   occurrences: ChordProOccurrence[];
+  section?: string;
+  comment?: string;
+  lyricLanes?: { lead?: string; harmony?: string; backing?: string };
+  repeats?: number;
 };
 
 export type ChordProDocument = {
   title?: string;
   key?: string;
   meter: string;
+  tempo?: number;
+  capo?: number;
   lines: ChordProLine[];
   occurrences: ChordProOccurrence[];
 };
@@ -62,15 +68,44 @@ export function parseChordProDocument(input: string, meter = "4/4"): ChordProDoc
   const occurrences: ChordProOccurrence[] = [];
   let title: string | undefined;
   let key: string | undefined;
+  let tempo: number | undefined;
+  let capo: number | undefined;
+  let activeSection = "";
+  let activeRepeats = 1;
+  let safeMeterValue = safeMeter;
   let occurrenceNumber = 0;
   source.split(/\r?\n/).slice(0, MAX_CHORDPRO_LINES).forEach((raw, lineOffset) => {
     const line = lineOffset + 1;
-    const directive = raw.match(/^\s*\{(title|t|key|k)\s*:\s*([^}]*)\}\s*$/i);
+    const directive = raw.match(/^\s*\{([a-z_]+)\s*(?::\s*([^}]*))?\}\s*$/i);
+    let comment: string | undefined;
+    let commentLane: { lane: "lead" | "harmony" | "backing"; text: string } | undefined;
     if (directive) {
-      const value = cleanText(directive[2], 120).trim();
-      if (/^t(?:itle)?$/i.test(directive[1])) title = value || undefined;
-      if (/^k(?:ey)?$/i.test(directive[1])) key = value || undefined;
+      const name = directive[1].toLowerCase();
+      const value = cleanText(directive[2] ?? "", 240).trim();
+      if (name === "t" || name === "title") title = value || undefined;
+      else if (name === "k" || name === "key") key = value || undefined;
+      else if (name === "time" || name === "timesig" || name === "time_signature") safeMeterValue = normalizeWorkflowMeter(value, safeMeterValue);
+      else if (name === "tempo") { const parsed = Number(value.match(/\d+(?:\.\d+)?/)?.[0]); if (Number.isFinite(parsed)) tempo = Math.max(30, Math.min(300, Math.round(parsed))); }
+      else if (name === "capo") { const parsed = Number(value.match(/\d+/)?.[0]); if (Number.isFinite(parsed)) capo = Math.max(0, Math.min(24, Math.round(parsed))); }
+      else if (["repeat", "repeats", "repeat_count", "start_of_repeat"].includes(name)) { const parsed = Number(value.match(/\d+/)?.[0] ?? 2); if (Number.isFinite(parsed)) activeRepeats = Math.max(1, Math.min(8, Math.round(parsed))); }
+      else if (["start_of_verse", "begin_of_verse", "sov"].includes(name)) activeSection = value || "Verse";
+      else if (["start_of_chorus", "begin_of_chorus", "soc"].includes(name)) activeSection = value || "Chorus";
+      else if (["start_of_bridge", "begin_of_bridge", "sob"].includes(name)) activeSection = value || "Bridge";
+      else if (["start_of_pre_chorus", "begin_of_pre_chorus"].includes(name)) activeSection = value || "Pre-Chorus";
+      else if (["end_of_verse", "end_of_chorus", "end_of_bridge", "end_of_pre_chorus", "eov", "eoc", "eob", "end_of_tab"].includes(name)) { activeSection = ""; activeRepeats = 1; }
+      else if (name === "end_of_repeat") activeRepeats = 1;
+      else if (name === "comment" || name === "comment_italic" || name === "comment_box") {
+        const lane = value.match(/^(lead|harmony|backing)\s*:\s*(.*)$/i);
+        if (lane) commentLane = { lane: lane[1].toLowerCase() as "lead" | "harmony" | "backing", text: cleanText(lane[2], 240).trim() };
+        else comment = value;
+      }
     }
+    if (commentLane) {
+      const previousLine = lines.at(-1);
+      if (previousLine?.occurrences.length) previousLine.lyricLanes = { ...previousLine.lyricLanes, [commentLane.lane]: commentLane.text };
+    }
+    const lineMeter = safeMeterValue;
+    const activeBeatsPerBar = Math.max(1, Math.min(16, Number(lineMeter.split("/")[0]) || beatsPerBar));
     const tags = [...raw.matchAll(/\[([^\]]{1,64})\]/g)];
     const validTags = tags.flatMap((tag) => {
       const symbol = cleanText(tag[1], 64).trim();
@@ -82,7 +117,7 @@ export function parseChordProDocument(input: string, meter = "4/4"): ChordProDoc
       const nextTag = validTags[index + 1]?.index ?? raw.length;
       const after = raw.slice(tag.index + tag.symbol.length + 2, nextTag).replace(/\[[^\]]*\]/g, "");
       const beatNumber = index + 1;
-      const confidence: ChordProOccurrence["confidence"] = beatNumber > beatsPerBar
+      const confidence: ChordProOccurrence["confidence"] = beatNumber > activeBeatsPerBar
         ? "out-of-bar"
         : validTags.length > 1 ? "ambiguous" : "estimated";
       occurrenceNumber += 1;
@@ -91,8 +126,8 @@ export function parseChordProDocument(input: string, meter = "4/4"): ChordProDoc
         line,
         column: tag.index + 1,
         occurrence: occurrenceNumber,
-        bar: Math.floor((beatNumber - 1) / beatsPerBar) + 1,
-        beat: ((beatNumber - 1) % beatsPerBar) + 1,
+        bar: Math.floor((beatNumber - 1) / activeBeatsPerBar) + 1,
+        beat: ((beatNumber - 1) % activeBeatsPerBar) + 1,
         confidence,
         lyricBefore: cleanText(prior).trim(),
         lyricAfter: cleanText(after).trim(),
@@ -101,9 +136,9 @@ export function parseChordProDocument(input: string, meter = "4/4"): ChordProDoc
       return [result];
     });
     const lyrics = cleanText(raw.replace(/\[[^\]]*\]/g, "")).trim();
-    lines.push({ line, raw: cleanText(raw, 1000), lyrics, occurrences: lineOccurrences });
+    lines.push({ line, raw: cleanText(raw, 1000), lyrics, occurrences: lineOccurrences, ...(activeSection ? { section: activeSection } : {}), ...(activeRepeats > 1 ? { repeats: activeRepeats } : {}), ...(comment ? { comment } : {}) });
   });
-  return { title, key, meter: safeMeter, lines, occurrences };
+  return { title, key, meter: safeMeterValue, ...(tempo === undefined ? {} : { tempo }), ...(capo === undefined ? {} : { capo }), lines, occurrences };
 }
 
 export type ChordProConcernSummary = { total: number; ambiguous: number; outOfBar: number; estimated: number; lines: number[] };
@@ -520,5 +555,15 @@ export function migrateChartV6Fields(value: unknown) {
     shapePreferences: normalizeShapePreference(item.shapePreferences),
     transitionHistory: normalizeTransitionHistory(item.transitionHistory),
   };
+}
+
+/** Normalize the optional, locally authored fields introduced in SavedChart v7. */
+export function migrateChartV7Fields(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const item = value as Record<string, unknown>;
+  const intentionalHarmonyKeys = Array.isArray(item.intentionalHarmonyKeys)
+    ? Array.from(new Set(item.intentionalHarmonyKeys.filter((key): key is string => typeof key === "string").map((key) => cleanText(key, 100).trim()).filter(Boolean))).slice(0, 256)
+    : [];
+  return { ...item, version: 7, intentionalHarmonyKeys };
 }
 

@@ -1,4 +1,5 @@
 import type { BeatTiming, ChordCalibrationSignature, HarmonicEvidence, PitchScoringMode } from "./songRecordingAnalysis";
+import { rightHandMeterPosition } from "./rightHandMeter";
 
 const NOTE_NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 const ROOTS: Record<string, number> = { C: 0, "C#": 1, DB: 1, D: 2, "D#": 3, EB: 3, E: 4, F: 5, "F#": 6, GB: 6, G: 7, "G#": 8, AB: 8, A: 9, "A#": 10, BB: 10, B: 11 };
@@ -95,13 +96,13 @@ export function bestChord(chroma: number[]) {
   }, { chord: "—", score: 0 });
 }
 
-export function analyzePitchAndHarmony(channel: Float32Array, sampleRate: number, onsets: number[], beatTimings: BeatTiming[], requestedProgression: string[], subdivisions: number, scoringMode: PitchScoringMode = "quality", targetSignatures: Record<string, ChordCalibrationSignature> = {}, expectedPattern: readonly string[] = []) {
+export function analyzePitchAndHarmony(channel: Float32Array, sampleRate: number, onsets: number[], beatTimings: BeatTiming[], requestedProgression: string[], subdivisions: number, scoringMode: PitchScoringMode = "quality", targetSignatures: Record<string, ChordCalibrationSignature> = {}, expectedPattern: readonly string[] = [], meter = "4/4") {
   const pitchCandidates = onsets.slice(0, 10).map((onset) => detectFundamental(channel, sampleRate, Math.floor((onset / 1000 + 0.04) * sampleRate))).filter((item): item is NonNullable<typeof item> => Boolean(item));
   const detectedPitch = pitchCandidates.length ? pitchCandidates.reduce((best, item) => item.confidence > best.confidence ? item : best) : null;
   const progression = requestedProgression.filter((chord) => chordTemplate(chord));
   const harmonicEvidence: HarmonicEvidence[] = progression.length ? beatTimings.slice(0, Math.min(16, beatTimings.length)).flatMap((beat) => {
     if (beat.observedMs === null) return [];
-    const expectedChord = progression[Math.floor(beat.step / Math.max(1, subdivisions * 4)) % progression.length];
+    const expectedChord = progression[rightHandMeterPosition(beat.step, subdivisions, meter).absoluteBar % progression.length];
     const center = Math.floor(((beat.observedMs ?? beat.expectedMs) / 1000) * sampleRate);
     const chroma = chromaForWindow(channel, sampleRate, center);
     const templateConfidence = scoringMode === "root" ? rootScore(chroma, expectedChord) : scoreChord(chroma, expectedChord);

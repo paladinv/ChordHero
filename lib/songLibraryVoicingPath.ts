@@ -1,4 +1,5 @@
 import type { Chord } from "../components/ChordDiagram";
+import type { SongChordShapePreference } from "./songLibrary";
 
 export type VoicingPathStep = { chordName: string; chord: Chord; handPosition: number; transitionCost: number };
 export type VoicingPathPlan = { steps: VoicingPathStep[]; totalCost: number; omittedChords: string[] };
@@ -8,17 +9,23 @@ const handPosition = (chord: Chord) => {
   return fretted.length ? fretted[Math.floor((fretted.length - 1) / 2)] : 1;
 };
 
+export function chordShapePreferenceKey(chord: Chord): string {
+  return chord.frets.join(",") + ":" + (chord.barre?.fret ?? "");
+}
+
 const spanPenalty = (chord: Chord, maxSpan: number) => {
   const fretted = chord.frets.filter((fret) => fret > 0);
   return fretted.length ? Math.max(0, Math.max(...fretted) - Math.min(...fretted) - maxSpan) * 8 : 0;
 };
 
-function shapeCost(chord: Chord, avoidBarre: boolean, maxSpan: number) {
+function shapeCost(chord: Chord, name: string, avoidBarre: boolean, maxSpan: number, preferences: SongChordShapePreference[] = []) {
   const position = handPosition(chord);
   const fretPenalty = Math.max(0, position - 5) * 1.5;
   const barrePenalty = avoidBarre && chord.barre ? 18 : 0;
   const fingerPenalty = new Set((chord.fingers ?? []).filter(Boolean)).size * 0.35;
-  return fretPenalty + barrePenalty + fingerPenalty + spanPenalty(chord, maxSpan);
+  const preference = preferences.find((item) => item.instrument === "guitar" && item.chord.toLocaleLowerCase() === name.toLocaleLowerCase() && item.shapeKey === chordShapePreferenceKey(chord));
+  const comfortBias = preference?.comfort === "preferred" ? -14 : preference?.comfort === "avoid" ? 28 : 0;
+  return fretPenalty + barrePenalty + fingerPenalty + spanPenalty(chord, maxSpan) + comfortBias;
 }
 
 function transitionCost(left: Chord, right: Chord) {
@@ -32,7 +39,7 @@ function transitionCost(left: Chord, right: Chord) {
 }
 
 /** Globally minimizes authored shape movement using a bounded dynamic-programming path. */
-export function planSongVoicingPath(chordSequence: string[], catalog: Chord[], options: { avoidBarre?: boolean; maxFretSpan?: number; maximumChords?: number } = {}): VoicingPathPlan {
+export function planSongVoicingPath(chordSequence: string[], catalog: Chord[], options: { avoidBarre?: boolean; maxFretSpan?: number; maximumChords?: number; preferences?: SongChordShapePreference[] } = {}): VoicingPathPlan {
   const sequence = chordSequence.map((name) => name.trim()).filter(Boolean).slice(0, Math.max(1, Math.min(64, options.maximumChords ?? 32)));
   const uniqueShapes = new Map<string, Chord[]>();
   for (const chord of catalog) {
@@ -50,7 +57,7 @@ export function planSongVoicingPath(chordSequence: string[], catalog: Chord[], o
   if (!positions.length) return { steps: [], totalCost: 0, omittedChords };
   const maxSpan = Math.max(1, Math.min(6, options.maxFretSpan ?? 4));
   const first = positions[0];
-  let costs = candidates[first].map((shape) => shapeCost(shape, options.avoidBarre === true, maxSpan));
+  let costs = candidates[first].map((shape) => shapeCost(shape, sequence[first], options.avoidBarre === true, maxSpan, options.preferences));
   const backPointers: number[][] = [];
   let previousPosition = first;
   for (const position of positions.slice(1)) {
@@ -58,7 +65,7 @@ export function planSongVoicingPath(chordSequence: string[], catalog: Chord[], o
       let best = Number.POSITIVE_INFINITY;
       for (let priorIndex = 0; priorIndex < candidates[previousPosition].length; priorIndex += 1) {
         const prior = candidates[previousPosition][priorIndex];
-        best = Math.min(best, costs[priorIndex] + transitionCost(prior, shape) + shapeCost(shape, options.avoidBarre === true, maxSpan));
+        best = Math.min(best, costs[priorIndex] + transitionCost(prior, shape) + shapeCost(shape, sequence[position], options.avoidBarre === true, maxSpan, options.preferences));
       }
       return best;
     });

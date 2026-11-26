@@ -17,7 +17,7 @@ export function readPracticeAudioPreferences() {
   } catch { return { audioMuted: false, audioVolume: 0.8, haptics: false, reducedMotion: false }; }
 }
 
-export function saveRightHandPracticeResult(result: { area: "rightHand"; itemId: string; title: string; seconds: number; score?: number; misses?: number; tempo?: number; note?: string; recordingId?: string; reviewAccepted?: boolean; scoreReliability?: "reliable" | "limited" | "insufficient"; timingEvidenceCount?: number; expectedTimingCount?: number; rightHandContext?: { tempo: number; pattern: string[]; chordProgression: string[]; scoringMode: "timing" | "root" | "quality"; instrumentProfile: "acoustic" | "electric"; retained: boolean } }) {
+export function saveRightHandPracticeResult(result: { area: "rightHand"; itemId: string; title: string; seconds: number; score?: number; misses?: number; tempo?: number; note?: string; recordingId?: string; reviewAccepted?: boolean; scoreReliability?: "reliable" | "limited" | "insufficient"; timingEvidenceCount?: number; expectedTimingCount?: number; rightHandContext?: { tempo: number; pattern: string[]; chordProgression: string[]; scoringMode: "timing" | "root" | "quality"; instrumentProfile: "acoustic" | "electric"; retained: boolean; meter?: string } }) {
   void import("./practicePlatform").then(({ recordPracticeResult }) => recordPracticeResult(result));
 }
 

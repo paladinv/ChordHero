@@ -1,5 +1,5 @@
 import type { LibrarySong, SongSetlist } from "./songLibrary";
-import { barBeatSeconds, buildSongTimeline, measureClickCount, meterParts } from "./songBuilder";
+import { barBeatSeconds, buildSongTimeline, measureClickCount, meterParts, resolveSongMixAt } from "./songBuilder";
 import { createSongBuilderAudio } from "./songBuilderAudio";
 import { loadSongBuilderSoundFont } from "./songBuilderSoundfont";
 export function encodeWav(buffer: AudioBuffer) {
@@ -36,21 +36,14 @@ export async function renderSongWav(song: LibrarySong, trackId?: string, tempoSc
   player.updateMaster(song.composition.master);
   const tracks = song.composition.tracks.map((track) => ({ ...track, muted: trackId ? track.id !== trackId : track.muted, solo: trackId ? track.id === trackId : track.solo }));
   player.updateMix(tracks);
-  let lastMixSection = "";
   let mixedTracks = tracks;
   for (const bar of timeline.bars) {
     const occurrence = song.composition.sections.find((item) => item.id === bar.sectionId);
     const source = occurrence?.linkedTo ? song.composition.sections.find((item) => item.id === occurrence.linkedTo) : undefined;
-    if (bar.sectionId !== lastMixSection) {
-      lastMixSection = bar.sectionId;
-      const mix = { ...(source?.mixByTrack ?? {}), ...(occurrence?.mixByTrack ?? {}) };
-      mixedTracks = tracks.map((item) => ({ ...item, ...(mix[item.id] ?? {}) }));
-      player.updateMix(mixedTracks, bar.startsAt);
-    }
-    const points = [...(source?.mixAutomation ?? []), ...(occurrence?.mixAutomation ?? [])].filter((point) => point.measure === bar.measureIndex + 1 && point.beat < bar.measureBeats).sort((left, right) => left.beat - right.beat);
-    for (const point of points) {
-      mixedTracks = mixedTracks.map((item) => item.id !== point.trackId ? item : { ...item, volume: point.volume ?? item.volume, pan: point.pan ?? item.pan, reverb: point.reverb ?? item.reverb });
-      player.updateMix(mixedTracks, bar.startsAt + barBeatSeconds(bar, point.beat));
+    const allPoints = [...(source?.mixAutomation ?? []), ...(occurrence?.mixAutomation ?? [])];
+    for (let beat = 0; beat < bar.measureBeats; beat += 0.25) {
+      mixedTracks = resolveSongMixAt(tracks, allPoints, timeline.bars, bar.index, beat, { ...(source?.mixByTrack ?? {}), ...(occurrence?.mixByTrack ?? {}) });
+      player.updateMix(mixedTracks, bar.startsAt + barBeatSeconds(bar, beat));
     }
   }
   const soundfont = await loadSongBuilderSoundFont().catch(() => undefined);

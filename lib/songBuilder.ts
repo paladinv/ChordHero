@@ -1,5 +1,5 @@
 import { CHORD_LOOKUP } from "./chords";
-import type { LibrarySong, SongComposition, SongCompositionEvent, SongCompositionMeasure, SongCompositionSection, SongCompositionTrack, SongInstrument } from "./songLibrary";
+import type { LibrarySong, SongComposition, SongCompositionEvent, SongCompositionMeasure, SongCompositionSection, SongCompositionTrack, SongInstrument, SongMixAutomationPoint } from "./songLibrary";
 
 export const SONG_BUILDER_TUNINGS: Record<SongInstrument, { label: string; midi: number[] }[]> = {
   guitar: [
@@ -271,6 +271,52 @@ export function barSecondsBeat(bar: TimelineBar, seconds: number) {
   let low = 0; let high = bar.measureBeats;
   for (let i=0;i<24;i++) { const middle=(low+high)/2; if (barBeatSeconds(bar,middle)<seconds) low=middle; else high=middle; }
   return (low+high)/2;
+}
+
+/** Resolve the mix at a score position. Linear points interpolate from the previous value; legacy points hold. */
+export function resolveSongMixAt(
+  tracks: SongCompositionTrack[],
+  points: SongMixAutomationPoint[],
+  bars: TimelineBar[],
+  barIndex: number,
+  beat: number,
+  baseMix: Record<string, { volume?: number; pan?: number; reverb?: number }> = {},
+) {
+  const bar = bars[barIndex];
+  if (!bar) return tracks;
+  const sectionBars = bars.filter((item) => item.sectionId === bar.sectionId && item.repeat === bar.repeat);
+  const sectionStart = sectionBars[0]?.startsAt ?? bar.startsAt;
+  const currentTime = bar.startsAt + barBeatSeconds(bar, beat);
+  const positioned = points.flatMap((point, order) => {
+    const targetBar = sectionBars.find((item) => item.measureIndex + 1 === point.measure);
+    if (!targetBar) return [];
+    return [{ point, order, at: targetBar.startsAt + barBeatSeconds(targetBar, Math.min(point.beat, targetBar.measureBeats)) }];
+  }).sort((left, right) => left.at - right.at || left.order - right.order);
+  const properties = ["volume", "pan", "reverb"] as const;
+  return tracks.map((track) => {
+    const base = baseMix[track.id] ?? {};
+    const resolved = { ...track, ...base };
+    for (const property of properties) {
+      const fallback = base[property] ?? track[property] ?? (property === "volume" ? 1 : 0);
+      const keyframes = positioned.filter((item) => item.point.trackId === track.id && item.point[property] !== undefined);
+      if (!keyframes.length) { resolved[property] = fallback; continue; }
+      let previous: typeof keyframes[number] | undefined;
+      let next: typeof keyframes[number] | undefined;
+      for (const frame of keyframes) {
+        if (frame.at <= currentTime + 0.0001) previous = frame;
+        else { next = frame; break; }
+      }
+      const previousValue = previous?.point[property] ?? fallback;
+      if (next?.point.transition === "linear") {
+        const fromAt = previous?.at ?? sectionStart;
+        const span = next.at - fromAt;
+        const amount = span > 0 ? Math.max(0, Math.min(1, (currentTime - fromAt) / span)) : 1;
+        const targetValue = next.point[property]!;
+        resolved[property] = previousValue + (targetValue - previousValue) * amount;
+      } else resolved[property] = previousValue;
+    }
+    return resolved;
+  });
 }
 
 export function buildSongTimeline(song: LibrarySong, sectionId?: string, tempoScale = 1): SongTimeline {

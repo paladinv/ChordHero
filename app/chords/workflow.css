@@ -133,6 +133,7 @@
 .chart-position-map .is-current { padding: .4rem; border-left: 4px solid var(--accent, #3957d7); background: color-mix(in srgb, var(--accent, #3957d7) 10%, transparent); }
 .chart-generated-list { display: grid; gap: .65rem; margin-top: .75rem; }
 .chart-generated-voicing { display: grid; gap: .45rem; padding: .75rem; border: 1px solid var(--line, #d6dbe0); border-radius: 10px; }
+.chart-part-diagram { width: min(100%, 230px); height: auto; color: var(--text, #17202b); }
 .chart-generated-strings { display: grid; grid-template-columns: repeat(auto-fit, minmax(2.8rem, 1fr)); gap: .25rem; overflow-x: auto; }
 .chart-generated-strings span { display: grid; place-items: center; min-width: 2.4rem; padding: .25rem; border-radius: 8px; background: color-mix(in srgb, var(--surface, #fff) 82%, #8393aa); }
 .chart-generated-strings span.is-root { outline: 2px solid #d05a34; }

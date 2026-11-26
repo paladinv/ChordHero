@@ -30,3 +30,32 @@ export function aggregateEvaluationCohorts(results: CohortResult[]) {
   };
   return { overall: summarize(results), cohorts: (["device", "browser", "instrument", "pickup", "noise"] as const).flatMap((dimension) => [...new Set(results.map((item) => item[dimension] ?? "not supplied"))].map((label) => ({ dimension, label, ...summarize(results.filter((item) => (item[dimension] ?? "not supplied") === label)) }))) };
 }
+
+export type ReliabilityCalibrationSample = {
+  scoreReliability?: "reliable" | "limited" | "insufficient";
+  onsetMetrics: ReturnType<typeof compareReferenceOnsets>;
+};
+
+/**
+ * Compare the app's own signal-quality labels with manually annotated timing.
+ * This is a descriptive local benchmark, not a probability calibration or a
+ * claim that a small user-supplied sample represents other devices.
+ */
+export function summarizeReliabilityCalibration(results: readonly ReliabilityCalibrationSample[]) {
+  const levels = ["reliable", "limited", "insufficient"] as const;
+  return levels.map((label) => {
+    const samples = results.filter((result) => result.scoreReliability === label);
+    const timing = samples.filter((sample) => sample.onsetMetrics.meanAbsoluteErrorMs !== null);
+    const expected = samples.reduce((sum, sample) => sum + sample.onsetMetrics.expected, 0);
+    const observed = samples.reduce((sum, sample) => sum + sample.onsetMetrics.observed, 0);
+    const matched = samples.reduce((sum, sample) => sum + sample.onsetMetrics.matched, 0);
+    const errorTotal = timing.reduce((sum, sample) => sum + (sample.onsetMetrics.meanAbsoluteErrorMs ?? 0) * sample.onsetMetrics.matched, 0);
+    return {
+      label,
+      sampleCount: samples.length,
+      meanAbsoluteErrorMs: matched ? Math.round(errorTotal / matched) : null,
+      coveragePercent: expected ? Math.round(matched / expected * 100) : null,
+      precisionPercent: observed ? Math.round(matched / observed * 100) : null
+    };
+  });
+}

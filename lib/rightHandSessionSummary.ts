@@ -9,11 +9,11 @@ function summarizeHarmonicListeningClues(evidence: RecordingAnalysis["harmonicEv
   return { transitions, mismatches };
 }
 type Take = { id: string; createdAt: string; reviewAccepted?: boolean; analysis: RecordingAnalysis };
-type FullAcceptedRightHandAnalysis = RecordingAnalysis & { practiceContext: { bpm: number; pattern: string[]; chordProgression: string[]; tuning: string; profileId: string; subdivisionsPerBeat: number; technique: "strumming" | "plectrum" | "fingerpicking"; targetSound: "acoustic-strum" | "muted-funk" | "fingerstyle" | "clean-electric" } };
+type FullAcceptedRightHandAnalysis = RecordingAnalysis & { practiceContext: { bpm: number; pattern: string[]; chordProgression: string[]; tuning: string; profileId: string; subdivisionsPerBeat: number; technique: "strumming" | "plectrum" | "fingerpicking"; targetSound: "acoustic-strum" | "muted-funk" | "fingerstyle" | "clean-electric"; meter?: string } };
 function comparisonContext(analysis: RecordingAnalysis) {
   const context = analysis.practiceContext;
   if (!context || !context.profileId || !context.tuning || !Number.isFinite(context.subdivisionsPerBeat) || !context.technique || !context.targetSound || !analysis.analysisOptions?.instrumentProfile || !analysis.analysisOptions.pitchScoringMode) return null;
-  return JSON.stringify({ practiceContext: context, instrumentProfile: analysis.analysisOptions.instrumentProfile, scoringMode: analysis.analysisOptions.pitchScoringMode });
+  return JSON.stringify({ practiceContext: { ...context, meter: context.meter ?? "4/4" }, instrumentProfile: analysis.analysisOptions.instrumentProfile, scoringMode: analysis.analysisOptions.pitchScoringMode });
 }
 export function fullAcceptedRightHandTake(analysis: RecordingAnalysis | null): analysis is FullAcceptedRightHandAnalysis {
   if (!analysis?.recordingId || analysis.reviewAccepted !== true || analysis.scoreReliability !== "reliable" || analysis.signalDiagnostics?.materiallyClipped || !analysis.practiceContext?.pattern.length || analysis.analysisOptions?.scoringWindow) return false;

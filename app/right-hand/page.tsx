@@ -13,11 +13,7 @@ import {
   RightHandTechnique
 } from "../../lib/rightHandExercises";
 import type { RightHandCopyKey } from "../../lib/rightHandCopy";
-import {
-  playRecordedBackingPulse,
-  playRecordedClick,
-  playRecordedGuitarStep,
-} from "../../lib/recordedAudio";
+import { playRecordedClick } from "../../lib/recordedAudio";
 import type { RecordingAnalysis } from "../../lib/songRecordingAnalysis";
 import { RIGHT_HAND_GUIDED_PATHS as GUIDED_PATHS, RIGHT_HAND_PROGRESSIONS as PROGRESSIONS } from "../../lib/rightHandPracticePresets";
 import type { PracticeModeSettings, RightHandChallengeMode, RightHandStylePreset } from "../../components/RightHandAdvancedTools";
@@ -25,7 +21,9 @@ import { useRightHandMidi } from "../../lib/useRightHandMidi";
 import { useRightHandVoiceControl } from "../../lib/useRightHandVoiceControl";
 import { useRightHandTapTempo } from "../../lib/useRightHandTapTempo";
 import { useRightHandRoutineApplication } from "../../lib/useRightHandRoutineApplication";
-import { DEFAULT_RIGHT_HAND_MODE_SETTINGS, describeRightHandStep as describeStep, formatPracticeTime as formatTime, readPracticeAudioPreferences, rememberedRightHandTempo as rememberedTempo, rightHandDynamicsLevel as dynamicsLevel, rightHandExerciseById as exerciseById, rightHandSubdivisionsPerBeat as subdivisionsPerBeat, saveRightHandPracticeResult as savePracticeResult, shouldPlayStyleBacking, validCustomProgression, type ExerciseProgress } from "../../lib/rightHandPracticeRuntime";
+import { DEFAULT_RIGHT_HAND_MODE_SETTINGS, describeRightHandStep as describeStep, formatPracticeTime as formatTime, readPracticeAudioPreferences, rememberedRightHandTempo as rememberedTempo, rightHandExerciseById as exerciseById, rightHandSubdivisionsPerBeat as subdivisionsPerBeat, saveRightHandPracticeResult as savePracticeResult, validCustomProgression, type ExerciseProgress } from "../../lib/rightHandPracticeRuntime";
+import { DEFAULT_RIGHT_HAND_METER, normalizeRightHandMeter, rightHandMeterPulseCount, rightHandMeterPulseDurationMultiplier, rightHandMeterPulsePosition } from "../../lib/rightHandMeter";
+import { speakRightHandPulse, useRightHandPlaybackScheduler } from "../../lib/useRightHandPlaybackScheduler";
 import RightHandFollowAlong from "../../components/RightHandFollowAlong";
 import RightHandPracticeHeader from "../../components/RightHandPracticeHeader";
 import RightHandLearningLaunch from "../../components/RightHandLearningLaunch";
@@ -37,9 +35,11 @@ import { filterRightHandExercises, type RightHandExerciseFilter } from "../../li
 const RightHandRoutineBuilder = dynamic(() => import("../../components/RightHandRoutineBuilder"), { ssr: false });
 const RightHandResumeCard = dynamic(() => import("../../components/RightHandResumeCard"), { ssr: false });
 const RightHandSetupControls = dynamic(() => import("../../components/RightHandSetupControls"), { ssr: false, loading: () => <p className="recording-coach-loading">Loading round settings…</p> });
+const RightHandMeterControls = dynamic(() => import("../../components/RightHandMeterControls"), { ssr: false });
 const RightHandLearningJourney = dynamic(() => import("../../components/RightHandLearningJourney"), { ssr: false });
 const RightHandCourses = dynamic(() => import("../../components/RightHandCourses"), { ssr: false, loading: () => <div className="recording-coach-loading">Loading courses…</div> });
 const RightHandRecordingCoach = dynamic(() => import("../../components/RightHandRecordingCoach"), { ssr: false, loading: () => <div className="recording-coach-loading">Loading coach…</div> });
+const RightHandCameraReview = dynamic(() => import("../../components/RightHandCameraReview"), { ssr: false });
 const RightHandTechniqueClinic = dynamic(() => import("../../components/RightHandTechniqueClinic"), { ssr: false, loading: () => <p>Loading motion lesson…</p> });
 const RightHandNotationGuide = dynamic(() => import("../../components/RightHandTechniqueClinic").then((module) => module.RightHandNotationGuide), { ssr: false });
 const RightHandAdvancedTools = dynamic(() => import("../../components/RightHandAdvancedTools"), { ssr: false, loading: () => <div className="recording-coach-loading">Loading controls…</div> });
@@ -58,8 +58,9 @@ const TECHNIQUE_DESCRIPTION_KEYS: Record<RightHandTechnique, RightHandCopyKey> =
 const DIFFICULTY_DESCRIPTION_KEYS: Record<RightHandDifficulty, RightHandCopyKey> = {
   beginner: "beginnerDescription", intermediate: "intermediateDescription", expert: "expertDescription"
 };
+function cancelRightHandSpeech() { if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel(); }
 export default function RightHandPage() {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
   const [technique, setTechnique] = useState<RightHandTechnique>("strumming");
   const [difficulty, setDifficulty] = useState<RightHandDifficulty>("beginner");
   const [selectedId, setSelectedId] = useState("strum-quarter-downs");
@@ -83,8 +84,11 @@ export default function RightHandPage() {
   const [clickFeel, setClickFeel] = useState<ClickFeel>("straight");
   const [accentMode, setAccentMode] = useState<AccentMode>("pattern");
   const [silentEvery, setSilentEvery] = useState(0);
+  const [meter, setMeter] = useState(DEFAULT_RIGHT_HAND_METER);
+  const [spokenCount, setSpokenCount] = useState(false);
   const [troubleLoop, setTroubleLoop] = useState<{ start: number; end: number } | null>(null);
   const [showRecordingCoach, setShowRecordingCoach] = useState(false);
+  const [cameraReviewRequested, setCameraReviewRequested] = useState(false);
   const [ladderRequiredRounds, setLadderRequiredRounds] = useState(2);
   const [techniqueClinicRequested, setTechniqueClinicRequested] = useState(false);
   const [notationGuideRequested, setNotationGuideRequested] = useState(false);
@@ -109,10 +113,12 @@ export default function RightHandPage() {
   const togglePlaybackRef = useRef<() => void>(() => undefined);
   const loopTroubleStepRef = useRef<(step: number, requestedEnd?: number) => { start: number; end: number } | undefined>();
   const startSessionRef = useRef<() => Promise<void>>(async () => undefined);
+  const pauseSessionRef = useRef<() => void>(() => undefined);
   const activeStepRef = useRef(activeStep);
   const troubleLoopRef = useRef(troubleLoop);
   activeStepRef.current = activeStep;
   troubleLoopRef.current = troubleLoop;
+  statusRef.current = status;
   const { midiEnabled, midiConfig, midiInputs, midiStatus, setMidiConfig, enableMidi, disableMidi } = useRightHandMidi({
     onToggle: () => togglePlaybackRef.current(),
     onRepeatLoop: () => {
@@ -129,7 +135,19 @@ export default function RightHandPage() {
       return `Marked active step ${step + 1}.`;
     }
   });
-  const { voiceEnabled, enableVoiceControl } = useRightHandVoiceControl({ onToggle: () => togglePlaybackRef.current(), setTempo: setBpm });
+  const { voiceEnabled, voiceStatus, enableVoiceControl, disableVoiceControl } = useRightHandVoiceControl({
+    language, setTempo: setBpm,
+    isRunning: () => statusRef.current === "running" || statusRef.current === "countin",
+    onStart: () => { void startSessionRef.current(); }, onPause: () => pauseSessionRef.current(),
+    onRepeatLoop: () => {
+      const loop = troubleLoopRef.current;
+      if (!loop) return false;
+      loopTroubleStepRef.current?.(loop.start, loop.end);
+      window.setTimeout(() => { void startSessionRef.current(); }, 0);
+      return true;
+    },
+    onMarkStep: () => { const step = activeStepRef.current; setTroubleLoop({ start: step, end: step }); const message = `Marked active step ${step + 1} for a voice-command trouble loop.`; setStatusMessage(message); return message; }
+  });
   const exercises = useMemo(
     () => RIGHT_HAND_EXERCISES.filter((exercise) => exercise.technique === technique && exercise.difficulty === difficulty),
     [difficulty, technique]
@@ -183,6 +201,7 @@ export default function RightHandPage() {
   const finishSession = useCallback(() => {
     if (!selectedExercise || !["running", "countin"].includes(statusRef.current)) return;
     clearScheduledWork();
+    cancelRightHandSpeech();
     statusRef.current = "complete";
     setStatus("complete");
     setElapsedSeconds(roundSeconds || elapsedSeconds);
@@ -208,15 +227,18 @@ export default function RightHandPage() {
   }, [activeRoutine, clearScheduledWork, elapsedSeconds, roundSeconds, selectedExercise]);
   const pauseSession = useCallback(() => {
     void audioContextRef.current?.suspend();
+    cancelRightHandSpeech();
     clearScheduledWork();
     if (!["running", "countin"].includes(statusRef.current)) return;
     statusRef.current = "paused";
     setStatus("paused");
     setStatusMessage("Paused");
   }, [clearScheduledWork]);
+  pauseSessionRef.current = pauseSession;
   const { liveMic: liveMicRef, silenceForCapture, ensureAudio } = useRightHandAudioIsolation(audioContextRef, pauseSession);
   const resetSession = useCallback(() => {
     clearScheduledWork();
+    cancelRightHandSpeech();
     statusRef.current = "idle";
     setStatus("idle");
     setActiveStep(0);
@@ -230,101 +252,18 @@ export default function RightHandPage() {
     setResumePrompt(null);
     applyRoutineToPlayer(routine);
   }, [applyRoutineToPlayer]);
-  const beginScheduledPlayback = useCallback((
-    context: AudioContext,
-    exercise: RightHandExercise,
-    startAt: number,
-    generation: number
-  ) => {
-    const perBeat = subdivisionsPerBeat(exercise.subdivision);
-    const baseStepDuration = 60 / bpm / perBeat;
-    const patternIndexes = troubleLoop
-      ? Array.from({ length: troubleLoop.end - troubleLoop.start + 1 }, (_, index) => troubleLoop.start + index)
-      : exercise.pattern.map((_, index) => index);
-    let nextStepTime = startAt;
-    let scheduledIndex = 0;
-    const sessionStart = startAt;
-    const preferences = readPracticeAudioPreferences();
-    statusRef.current = "running";
-    const scheduleAhead = () => {
-      if (
-        generation !== sourcesGenerationRef.current ||
-        !["countin", "running"].includes(statusRef.current)
-      ) return;
-      const horizon = context.currentTime + 0.14;
-      while (nextStepTime < horizon) {
-        if (roundSeconds > 0 && nextStepTime - sessionStart >= roundSeconds) {
-          scheduleTimeout(finishSession, (nextStepTime - context.currentTime) * 1000);
-          if (schedulerRef.current !== null) window.clearInterval(schedulerRef.current);
-          schedulerRef.current = null;
-          return;
-        }
-        const stepOrdinal = scheduledIndex;
-        const masterVolume = preferences.audioMuted || liveMicRef.current ? 0 : preferences.audioVolume;
-        const patternIndex = patternIndexes[stepOrdinal % patternIndexes.length];
-        const rawStep = exercise.pattern[patternIndex];
-        const step = describeStep(rawStep, exercise.technique);
-        const isBeat = scheduledIndex % perBeat === 0;
-        const beatNumber = Math.floor(scheduledIndex / perBeat);
-        const subdivisionIndex = scheduledIndex % perBeat;
-        const isSilentGap = silentEvery > 0 && beatNumber > 0 && beatNumber % silentEvery === silentEvery - 1;
-        const regularAccent = accentMode === "two-four"
-          ? isBeat && beatNumber % 4 % 2 === 1
-          : accentMode === "downbeat" ? isBeat && beatNumber % 4 === 0 : step.accent || isBeat;
-        const metronomeAccent = challengeMode === "random" ? (beatNumber * 11 + stepOrdinal * 5 + patternIndexes.length) % 7 < 2 : regularAccent;
-        const level = dynamicsLevel(modes.dynamics, stepOrdinal, patternIndexes.length, beatNumber, step.accent);
-        const when = nextStepTime;
-        if (!step.rest && !isSilentGap && masterVolume > 0 && (soundMode === "click" || soundMode === "both")) {
-          void playRecordedClick(context, { accent: metronomeAccent, volume: 0.13 * masterVolume * modes.clickMix / 100, when });
-        }
-        if (!step.rest && !(modes.ghostStrum && exercise.technique === "strumming" && !metronomeAccent && subdivisionIndex > 0) && masterVolume > 0 && (soundMode === "guitar" || soundMode === "both")) {
-          void playRecordedGuitarStep(context, {
-            token: rawStep,
-            technique: exercise.technique,
-            accent: level >= .85,
-            volume: (soundMode === "both" ? 0.15 : 0.22) * masterVolume * modes.guitarMix / 100 * level,
-            targetSound: modes.targetSound,
-            when
-          });
-        }
-        if (chordProgression.length && masterVolume > 0 && shouldPlayStyleBacking(stylePreset, beatNumber, subdivisionIndex, perBeat)) {
-          const chordIndex = Math.floor(beatNumber / 4) % chordProgression.length;
-          void playRecordedBackingPulse(context, chordProgression[chordIndex], when, 0.07 * masterVolume * modes.contextMix / 100);
-        }
-        scheduleTimeout(() => {
-          if (generation !== sourcesGenerationRef.current) return;
-          setActiveStep(patternIndex);
-          if (isBeat && preferences.haptics && !preferences.reducedMotion && "vibrate" in navigator) navigator.vibrate(metronomeAccent ? 18 : 9);
-          if (stepOrdinal > 0 && stepOrdinal % patternIndexes.length === 0) setLoopsCompleted((value) => value + 1);
-        }, (when - context.currentTime) * 1000);
-        scheduledIndex += 1;
-        const swingable = clickFeel === "swing" && perBeat === 2;
-        nextStepTime += swingable ? (scheduledIndex % 2 === 1 ? baseStepDuration * 4 / 3 : baseStepDuration * 2 / 3) : baseStepDuration;
-      }
-    };
-    scheduleTimeout(() => {
-      if (generation !== sourcesGenerationRef.current) return;
-      window.dispatchEvent(new CustomEvent("chord-hero:right-hand-pattern-start", {
-        detail: {
-          startAt: performance.now(),
-          bpm,
-          subdivision: exercise.subdivision,
-          technique: exercise.technique,
-          pattern: patternIndexes.map((index) => exercise.pattern[index])
-        }
-      }));
-      statusRef.current = "running";
-      setStatus("running");
-      setStatusMessage("Playing");
-      setElapsedSeconds(0);
-      const startedAt = performance.now();
-      elapsedTimerRef.current = window.setInterval(() => {
-        setElapsedSeconds(Math.floor((performance.now() - startedAt) / 1000));
-      }, 250);
-    }, (startAt - context.currentTime) * 1000);
-    scheduleAhead();
-    schedulerRef.current = window.setInterval(scheduleAhead, 25);
-  }, [accentMode, bpm, challengeMode, chordProgression, clickFeel, finishSession, liveMicRef, modes, roundSeconds, scheduleTimeout, silentEvery, soundMode, stylePreset, troubleLoop]);
+  const applyMeter = useCallback((next: string) => {
+    const normalized = normalizeRightHandMeter(next);
+    if (!normalized) return;
+    resetSession(); setMeter(normalized);
+    setStatusMessage(`Meter set to ${normalized}. Tempo counts the written denominator.`);
+  }, [resetSession]);
+  const beginScheduledPlayback = useRightHandPlaybackScheduler({
+    accentMode, bpm, challengeMode, chordProgression, clickFeel, elapsedTimerRef, finishSession,
+    liveMicRef, meter, modes, roundSeconds, scheduleTimeout, schedulerRef, setActiveStep,
+    setElapsedSeconds, setLoopsCompleted, setStatus, setStatusMessage, silentEvery, soundMode,
+    sourcesGenerationRef, spokenCount, statusRef, stylePreset, troubleLoop
+  });
   const startSession = useCallback(async () => {
     if (!selectedExercise || statusRef.current === "running" || statusRef.current === "countin") return;
     window.dispatchEvent(new Event("chord-hero:right-hand-start"));
@@ -333,19 +272,26 @@ export default function RightHandPage() {
     const context = await ensureAudio();
     if (generation !== sourcesGenerationRef.current) return;
     const beatDuration = 60 / bpm;
+    const pulseDuration = beatDuration * rightHandMeterPulseDurationMultiplier(meter);
     const firstBeat = context.currentTime + 0.08;
     statusRef.current = "countin";
     setStatus("countin");
-    setCountIn(4);
+    const countInPulses = rightHandMeterPulseCount(meter);
+    setCountIn(countInPulses);
     setStatusMessage("Count in");
-    for (let beat = 0; beat < 4; beat += 1) {
-      const when = firstBeat + beat * beatDuration;
+    for (let beat = 0; beat < countInPulses; beat += 1) {
+      const when = firstBeat + beat * pulseDuration;
+      const pulse = rightHandMeterPulsePosition(beat, meter);
+      const countInAccent = accentMode === "two-four" ? pulse.pulse % 4 === 1 || pulse.pulse % 4 === 3 : accentMode === "downbeat" ? pulse.pulse === 0 : pulse.accent;
       const audio = readPracticeAudioPreferences();
-      if (!liveMicRef.current) void playRecordedClick(context, { accent: beat === 0, volume: (audio.audioMuted ? 0 : 0.2 * audio.audioVolume * modes.clickMix / 100), when });
-      scheduleTimeout(() => setCountIn(4 - beat), (when - context.currentTime) * 1000);
+      if (!liveMicRef.current) void playRecordedClick(context, { accent: countInAccent, volume: (audio.audioMuted ? 0 : 0.2 * audio.audioVolume * modes.clickMix / 100), when });
+      scheduleTimeout(() => {
+        setCountIn(countInPulses - beat);
+        if (spokenCount) speakRightHandPulse(pulse.pulse + 1);
+      }, (when - context.currentTime) * 1000);
     }
-    beginScheduledPlayback(context, selectedExercise, firstBeat + 4 * beatDuration, generation);
-  }, [beginScheduledPlayback, bpm, clearScheduledWork, ensureAudio, liveMicRef, modes.clickMix, scheduleTimeout, selectedExercise]);
+    beginScheduledPlayback(context, selectedExercise, firstBeat + countInPulses * pulseDuration, generation);
+  }, [accentMode, beginScheduledPlayback, bpm, clearScheduledWork, ensureAudio, liveMicRef, meter, modes.clickMix, scheduleTimeout, selectedExercise, spokenCount]);
   startSessionRef.current = startSession;
   const selectExercise = useCallback((exercise: RightHandExercise) => {
     resetSession();
@@ -471,7 +417,8 @@ export default function RightHandPage() {
         chordProgression: [...(analysis.practiceContext?.chordProgression ?? chordProgression)],
         scoringMode: analysis.analysisOptions?.pitchScoringMode ?? "quality",
         instrumentProfile: analysis.analysisOptions?.instrumentProfile ?? "acoustic",
-        retained: analysis.retained === true
+        retained: analysis.retained === true,
+        meter: analysis.practiceContext?.meter ?? DEFAULT_RIGHT_HAND_METER
       },
       note: `${analysis.timingTendency}; chord-attack ${analysis.chordAttackScore}%`
     });
@@ -508,6 +455,16 @@ export default function RightHandPage() {
     if (chordProgression.length) params.set("progression", chordProgression.join(","));
     window.location.assign(`/songs?${params.toString()}`);
   }, [bpm, chordProgression, selectedExercise, stylePreset]);
+  const applyCrossTechniqueTransfer = useCallback((pattern: string[], targetTechnique: RightHandTechnique) => {
+    const targetExercise = RIGHT_HAND_EXERCISES.find((exercise) => exercise.technique === targetTechnique && exercise.difficulty === difficulty)
+      ?? RIGHT_HAND_EXERCISES.find((exercise) => exercise.technique === targetTechnique);
+    if (!selectedExercise || !targetExercise) return;
+    resetSession();
+    setTechnique(targetExercise.technique); setDifficulty(targetExercise.difficulty); setSelectedId(targetExercise.id);
+    setActiveRoutine({ routineId: `transfer-${Date.now()}`, baseExerciseId: targetExercise.id, title: `${selectedExercise.title} rhythm transfer`, pattern: [...pattern] });
+    setActivePathId(null); setTroubleLoop(null);
+    setStatusMessage(`Rhythm transfer loaded as ${targetTechnique}. The progression and ${bpm} BPM tempo are unchanged; custom transfer practice stays separate from authored history.`);
+  }, [bpm, difficulty, resetSession, selectedExercise]);
   const resetSpeedLadder = useCallback(() => {
     if (!selectedExercise) return;
     setProgress((previous) => {
@@ -532,7 +489,7 @@ export default function RightHandPage() {
     statusRef.current = status;
   }, [status]);
   useRightHandPageHydration({
-    hydrated, setHydrated, setProgress, setRoundSeconds, setSoundMode, setProgressionId,
+    hydrated, setHydrated, setProgress, setRoundSeconds, setSoundMode, setProgressionId, setMeter, setSpokenCount,
     setCustomProgression, setStylePreset, setAutoRamp, setRampAmount, setClickFeel,
     setAccentMode, setSilentEvery, setLadderRequiredRounds, setChallengeMode, setTechnique,
     setDifficulty, setSelectedId, setBpm, setTroubleLoop, setActiveRoutine, setResumePrompt,
@@ -547,7 +504,7 @@ export default function RightHandPage() {
     window.localStorage.setItem(`chord-hero:right-hand:last:${technique}:${difficulty}`, selectedExercise.id);
     window.localStorage.setItem(`chord-hero:right-hand:tempo:${selectedExercise.id}`, String(bpm));
     window.localStorage.setItem("chord-hero:right-hand:settings", JSON.stringify({
-      roundSeconds, soundMode, progressionId, customProgression, stylePreset, autoRamp, rampAmount, clickFeel, accentMode, silentEvery, ladderRequiredRounds, challengeMode
+      roundSeconds, soundMode, progressionId, customProgression, stylePreset, autoRamp, rampAmount, clickFeel, accentMode, silentEvery, ladderRequiredRounds, challengeMode, meter, spokenCount
     }));
     } catch { } };
     const timer = window.setTimeout(persist, 180);
@@ -557,7 +514,7 @@ export default function RightHandPage() {
     url.searchParams.set("exercise", selectedExercise.id);
     window.history.replaceState(null, "", `${url.pathname}${url.search}`);
     return () => { clearTimeout(timer); window.removeEventListener("pagehide", persist); document.removeEventListener("visibilitychange", hidden); };
-  }, [accentMode, activePathId, autoRamp, bpm, challengeMode, clickFeel, customProgression, difficulty, hydrated, ladderRequiredRounds, progress, progressionId, rampAmount, roundSeconds, selectedExercise, silentEvery, soundMode, stylePreset, technique, troubleLoop]);
+  }, [accentMode, activePathId, autoRamp, bpm, challengeMode, clickFeel, customProgression, difficulty, hydrated, ladderRequiredRounds, meter, progress, progressionId, rampAmount, roundSeconds, selectedExercise, silentEvery, soundMode, spokenCount, stylePreset, technique, troubleLoop]);
   useEffect(() => {
     const toggle = () => {
       if (statusRef.current === "running" || statusRef.current === "countin") pauseSession();
@@ -626,7 +583,7 @@ export default function RightHandPage() {
       <RightHandPracticeHeader progress={exerciseProgress} />
       {resumePrompt ? <RightHandResumeCard session={resumePrompt} exerciseTitle={exerciseById(resumePrompt.exerciseId)?.title} onContinue={() => { setResumePrompt(null); void startSession(); }} onDismiss={() => setResumePrompt(null)} /> : null}
       <RightHandLearningLaunch layout={layout} onLayout={setLayout} open={showLearning} onToggle={() => setShowLearning((show) => !show)} />
-      {showLearning ? <RightHandLearningJourney exercise={selectedExercise} bpm={bpm} progressionId={progressionId} chordProgression={chordProgression} onApplyTransfer={(tempo, progression) => { resetSession(); setTroubleLoop(null); setBpm(tempo); setProgressionId(progression); }} audioAllowed={!showRecordingCoach && !liveMicRef.current} onApplyTempo={(tempo) => { pauseSession(); requestStart(tempo); }} onSelectExercise={selectExercise} onPause={pauseSession} onRecord={() => { setShowRecordingCoach(true); setShowLearning(false); }} /> : null}
+      {showLearning ? <RightHandLearningJourney exercise={selectedExercise} bpm={bpm} progressionId={progressionId} chordProgression={chordProgression} onApplyTransfer={(tempo, progression) => { resetSession(); setTroubleLoop(null); setBpm(tempo); setProgressionId(progression); }} onApplyCrossTechnique={applyCrossTechniqueTransfer} audioAllowed={!showRecordingCoach && !liveMicRef.current} onApplyTempo={(tempo) => { pauseSession(); requestStart(tempo); }} onSelectExercise={selectExercise} onPause={pauseSession} onRecord={() => { setShowRecordingCoach(true); setShowLearning(false); }} /> : null}
       <section className="right-hand-techniques" aria-label="Choose a right-hand technique">
         {TECHNIQUES.map((item) => {
           const detail = TECHNIQUE_DETAILS[item];
@@ -700,8 +657,8 @@ export default function RightHandPage() {
             <span className="exercise-position">{selectedIndex + 1} / {exercises.length}</span>
           </header>
           <RightHandLiveCoach technique={selectedExercise.technique} step={activeStep} strings={currentStep.strings} pattern={selectedExercise.pattern} stepDurationMs={60000 / bpm / subdivisionsPerBeat(selectedExercise.subdivision)} run={status === "running"} id={selectedExercise.id} loop={loopsCompleted} chordName={chordProgression[loopsCompleted % Math.max(1, chordProgression.length)]} />
-          <RightHandFollowAlong status={status} technique={technique} demoSpeed={modes.demoSpeed} noLook={modes.noLook} countIn={countIn} activeStep={activeStep} loopsCompleted={loopsCompleted} selectedExercise={selectedExercise} currentStep={currentStep} describedPattern={describedPattern} troubleLoop={troubleLoop} />
-          <details className="beginner-session-settings" open={layout === "advanced" || undefined} onToggle={(event) => { if (event.currentTarget.open) setRoundSettingsRequested(true); }}><summary>Round sound & chord settings</summary>{layout === "advanced" || roundSettingsRequested ? <RightHandSetupControls roundSeconds={roundSeconds} soundMode={soundMode} progressionId={progressionId} customProgression={customProgression} onRound={(seconds) => { setRoundSeconds(seconds); setChallengeMode("standard"); }} onSound={setSoundMode} onProgression={setProgressionId} onCustom={setCustomProgression} /> : null}</details>
+          <RightHandFollowAlong status={status} technique={technique} demoSpeed={modes.demoSpeed} noLook={modes.noLook} countIn={countIn} activeStep={activeStep} loopsCompleted={loopsCompleted} selectedExercise={selectedExercise} currentStep={currentStep} describedPattern={describedPattern} troubleLoop={troubleLoop} meter={meter} />
+          <details className="beginner-session-settings" open={layout === "advanced" || undefined} onToggle={(event) => { if (event.currentTarget.open) setRoundSettingsRequested(true); }}><summary>Round sound, chords &amp; meter</summary>{layout === "advanced" || roundSettingsRequested ? <><RightHandSetupControls roundSeconds={roundSeconds} soundMode={soundMode} progressionId={progressionId} customProgression={customProgression} onRound={(seconds) => { setRoundSeconds(seconds); setChallengeMode("standard"); }} onSound={setSoundMode} onProgression={setProgressionId} onCustom={setCustomProgression} /><RightHandMeterControls value={meter} spokenCount={spokenCount} gridSubdivisionsPerQuarter={subdivisionsPerBeat(selectedExercise.subdivision)} disabled={showRecordingCoach || status === "running" || status === "countin" || status === "paused"} onChange={applyMeter} onSpokenCountChange={setSpokenCount} /></> : null}</details>
           <div className="transport">
             <button
               className="transport-play"
@@ -730,7 +687,7 @@ export default function RightHandPage() {
           </section>
           {showAdvancedTools ? <RightHandAdvancedTools
             autoRamp={autoRamp} rampAmount={rampAmount} ladderRequiredRounds={ladderRequiredRounds}
-            midiEnabled={midiEnabled} midiStatus={midiStatus} midiInputs={midiInputs} midiConfig={midiConfig} voiceEnabled={voiceEnabled} clickFeel={clickFeel} accentMode={accentMode}
+            midiEnabled={midiEnabled} midiStatus={midiStatus} midiInputs={midiInputs} midiConfig={midiConfig} voiceEnabled={voiceEnabled} voiceStatus={voiceStatus} clickFeel={clickFeel} accentMode={accentMode}
             silentEvery={silentEvery} troubleLoop={troubleLoop} activeStep={activeStep} loopsCompleted={loopsCompleted}
             goalTargetBpm={goalTargetBpm} goalRequiredRounds={goalRequiredRounds} goalRoundsAtTarget={goalRoundsAtTarget}
             ladderStage={exerciseProgress?.ladderStage ?? 0} cleanStreak={exerciseProgress?.cleanStreak ?? 0} stylePreset={stylePreset}
@@ -738,7 +695,7 @@ export default function RightHandPage() {
             goalTimingScore={goalTimingScore} goalPracticeMinutes={goalPracticeMinutes} practisedMinutes={(exerciseProgress?.totalSeconds ?? 0) / 60}
             status={status} bpm={bpm} elapsedSeconds={elapsedSeconds} difficulty={difficulty} exercise={selectedExercise} progress={progress} chordProgression={chordProgression}
             onAutoRampChange={setAutoRamp} onRampAmountChange={setRampAmount} onLadderRequiredRoundsChange={setLadderRequiredRounds}
-            onResetSpeedLadder={resetSpeedLadder} onEnableMidi={() => void enableMidi()} onDisableMidi={disableMidi} onMidiConfigChange={setMidiConfig} onEnableVoice={enableVoiceControl}
+            onResetSpeedLadder={resetSpeedLadder} onEnableMidi={() => void enableMidi()} onDisableMidi={disableMidi} onMidiConfigChange={setMidiConfig} onEnableVoice={() => { enableVoiceControl(); }} onDisableVoice={disableVoiceControl}
             onClickFeelChange={setClickFeel} onAccentModeChange={setAccentMode} onSilentEveryChange={setSilentEvery}
             onSetTroubleLoop={loopTroubleStep} onClearTroubleLoop={() => { setTroubleLoop(null); resetSession(); }} onUpdateGoal={updateGoal} onApplyStylePreset={applyStylePreset}
             onChallengeChange={applyChallenge} onPlayInContext={playInContext}
@@ -748,7 +705,8 @@ export default function RightHandPage() {
             <div><span className="label">Microphone feedback</span><h3>Record a take.</h3><p>Start to grant microphone access. Audio stays in this browser.</p></div>
             <button type="button" onClick={() => setShowRecordingCoach((show) => !show)}>{showRecordingCoach ? "Close coach" : "Open timing coach"}</button>
           </section>
-          {showRecordingCoach ? <RightHandRecordingCoach bpm={bpm} subdivisionsPerBeat={subdivisionsPerBeat(selectedExercise.subdivision)} expectedSteps={selectedExercise.pattern.length} expectedPattern={selectedExercise.pattern} exerciseId={selectedExercise.id} expectedChordProgression={chordProgression} targetTechnique={selectedExercise.technique} targetSound={modes.targetSound} onBeforeRecord={silenceForCapture} onAnalysis={handleRecordingAnalysis} onLoopTrouble={loopTroubleStep} onRetryRange={(start, end) => { const range = loopTroubleStep(start, end); if (range) setRetryRange(range); }} /> : null}
+          {showRecordingCoach ? <RightHandRecordingCoach bpm={bpm} subdivisionsPerBeat={subdivisionsPerBeat(selectedExercise.subdivision)} meter={meter} expectedSteps={selectedExercise.pattern.length} expectedPattern={selectedExercise.pattern} exerciseId={selectedExercise.id} expectedChordProgression={chordProgression} targetTechnique={selectedExercise.technique} targetSound={modes.targetSound} onBeforeRecord={silenceForCapture} onAnalysis={handleRecordingAnalysis} onLoopTrouble={loopTroubleStep} onRetryRange={(start, end) => { const range = loopTroubleStep(start, end); if (range) setRetryRange(range); }} /> : null}
+          <details className="right-hand-camera-launch" onToggle={(event) => setCameraReviewRequested(event.currentTarget.open)}><summary>Private hand-camera check · optional</summary>{cameraReviewRequested ? <RightHandCameraReview key={selectedExercise.id} technique={selectedExercise.technique} bpm={bpm} subdivisionsPerBeat={subdivisionsPerBeat(selectedExercise.subdivision)} pattern={[...selectedExercise.pattern]} exerciseId={selectedExercise.id} progression={[...chordProgression]} onBeforeCapture={silenceForCapture} /> : null}</details>
           {status === "complete" && (
             <section className="round-feedback" aria-labelledby="round-feedback-title">
               <div><span className="label">Round complete</span><h3 id="round-feedback-title"><LocalizedCopy id="howFeel" /></h3><p>Your answer sets the next tempo and updates this drill&apos;s progress.</p></div>
@@ -768,7 +726,7 @@ export default function RightHandPage() {
             <summary>Level fit, source &amp; motion</summary>
             {techniqueClinicRequested ? <RightHandTechniqueClinic exercise={selectedExercise} /> : null}
           </details>
-          <RightHandRoutineBuilder exercise={baseExercise} bpm={bpm} activeRoutineId={activeRoutine?.routineId} onApplyRoutine={applyRoutine} />
+          <RightHandRoutineBuilder exercise={baseExercise} bpm={bpm} meter={meter} activeRoutineId={activeRoutine?.routineId} onApplyRoutine={applyRoutine} onSetBpm={setBpm} />
           <details className="notation-guide" onToggle={(event) => { if (event.currentTarget.open) setNotationGuideRequested(true); }}>
             <summary>How to read this pattern</summary>
             {notationGuideRequested ? <RightHandNotationGuide /> : null}

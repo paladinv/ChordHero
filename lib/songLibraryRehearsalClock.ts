@@ -7,6 +7,11 @@ export type SharedRehearsalClock = {
   bpm: number;
   beatsPerBar: number;
   meter?: string;
+  /** Optional Song Builder transport target; generic rehearsal clocks omit these fields. */
+  songId?: string;
+  scope?: string;
+  tempoScale?: number;
+  loop?: boolean;
   startedAtServerMs?: number;
   elapsedBeforeStartMs: number;
   updatedAt: string;

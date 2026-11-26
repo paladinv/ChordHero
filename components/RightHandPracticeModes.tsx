@@ -6,6 +6,8 @@ import dynamic from "next/dynamic";
 import { RIGHT_HAND_EXERCISES, type RightHandDifficulty, type RightHandExercise, type RightHandTechnique } from "../lib/rightHandExercises";
 import { classifyRightHandOnset, rightHandTimingMissDeadline, rightHandTimingSlot } from "../lib/rightHandPracticeRuntime";
 import type { ExerciseProgress } from "../lib/rightHandPracticeRuntime";
+import { PRACTICE_STATE_EVENT, readPracticePlatformState } from "../lib/practicePlatform";
+import { rightHandSkillEvidenceSummary } from "../lib/rightHandTrends";
 import type { AnticipationMode, CoachingFocus, DynamicsProfile } from "./RightHandCoachingStudio";
 
 const RightHandCoachingStudio = dynamic(() => import("./RightHandCoachingStudio"), {
@@ -71,8 +73,6 @@ const TARGET_SOUNDS: Array<{ id: RightHandTargetSound; label: string; help: stri
   { id: "fingerstyle", label: "Fingerstyle", help: "Softer individual-note reference" },
   { id: "clean-electric", label: "Clean electric", help: "Clear, even picking reference" }
 ];
-const SKILL_LABELS = ["Rhythm", "String accuracy", "Dynamics", "Muting", "Thumb independence", "Speed"] as const;
-
 function readJson<T>(key: string, fallback: T): T {
   try { return JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback; } catch { return fallback; }
 }
@@ -123,6 +123,7 @@ export default function RightHandPracticeModes(props: Props) {
   const [recoveryMisses, setRecoveryMisses] = useState(0);
   const [simulationScore, setSimulationScore] = useState<{ score: number | null; loops: number; listenScore?: number } | null>(null);
   const [showCoachingStudio, setShowCoachingStudio] = useState(false);
+  const [practiceEvents, setPracticeEvents] = useState(() => readPracticePlatformState().events);
   const streamRef = useRef<MediaStream | null>(null);
   const audioRef = useRef<AudioContext | null>(null);
   const frameRef = useRef<number | null>(null);
@@ -155,6 +156,13 @@ export default function RightHandPracticeModes(props: Props) {
     const storedPacks = readJson<unknown[]>(PACKS_KEY, []).map(validatePack).filter((pack): pack is ChallengePack => Boolean(pack)).slice(0, 10);
     setPacks(storedPacks);
   }, [onSettingsChange]);
+
+  useEffect(() => {
+    const refresh = () => setPracticeEvents(readPracticePlatformState().events);
+    window.addEventListener(PRACTICE_STATE_EVENT, refresh);
+    window.addEventListener("chord-hero:right-hand-storage", refresh);
+    return () => { window.removeEventListener(PRACTICE_STATE_EVENT, refresh); window.removeEventListener("chord-hero:right-hand-storage", refresh); };
+  }, []);
 
   const updateSettings = useCallback((patch: Partial<PracticeModeSettings>) => {
     const next = { ...settings, ...patch };
@@ -291,17 +299,20 @@ export default function RightHandPracticeModes(props: Props) {
     window.addEventListener("chord-hero:right-hand-rating", onRating); return () => window.removeEventListener("chord-hero:right-hand-rating", onRating);
   }, []);
 
-  const skillMap = useMemo(() => {
-    const entries = Object.entries(props.progress).filter(([, item]) => item.sessions > 0);
-    const average = (values: number[], fallback: number) => values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : fallback;
-    const timing = average(entries.map(([, item]) => item.bestTimingScore ?? 0).filter(Boolean), 40);
-    const clean = average(entries.map(([, item]) => Math.min(100, item.cleanSessions / Math.max(1, item.sessions) * 100)), 35);
-    const best = average(entries.map(([, item]) => Math.min(100, item.bestBpm / 1.4)), 30);
-    const techniqueScore = (needle: string, fallback: number) => average(entries.filter(([id]) => id.includes(needle)).map(([, item]) => Math.min(100, (item.cleanSessions + 1) / Math.max(2, item.sessions) * 100)), fallback);
-    return [timing, average([timing, 100 - Math.min(80, entries.reduce((sum, [, item]) => sum + (item.recentMisses?.length ?? 0), 0) * 4)], 40), clean, techniqueScore("mute", 30), techniqueScore("finger", 30), best];
-  }, [props.progress]);
-  const weakestIndex = skillMap.indexOf(Math.min(...skillMap));
-  const warmup = ["Muted quarter-note pendulum at half tempo", "One-string alternate strokes with tiny crossings", "Soft/loud pairs without changing tempo", "Light release-and-touch mute pulses", "Thumb-only bass pulse, then add one finger", "Two clean loops at 70% of your ceiling"][weakestIndex];
+  const skillEvidence = useMemo(() => rightHandSkillEvidenceSummary(practiceEvents), [practiceEvents]);
+  const ratedRounds = Object.values(props.progress).reduce((sum, item) => sum + item.sessions, 0);
+  const selfRatedTempoCeiling = Math.max(0, ...Object.values(props.progress).map((item) => item.bestBpm));
+  const skills = [
+    { label: "Rhythm", ...skillEvidence.rhythm, note: "Accepted full takes; recent local evidence." },
+    { label: "String accuracy", ...skillEvidence.stringAccuracy, note: "Not measured from ordinary mic audio; pitch is ambiguous across strings." },
+    { label: "Dynamics", ...skillEvidence.dynamics, note: "Relative attack-level estimate; mic gain can affect it." },
+    { label: "Muting", ...skillEvidence.muting, note: "Not validated from ordinary microphone recordings." },
+    { label: "Thumb independence", ...skillEvidence.thumbIndependence, note: "Not isolated by polyphonic microphone analysis." },
+    { label: "Speed", score: null, sampleCount: 0, observationCount: 0, averageConfidence: null, note: selfRatedTempoCeiling ? `${selfRatedTempoCeiling} BPM highest self-rated · ${ratedRounds} rated rounds; not an accuracy score.` : "No self-rated tempo history yet." }
+  ];
+  const measuredSkills = skills.filter((skill) => skill.score !== null);
+  const weakestSkill = measuredSkills.reduce<(typeof measuredSkills)[number] | null>((lowest, skill) => !lowest || (skill.score ?? 101) < (lowest.score ?? 101) ? skill : lowest, null);
+  const warmup = weakestSkill?.label === "Dynamics" ? "Soft/loud pairs at one relaxed tempo, then a short accented phrase." : weakestSkill?.label === "Rhythm" ? "Muted quarter-note pendulum at half tempo, then two steady loops." : "Foundational relaxed quarter-note pulse; no accepted recording metric is available to personalize this warmup.";
   const cue = techniqueCue(props.exercise);
   const bookmarked = library.bookmarks.includes(props.exercise.id);
 
@@ -356,7 +367,7 @@ export default function RightHandPracticeModes(props: Props) {
         <section className="performance-card"><span className="label">Performance simulation</span><strong>Full round, no visual prompts</strong><p>Uses your current chord progression and mixer. Listen mode improves the final timing evidence.</p><button type="button" onClick={startSimulation} disabled={props.status === "running" || props.status === "countin"}>Start performance</button>{simulationScore ? <div className="simulation-score" role="status"><b>{simulationScore.score === null ? "—" : `${simulationScore.score}%`}</b><span>{simulationScore.loops} loops · {simulationScore.listenScore === undefined ? "completed; no microphone score" : `${simulationScore.listenScore}% attacks centered`}</span></div> : null}</section>
       </div></details>
 
-      <details hidden={props.section !== "review" && props.section !== "learn"}><summary>Skill map & adaptive warmup</summary><div className="skill-map">{SKILL_LABELS.map((label, index) => <div key={label} className={index === weakestIndex ? "weakest" : ""}><span>{label}<b>{skillMap[index]}%</b></span><i><em style={{ width: `${skillMap[index]}%` }} /></i></div>)}</div><div className="adaptive-warmup"><span className="label">Today&apos;s weakest-metric warmup</span><strong>{warmup}</strong><p>Start at {Math.max(40, Math.round(props.bpm * 0.5))} BPM for 60–90 seconds, then return to the selected drill.</p></div></details>
+      <details hidden={props.section !== "review" && props.section !== "learn"}><summary>Evidence-aware skill map & warmup</summary><div className="skill-map">{skills.map((skill) => <div key={skill.label} className={weakestSkill?.label === skill.label ? "weakest" : ""}><span>{skill.label}<b>{skill.score === null ? skill.label === "Speed" && selfRatedTempoCeiling ? `${selfRatedTempoCeiling} BPM · self-rated` : "Not measured" : `${skill.score}% · ${skill.sampleCount} take${skill.sampleCount === 1 ? "" : "s"}`}</b></span>{skill.score !== null ? <><i><em style={{ width: `${skill.score}%` }} /></i><small>{skill.observationCount} observations{skill.averageConfidence === null ? "" : ` · ${skill.averageConfidence}% signal confidence`}</small></> : <small>{skill.note}</small>}</div>)}</div><div className="adaptive-warmup"><span className="label">{weakestSkill ? `Lowest supported metric · ${weakestSkill.sampleCount} retained take${weakestSkill.sampleCount === 1 ? "" : "s"}` : "Starter warmup · no personalized metric yet"}</span><strong>{warmup}</strong><p>{weakestSkill ? `Begin near ${Math.max(40, Math.round(props.bpm * 0.5))} BPM for 60–90 seconds. Only accepted, retained recording evidence is compared; missing data is not scored as zero.` : "This foundational suggestion is not an inferred weakness. Record and accept a reliable take before the map personalizes."}</p></div></details>
 
       <details hidden={props.section !== "practise"}><summary>Bookmarks, playlists & notes</summary><div className="practice-library-actions"><button type="button" aria-pressed={bookmarked} onClick={() => saveLibrary({ ...library, bookmarks: bookmarked ? library.bookmarks.filter((id) => id !== props.exercise.id) : [...library.bookmarks, props.exercise.id] })}>{bookmarked ? "Remove bookmark" : "Bookmark this drill"}</button><label>Personal reminder<textarea value={library.notes[props.exercise.id] ?? ""} maxLength={240} placeholder="Keep pick shallow…" onChange={(event) => saveLibrary({ ...library, notes: { ...library.notes, [props.exercise.id]: event.target.value } })} /></label><div><label>New playlist<input value={playlistName} maxLength={48} placeholder="Friday groove set" onChange={(event) => setPlaylistName(event.target.value)} /></label><button type="button" onClick={createPlaylist}>Create with this drill</button></div></div>{library.playlists.length ? <div className="practice-playlists">{library.playlists.map((playlist) => <div key={playlist.id}><strong>{playlist.name}</strong><span>{playlist.exerciseIds.length} drills</span><button type="button" disabled={playlist.exerciseIds.includes(props.exercise.id)} onClick={() => saveLibrary({ ...library, playlists: library.playlists.map((item) => item.id === playlist.id ? { ...item, exerciseIds: [...item.exerciseIds, props.exercise.id] } : item) })}>Add current</button></div>)}</div> : <p className="empty-practice-library">No named playlists yet.</p>}</details>
 

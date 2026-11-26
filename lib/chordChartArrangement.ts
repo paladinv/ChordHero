@@ -17,12 +17,20 @@ export type ChordOccurrence = {
   ending?: ArrangementEnding;
   lyricBefore?: string;
   lyricAfter?: string;
+  lyricSyllables?: string[];
   line?: number;
   column?: number;
   occurrence?: number;
   bar?: number;
   beat?: number;
+  /** Optional occurrence-level tempo override used for bar-by-bar tempo maps. */
+  tempoBpm?: number;
+  /** Additional fermata duration in quarter-note beats. */
+  fermataQuarterBeats?: number;
+  lyricLanes?: { lead?: string; harmony?: string; backing?: string };
 };
+
+export type TempoUnit = "quarter" | "eighth" | "dotted-quarter";
 
 export type ArrangementSection = {
   id?: string;
@@ -38,6 +46,9 @@ export type ArrangementSection = {
   /** Bounded original ChordPro line, retained for spacing-preserving export. */
   chordProSource?: string;
   chordPositions?: Array<{ line: number; column: number; occurrence: number; bar: number; beat: number; symbol: string }>;
+  tempoUnit?: TempoUnit;
+  pickupBeats?: number;
+  manualPageBreakBefore?: boolean;
 };
 
 export type ChordChartArrangement = {
@@ -90,6 +101,10 @@ export type ExpandedOccurrence = ChordOccurrence & {
   meter: string;
   bpm: number;
   durationQuarterBeats: number;
+  tempoUnit: TempoUnit;
+  bar: number;
+  manualPageBreakBefore?: boolean;
+  pickupBeats: number;
 };
 
 const MAX_SECTIONS = 40;
@@ -97,6 +112,7 @@ const MAX_OCCURRENCES = 240;
 export const MAX_EXPANDED_OCCURRENCES = 512;
 const MAX_REPEATS = 8;
 const MAX_TEXT = 120;
+const MAX_LYRIC_LANE = 240;
 
 const text = (value: unknown, fallback = "", max = MAX_TEXT) => typeof value === "string" ? value.trim().slice(0, max) : fallback;
 const finite = (value: unknown, fallback: number) => Number.isFinite(Number(value)) ? Number(value) : fallback;
@@ -115,6 +131,10 @@ export const beatsPerBar = (meter: string) => {
   return Number(normalizeMeter(meter).split("/")[0]);
 };
 
+export const tempoPulseQuarterBeats = (unit: TempoUnit = "quarter") => unit === "eighth" ? 0.5 : unit === "dotted-quarter" ? 1.5 : 1;
+
+export const tempoPulsesPerBar = (meter: string, unit: TempoUnit = "quarter") => Math.max(1, Math.min(32, Math.round(beatsPerBar(meter) * (4 / Number(normalizeMeter(meter).split("/")[1])) / tempoPulseQuarterBeats(unit))));
+
 const normalizeOccurrence = (value: unknown, index: number, defaultBeats: number): ChordOccurrence | null => {
   if (typeof value === "string") return { id: `occ-${index + 1}`, chord: text(value, "—", 40), beats: defaultBeats, held: false, cue: "", ending: "none" };
   if (!value || typeof value !== "object") return null;
@@ -124,9 +144,22 @@ const normalizeOccurrence = (value: unknown, index: number, defaultBeats: number
   const beats = Math.max(0.125, Math.min(64, finite(candidate.beats ?? candidate.durationBeats ?? candidate.duration, defaultBeats)));
   const ending = candidate.ending === "first" || candidate.ending === "second" ? candidate.ending : "none";
   const result: ChordOccurrence = { id: text(candidate.id, `occ-${index + 1}`, 80), chord, beats, held: Boolean(candidate.held), cue: text(candidate.cue), ending };
+  const tempoBpm = Number.isFinite(Number(candidate.tempoBpm)) ? Math.max(30, Math.min(300, Math.round(Number(candidate.tempoBpm)))) : null;
+  if (tempoBpm !== null) result.tempoBpm = tempoBpm;
+  const fermata = Number.isFinite(Number(candidate.fermataQuarterBeats)) ? Math.max(0, Math.min(64, Number(candidate.fermataQuarterBeats))) : 0;
+  if (fermata > 0) result.fermataQuarterBeats = fermata;
+  if (candidate.lyricLanes && typeof candidate.lyricLanes === "object") {
+    const lanes = candidate.lyricLanes as Record<string, unknown>;
+    const lyricLanes = { lead: text(lanes.lead, "", MAX_LYRIC_LANE), harmony: text(lanes.harmony, "", MAX_LYRIC_LANE), backing: text(lanes.backing, "", MAX_LYRIC_LANE) };
+    if (Object.values(lyricLanes).some(Boolean)) result.lyricLanes = lyricLanes;
+  }
   const lyricBefore = text(candidate.lyricBefore, "", 240), lyricAfter = text(candidate.lyricAfter, "", 240);
   if (lyricBefore) result.lyricBefore = lyricBefore;
   if (lyricAfter) result.lyricAfter = lyricAfter;
+  if (Array.isArray(candidate.lyricSyllables)) {
+    const lyricSyllables = candidate.lyricSyllables.filter((item): item is string => typeof item === "string").map((item) => item.trim().replace(/\s+/g, " ").slice(0, 48)).filter(Boolean).slice(0, 32);
+    if (lyricSyllables.length) result.lyricSyllables = lyricSyllables;
+  }
   const boundedNumber = (value: unknown, minimum: number, maximum: number) => Number.isFinite(Number(value)) ? Math.max(minimum, Math.min(maximum, Number(value))) : null;
   for (const [key, minimum, maximum] of [["line", 1, 2000], ["column", 1, 2000], ["occurrence", 1, 10000], ["bar", 1, 10000], ["beat", 1, 64]] as const) {
     const number = boundedNumber(candidate[key], minimum, maximum);
@@ -155,11 +188,13 @@ const normalizeSection = (value: unknown, index: number, defaultBpm = 80): Arran
     if (typeof item.symbol !== "string" || !item.symbol.trim()) return [];
     return [{ line: Math.max(1, Math.min(2000, Math.round(Number(item.line) || 1))), column: Math.max(1, Math.min(2000, Math.round(Number(item.column) || 1))), occurrence: Math.max(1, Math.min(10000, Math.round(Number(item.occurrence) || 1))), bar: Math.max(1, Math.min(10000, Math.round(Number(item.bar) || 1))), beat: Math.max(1, Math.min(64, Number(item.beat) || 1)), symbol: text(item.symbol, "", 40) }];
   }) : undefined;
+  const tempoUnit: TempoUnit = candidate.tempoUnit === "eighth" || candidate.tempoUnit === "dotted-quarter" ? candidate.tempoUnit : "quarter";
   return {
     id: text(candidate.id, `section-${index + 1}`, 80), title, meter,
     bpm: Math.max(30, Math.min(300, Math.round(finite(candidate.bpm, defaultBpm)))),
     repeats: Math.max(1, Math.min(MAX_REPEATS, Math.round(finite(candidate.repeats, 1)))), occurrences,
     firstEnding: ending("firstEnding"), secondEnding: ending("secondEnding"), cue: text(candidate.cue), lyrics: text(candidate.lyrics, "", 4_000) || undefined, chordProSource: text(candidate.chordProSource, "", 1_000) || undefined, chordPositions,
+    tempoUnit, pickupBeats: Math.max(0, Math.min(16, finite(candidate.pickupBeats, 0))), manualPageBreakBefore: Boolean(candidate.manualPageBreakBefore),
   };
 };
 
@@ -232,16 +267,21 @@ export const expandArrangementSequence = (value: unknown): (ExpandedOccurrence[]
     const sectionId = section.id ?? section.title;
     for (let repeat = 1; repeat <= section.repeats; repeat += 1) {
       if (output.length >= MAX_EXPANDED_OCCURRENCES) { truncated = true; return; }
+      let sectionBeat = 0;
       const ending = repeat === 1 ? section.firstEnding : repeat === section.repeats && section.repeats > 1 ? section.secondEnding : undefined;
       const source = [...section.occurrences.filter((occurrence) => !occurrence.ending || occurrence.ending === "none" || (occurrence.ending === "first" && repeat === 1) || (occurrence.ending === "second" && repeat === section.repeats)), ...((ending ?? []).map((occurrence) => ({ ...occurrence, ending: repeat === 1 ? "first" as const : "second" as const })))];
       source.forEach((occurrence, occurrenceIndex) => {
         if (output.length >= MAX_EXPANDED_OCCURRENCES) { truncated = true; return; }
         const startBeat = beat;
         const denominator = Number(section.meter.split("/")[1]);
-        const durationQuarterBeats = occurrence.beats * (4 / denominator);
-        const durationMs = durationQuarterBeats * 60000 / section.bpm;
-        output.push({ ...occurrence, sectionId, sectionTitle: section.title, repeat, occurrenceIndex, startBeat, endBeat: startBeat + occurrence.beats, startMs: 0, endMs: durationMs, durationQuarterBeats, meter: section.meter, bpm: section.bpm });
+        const writtenDuration = occurrence.beats * (4 / denominator);
+        const durationQuarterBeats = writtenDuration + (occurrence.fermataQuarterBeats ?? 0);
+        const bpm = occurrence.tempoBpm ?? section.bpm;
+        const pulseQuarterBeats = tempoPulseQuarterBeats(section.tempoUnit);
+        const durationMs = durationQuarterBeats * 60000 / (bpm * pulseQuarterBeats);
+        output.push({ ...occurrence, sectionId, sectionTitle: section.title, repeat, occurrenceIndex, startBeat, endBeat: startBeat + occurrence.beats, startMs: 0, endMs: durationMs, durationQuarterBeats, meter: section.meter, bpm, tempoUnit: section.tempoUnit ?? "quarter", bar: Math.floor(sectionBeat / beatsPerBar(section.meter)) + 1, pickupBeats: repeat === 1 && occurrenceIndex === 0 ? section.pickupBeats ?? 0 : 0, ...(repeat === 1 && occurrenceIndex === 0 ? { manualPageBreakBefore: section.manualPageBreakBefore } : {}) });
         beat += occurrence.beats;
+        sectionBeat += occurrence.beats;
       });
     }
   });
@@ -258,6 +298,27 @@ export const expandArrangementSequence = (value: unknown): (ExpandedOccurrence[]
   if (truncated) result.truncated = true;
   return result;
 };
+
+/** Filter expanded occurrences by inclusive section-local bar range. An end of 0 means the section end. */
+export function filterArrangementByBarRange<T extends { bar?: number }>(sequence: readonly T[], startBar: number, endBar: number) {
+  const start = Math.max(1, Math.min(10_000, Math.floor(Number(startBar) || 1)));
+  const end = Number(endBar) === 0 ? Number.POSITIVE_INFINITY : Math.max(start, Math.min(10_000, Math.floor(Number(endBar) || start)));
+  return sequence.filter((item) => Number(item.bar) >= start && Number(item.bar) <= end);
+}
+
+/** Split print items at manual section starts and a bounded automatic page size. */
+export function paginateArrangementItems<T extends { manualPageBreakBefore?: boolean }>(items: readonly T[], pageSize = 8) {
+  const limit = Math.max(1, Math.min(40, Math.floor(Number(pageSize) || 8)));
+  const pages: T[][] = [];
+  let current: T[] = [];
+  for (const item of items.slice(0, MAX_EXPANDED_OCCURRENCES)) {
+    if (item.manualPageBreakBefore && current.length) { pages.push(current); current = []; }
+    if (current.length >= limit) { pages.push(current); current = []; }
+    current.push(item);
+  }
+  if (current.length) pages.push(current);
+  return pages;
+}
 
 export const serializeArrangement = (value: unknown) => JSON.stringify(normalizeArrangement(value));
 

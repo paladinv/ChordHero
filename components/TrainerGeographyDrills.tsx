@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Chord } from "./ChordDiagram";
-import { hasValidCustomTrainerTuning, trainerTuningNotes } from "../lib/trainerTuning";
+import { hasValidCustomTrainerTuning, trainerTuningNotes, type TrainerTuningId } from "../lib/trainerTuning";
 import { TRAINER_NOTE_NAMES, trainerFretboardMidi, trainerFretboardNote, trainerInterval, trainerIntervalChoices, trainerNoteFrequency } from "../lib/trainerFretboard";
+import { dueTrainerGeographyReviews, normalizeTrainerGeographyReviews, recordTrainerGeographyReview, trainerGeographyToday, type TrainerGeographyReviewCard, type TrainerGeographyReviewInput } from "../lib/trainerGeographyReview";
 import styles from "./TrainerGeographyDrills.module.css";
 
 type Setup = { tuning?: unknown; customTuning?: unknown; capo?: unknown };
@@ -12,6 +13,7 @@ type IntervalQuestion = { stringIndex: number; relativeFret: number; semitones: 
 type Mode = "note" | "interval";
 
 const INTERVALS = Array.from({ length: 12 }, (_, index) => trainerInterval(index + 1)!);
+const GEOGRAPHY_REVIEW_KEY = "chord-hero.trainer.geography-review.v1";
 
 function shuffledNotes(answer: string) {
   const otherNotes = TRAINER_NOTE_NAMES.filter((note) => note !== answer).slice();
@@ -39,23 +41,43 @@ export default function TrainerGeographyDrills({ setup }: { route: Chord[]; setu
   const [intervalQuestion, setIntervalQuestion] = useState<IntervalQuestion | null>(null);
   const [intervalAnswer, setIntervalAnswer] = useState<number | null>(null);
   const [message, setMessage] = useState("");
+  const [reviewCards, setReviewCards] = useState<TrainerGeographyReviewCard[]>([]);
+  const [activeReviewId, setActiveReviewId] = useState<string | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const audioTimeoutRef = useRef<number | null>(null);
   const validCustomTuning = tuningId !== "custom" || hasValidCustomTrainerTuning(customTuning);
-  const tuningNotes = trainerTuningNotes(tuningId, customTuning);
 
-  useEffect(() => () => { if (audioTimeoutRef.current) clearTimeout(audioTimeoutRef.current); void audioContextRef.current?.close().catch(() => {}); }, []);
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem(GEOGRAPHY_REVIEW_KEY) || "[]";
+      if (stored.length > 50_000) throw new Error("Review queue is larger than supported.");
+      setReviewCards(normalizeTrainerGeographyReviews(JSON.parse(stored)));
+    } catch { setMessage("Spaced-review data could not be read. Fretboard quizzes are still available."); }
+    return () => { if (audioTimeoutRef.current) clearTimeout(audioTimeoutRef.current); void audioContextRef.current?.close().catch(() => {}); };
+  }, []);
+
+  const persistReviewAnswer = (item: TrainerGeographyReviewInput, correct: boolean) => {
+    const next = recordTrainerGeographyReview(reviewCards, item, correct);
+    setReviewCards(next);
+    try {
+      localStorage.setItem(GEOGRAPHY_REVIEW_KEY, JSON.stringify(next));
+      setMessage(correct ? "Correct. Added or advanced this prompt in the local spaced-review queue." : "Miss recorded. This fretboard prompt is scheduled to return tomorrow.");
+    } catch { setMessage("The answer was checked, but this browser could not save the local spaced-review queue."); }
+  };
 
   const startNoteQuestion = () => {
+    setActiveReviewId(null);
+    if (!validCustomTuning) { setMessage("Enter six valid custom string notes before generating a pitch-specific question."); return; }
     const stringIndex = Math.floor(Math.random() * 6);
     const relativeFret = Math.floor(Math.random() * Math.min(13, 25 - capo));
     const answer = trainerFretboardNote(tuningId, customTuning, stringIndex, relativeFret, capo);
     if (!answer) { setMessage("This tuning does not provide a supported six-string note map."); return; }
-    setMode("note"); setNoteQuestion({ stringIndex, relativeFret, answer }); setNoteChoices(shuffledNotes(answer)); setNoteAnswer(null); setMessage("");
+    setMode("note"); setNoteQuestion({ stringIndex, relativeFret, answer }); setNoteChoices(shuffledNotes(answer)); setNoteAnswer(null); setIntervalQuestion(null); setIntervalAnswer(null); setMessage("");
   };
 
-  const playInterval = async (question: IntervalQuestion) => {
-    const rootMidi = trainerFretboardMidi(tuningId, customTuning, question.stringIndex, question.relativeFret, capo);
+  const playInterval = async (question: IntervalQuestion, questionTuning: TrainerTuningId = tuningId, questionCustomTuning = customTuning, questionCapo = capo) => {
+    if (questionTuning === "custom" && !hasValidCustomTrainerTuning(questionCustomTuning)) { setMessage("This custom tuning is incomplete, so no interval pitch was synthesized."); return; }
+    const rootMidi = trainerFretboardMidi(questionTuning, questionCustomTuning, question.stringIndex, question.relativeFret, questionCapo);
     const rootHz = rootMidi === null ? null : trainerNoteFrequency(rootMidi);
     const topHz = rootMidi === null ? null : trainerNoteFrequency(rootMidi + question.semitones);
     if (rootHz === null || topHz === null) { setMessage("This interval is outside the supported pitch range."); return; }
@@ -95,6 +117,8 @@ export default function TrainerGeographyDrills({ setup }: { route: Chord[]; setu
   };
 
   const startIntervalQuestion = () => {
+    setActiveReviewId(null);
+    if (!validCustomTuning) { setMessage("Enter six valid custom string notes before generating an interval question."); return; }
     const semitones = INTERVALS[Math.floor(Math.random() * INTERVALS.length)].semitones;
     const stringIndex = Math.floor(Math.random() * 6);
     const maxRelativeFret = Math.max(0, Math.min(12, 24 - capo - semitones));
@@ -105,33 +129,89 @@ export default function TrainerGeographyDrills({ setup }: { route: Chord[]; setu
     void playInterval(question);
   };
 
-  const replayInterval = () => { if (intervalQuestion) void playInterval(intervalQuestion); };
+  const replayInterval = () => {
+    if (!intervalQuestion) return;
+    const active = reviewCards.find((card) => card.id === activeReviewId);
+    void playInterval(intervalQuestion, (active?.tuningId as TrainerTuningId | undefined) ?? tuningId, active?.customTuning ?? customTuning, active?.capo ?? capo);
+  };
+
+  const answerNote = (choice: string) => {
+    if (!noteQuestion || noteAnswer) return;
+    setNoteAnswer(choice);
+    const active = reviewCards.find((card) => card.id === activeReviewId);
+    const item = active ? {
+      mode: active.mode, tuningId: active.tuningId, customTuning: active.customTuning, capo: active.capo,
+      stringIndex: active.stringIndex, relativeFret: active.relativeFret, answer: active.answer, intervalSemitones: active.intervalSemitones,
+    } : { mode: "note" as const, tuningId, customTuning, capo, stringIndex: noteQuestion.stringIndex, relativeFret: noteQuestion.relativeFret, answer: noteQuestion.answer };
+    persistReviewAnswer(item, choice === noteQuestion.answer);
+  };
+
+  const answerInterval = (choice: number) => {
+    if (!intervalQuestion || intervalAnswer !== null) return;
+    setIntervalAnswer(choice);
+    const active = reviewCards.find((card) => card.id === activeReviewId);
+    const item = active ? {
+      mode: active.mode, tuningId: active.tuningId, customTuning: active.customTuning, capo: active.capo,
+      stringIndex: active.stringIndex, relativeFret: active.relativeFret, answer: active.answer, intervalSemitones: active.intervalSemitones,
+    } : { mode: "interval" as const, tuningId, customTuning, capo, stringIndex: intervalQuestion.stringIndex, relativeFret: intervalQuestion.relativeFret, answer: intervalQuestion.semitones, intervalSemitones: intervalQuestion.semitones };
+    persistReviewAnswer(item, choice === intervalQuestion.semitones);
+  };
+
+  const loadReviewCard = (card: TrainerGeographyReviewCard) => {
+    setActiveReviewId(card.id);
+    setMessage(`Exact ${card.mode} prompt loaded from its saved tuning and capo. Answer to reschedule it.`);
+    if (card.mode === "note") {
+      const answer = trainerFretboardNote(card.tuningId as TrainerTuningId, card.customTuning, card.stringIndex, card.relativeFret, card.capo);
+      if (!answer) { setMessage("This saved note prompt cannot be reconstructed from its tuning data."); return; }
+      setMode("note"); setNoteQuestion({ stringIndex: card.stringIndex, relativeFret: card.relativeFret, answer }); setNoteChoices(shuffledNotes(answer)); setNoteAnswer(null); setIntervalQuestion(null); setIntervalAnswer(null);
+    } else {
+      const semitones = Number(card.intervalSemitones);
+      const answer = trainerInterval(semitones);
+      if (!answer) { setMessage("This saved interval prompt is outside the supported range."); return; }
+      const question = { stringIndex: card.stringIndex, relativeFret: card.relativeFret, semitones, choices: trainerIntervalChoices(answer) };
+      setMode("interval"); setIntervalQuestion(question); setIntervalAnswer(null); setNoteQuestion(null); setNoteAnswer(null);
+      void playInterval(question, card.tuningId as TrainerTuningId, card.customTuning, card.capo);
+    }
+  };
+
+  const dueCards = dueTrainerGeographyReviews(reviewCards, trainerGeographyToday());
+  const currentReviewCard = reviewCards.find((card) => card.id === activeReviewId);
+  const questionTuning = (currentReviewCard?.tuningId as TrainerTuningId | undefined) ?? tuningId;
+  const questionCustomTuning = currentReviewCard?.customTuning ?? customTuning;
+  const questionCapo = currentReviewCard?.capo ?? capo;
+  const questionTuningNotes = trainerTuningNotes(questionTuning, questionCustomTuning);
   const mappedNotes = intervalQuestion ? {
-    root: trainerFretboardNote(tuningId, customTuning, intervalQuestion.stringIndex, intervalQuestion.relativeFret, capo),
-    destination: trainerFretboardNote(tuningId, customTuning, intervalQuestion.stringIndex, intervalQuestion.relativeFret + intervalQuestion.semitones, capo),
+    root: trainerFretboardNote(questionTuning, questionCustomTuning, intervalQuestion.stringIndex, intervalQuestion.relativeFret, questionCapo),
+    destination: trainerFretboardNote(questionTuning, questionCustomTuning, intervalQuestion.stringIndex, intervalQuestion.relativeFret + intervalQuestion.semitones, questionCapo),
   } : null;
 
   return <section className={styles.root} aria-labelledby="trainer-geography-title">
     <h3 id="trainer-geography-title">Fretboard geography &amp; interval ear</h3>
     <p>Short note-location and melodic-interval drills using the active tuning and capo. Audio is synthesized locally; these exercises do not use the microphone.</p>
-    {!validCustomTuning && <small role="status">The custom tuning label is incomplete, so note questions are using standard tuning until six string notes are entered.</small>}
+    {!validCustomTuning && <small role="status">The custom tuning is incomplete, so pitch-specific questions are paused until six valid string notes are entered.</small>}
     <div className={styles.actions}>
-      <button type="button" className={`btn ${mode === "note" ? "primary" : ""}`} onClick={startNoteQuestion}>Find a note</button>
-      <button type="button" className={`btn ${mode === "interval" ? "primary" : ""}`} onClick={startIntervalQuestion}>Hear an interval</button>
+      <button type="button" className={`btn ${mode === "note" ? "primary" : ""}`} onClick={startNoteQuestion} disabled={!validCustomTuning}>Find a note</button>
+      <button type="button" className={`btn ${mode === "interval" ? "primary" : ""}`} onClick={startIntervalQuestion} disabled={!validCustomTuning}>Hear an interval</button>
     </div>
     {noteQuestion && <article className={styles.question}>
-      <strong>What note is on string {6 - noteQuestion.stringIndex}, fret {noteQuestion.relativeFret === 0 ? `open${capo ? ` at capo ${capo}` : ""}` : noteQuestion.relativeFret + capo}?</strong>
-      <small>Active strings, low to high: {tuningNotes.join(" · ")}{capo ? ` · capo ${capo}` : ""}</small>
-      <div className={styles.choices} role="group" aria-label="Choose the fretboard note">{noteChoices.map((note) => <button key={note} type="button" className="btn" onClick={() => setNoteAnswer(note)} disabled={Boolean(noteAnswer)} aria-pressed={noteAnswer === note}>{note}</button>)}</div>
+      <strong>What note is on string {6 - noteQuestion.stringIndex}, fret {noteQuestion.relativeFret === 0 ? `open${questionCapo ? ` at capo ${questionCapo}` : ""}` : noteQuestion.relativeFret + questionCapo}?</strong>
+      <small>Active strings, low to high: {questionTuningNotes.join(" · ")}{questionCapo ? ` · capo ${questionCapo}` : ""}</small>
+      <div className={styles.choices} role="group" aria-label="Choose the fretboard note">{noteChoices.map((note) => <button key={note} type="button" className="btn" onClick={() => answerNote(note)} disabled={Boolean(noteAnswer)} aria-pressed={noteAnswer === note}>{note}</button>)}</div>
       {noteAnswer && <p role="status">{noteAnswer === noteQuestion.answer ? "Correct." : "Not quite."} The note is <strong>{noteQuestion.answer}</strong>. Find nearby octaves by adding 12 frets or moving to the next string.</p>}
     </article>}
     {intervalQuestion && <article className={styles.question}>
       <strong>Listen, hum or imagine the two notes. Which interval did you hear?</strong>
-      <small>Root location: string {6 - intervalQuestion.stringIndex}, fret {intervalQuestion.relativeFret === 0 ? `open${capo ? ` at capo ${capo}` : ""}` : intervalQuestion.relativeFret + capo}. The same-string interval is a fretboard distance.</small>
+      <small>Root location: string {6 - intervalQuestion.stringIndex}, fret {intervalQuestion.relativeFret === 0 ? `open${questionCapo ? ` at capo ${questionCapo}` : ""}` : intervalQuestion.relativeFret + questionCapo}. The same-string interval is a fretboard distance.</small>
       <div className={styles.actions}><button type="button" className="btn ghost" onClick={replayInterval}>Replay interval</button><button type="button" className="btn ghost" onClick={startIntervalQuestion}>New interval</button></div>
-      <div className={styles.choices} role="group" aria-label="Choose the heard interval">{intervalQuestion.choices.map((choice) => <button key={choice.semitones} type="button" className="btn" onClick={() => setIntervalAnswer(choice.semitones)} disabled={intervalAnswer !== null} aria-pressed={intervalAnswer === choice.semitones}>{choice.name}</button>)}</div>
-      {intervalAnswer !== null && <p role="status">The interval is <strong>{trainerInterval(intervalQuestion.semitones)?.name}</strong> ({intervalQuestion.semitones} semitones). On this same string, {mappedNotes?.root} at fret {intervalQuestion.relativeFret === 0 ? `open${capo ? ` (capo ${capo})` : ""}` : intervalQuestion.relativeFret + capo} moves to {mappedNotes?.destination} at fret {intervalQuestion.relativeFret + intervalQuestion.semitones + capo}. Try singing it, then play the two frets.</p>}
+      <div className={styles.choices} role="group" aria-label="Choose the heard interval">{intervalQuestion.choices.map((choice) => <button key={choice.semitones} type="button" className="btn" onClick={() => answerInterval(choice.semitones)} disabled={intervalAnswer !== null} aria-pressed={intervalAnswer === choice.semitones}>{choice.name}</button>)}</div>
+      {intervalAnswer !== null && <p role="status">The interval is <strong>{trainerInterval(intervalQuestion.semitones)?.name}</strong> ({intervalQuestion.semitones} semitones). On this same string, {mappedNotes?.root} at fret {intervalQuestion.relativeFret === 0 ? `open${questionCapo ? ` (capo ${questionCapo})` : ""}` : intervalQuestion.relativeFret + questionCapo} moves to {mappedNotes?.destination} at fret {intervalQuestion.relativeFret + intervalQuestion.semitones + questionCapo}. Try singing it, then play the two frets.</p>}
     </article>}
+    <article className={styles.question} aria-label="Local spaced review">
+      <strong>Spaced recall · local only</strong>
+      <span>{dueCards.length} prompt{dueCards.length === 1 ? "" : "s"} due today · {reviewCards.length} saved total</span>
+      <small>Answered prompts return in 1, 3, 7, then 14 days after clean recall. A miss schedules the exact note or interval for tomorrow. Saved tuning, capo, and fret location stay on this device.</small>
+      {dueCards.slice(0, 8).map((card) => <div className={styles.actions} key={card.id}><span>{card.mode === "note" ? `String ${6 - card.stringIndex} · fret ${card.relativeFret + card.capo} · note` : `${trainerInterval(Number(card.intervalSemitones))?.name ?? "Interval"} · string ${6 - card.stringIndex} · fret ${card.relativeFret + card.capo}`}</span><button type="button" className="btn" onClick={() => loadReviewCard(card)}>Review exact prompt</button></div>)}
+    </article>
     {message && <small role="status">{message}</small>}
   </section>;
 }

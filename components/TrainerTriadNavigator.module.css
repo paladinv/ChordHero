@@ -1,0 +1,39 @@
+.root {
+  display: grid;
+  gap: .7rem;
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line, rgba(148, 163, 184, .28));
+  border-radius: 14px;
+  background: var(--surface-soft, rgba(148, 163, 184, .06));
+}
+
+.root h3,
+.root p { margin: 0; }
+.root p,
+.root small { line-height: 1.5; }
+
+.controls,
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: .65rem;
+}
+
+.controls { align-items: end; }
+.controls label { display: grid; gap: .25rem; }
+
+.card {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: .45rem;
+  padding: .75rem;
+  border: 1px solid var(--line, rgba(148, 163, 184, .28));
+  border-radius: 10px;
+  background: var(--surface, rgba(255, 255, 255, .04));
+}
+
+.card strong { line-height: 1.35; }
+.card small { line-height: 1.45; }
+.card svg { max-width: 100%; height: auto; }

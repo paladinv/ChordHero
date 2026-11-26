@@ -115,4 +115,13 @@ final class ContentAndRulesTests: XCTestCase {
         XCTAssertEqual(fetched.count, 1)
         XCTAssertEqual(try JSONDecoder().decode(SongDefinition.self, from: Data(fetched[0].songJSON.utf8)), fixtureSong)
     }
+
+    func testArrangementPartLanesRoundTripAndLegacySongsRemainReadable() throws {
+        let fixtureSong = try BundleContentRepository(bundle: Bundle(for: ContentAndRulesTests.self)).load().songs[0]
+        XCTAssertNil(fixtureSong.partLanes, "legacy bundled content without partLanes remains readable")
+        let lane = SongArrangementPart(id: "lead", name: "Lead vocal", kind: "lead-vocal", instrument: "vocals", performer: "Alex", notes: "Hold the ending", sections: [SongArrangementPartSection(sectionId: fixtureSong.sections[0].id, content: "Enter after the pickup")])
+        let withParts = SongDefinition(id: fixtureSong.id, title: fixtureSong.title, artist: fixtureSong.artist, source: fixtureSong.source, license: fixtureSong.license, rights: fixtureSong.rights, difficulty: fixtureSong.difficulty, bpm: fixtureSong.bpm, key: fixtureSong.key, timeSignature: fixtureSong.timeSignature, tags: fixtureSong.tags, sections: fixtureSong.sections, variations: fixtureSong.variations, origin: fixtureSong.origin, sourceUrl: fixtureSong.sourceUrl, notes: fixtureSong.notes, partLanes: [lane])
+        let encoded = try JSONEncoder().encode(withParts)
+        XCTAssertEqual(try JSONDecoder().decode(SongDefinition.self, from: encoded).partLanes, [lane])
+    }
 }

@@ -136,6 +136,7 @@ struct SongLibraryView: View {
     @State private var manualArtist = ""
     @State private var manualSections = "Verse | G C D G |\nChorus | C G Am F |"
     @State private var manualTab = ""
+    @State private var manualPartLanesJSON = "[]"
     @State private var manualLicense = "User-created arrangement"
     @State private var manualKey = "C"
     @State private var manualBPM = 72
@@ -320,8 +321,8 @@ struct SongLibraryView: View {
                 continue
             }
             var copy = incoming
-            if allSongs.contains(where: { $0.id == copy.id }) || newSongRecords.contains(where: { $0.id == copy.id }) { copy = SongDefinition(id: "offline-\(UUID().uuidString.lowercased())", title: incoming.title, artist: incoming.artist, source: incoming.source, license: incoming.license, rights: incoming.rights, difficulty: incoming.difficulty, bpm: incoming.bpm, key: incoming.key, timeSignature: incoming.timeSignature, tags: incoming.tags, sections: incoming.sections, variations: incoming.variations, origin: "imported", sourceUrl: incoming.sourceUrl, notes: incoming.notes) }
-            else if copy.origin == nil { copy = SongDefinition(id: copy.id, title: copy.title, artist: copy.artist, source: copy.source, license: copy.license, rights: copy.rights, difficulty: copy.difficulty, bpm: copy.bpm, key: copy.key, timeSignature: copy.timeSignature, tags: copy.tags, sections: copy.sections, variations: copy.variations, origin: "imported", sourceUrl: copy.sourceUrl, notes: copy.notes) }
+            if allSongs.contains(where: { $0.id == copy.id }) || newSongRecords.contains(where: { $0.id == copy.id }) { copy = SongDefinition(id: "offline-\(UUID().uuidString.lowercased())", title: incoming.title, artist: incoming.artist, source: incoming.source, license: incoming.license, rights: incoming.rights, difficulty: incoming.difficulty, bpm: incoming.bpm, key: incoming.key, timeSignature: incoming.timeSignature, tags: incoming.tags, sections: incoming.sections, variations: incoming.variations, origin: "imported", sourceUrl: incoming.sourceUrl, notes: incoming.notes, partLanes: incoming.partLanes) }
+            else if copy.origin == nil { copy = SongDefinition(id: copy.id, title: copy.title, artist: copy.artist, source: copy.source, license: copy.license, rights: copy.rights, difficulty: copy.difficulty, bpm: copy.bpm, key: copy.key, timeSignature: copy.timeSignature, tags: copy.tags, sections: copy.sections, variations: copy.variations, origin: "imported", sourceUrl: copy.sourceUrl, notes: copy.notes, partLanes: copy.partLanes) }
             guard let data = try? JSONEncoder().encode(copy) else { message = "Could not decode an imported song sheet."; return }
             let record = CustomSongRecord(id: copy.id, profileID: profile.id, songJSON: String(decoding: data, as: UTF8.self))
             idMap[incoming.id] = copy.id; newSongRecords.append(record)
@@ -395,6 +396,7 @@ struct SongLibraryView: View {
             StudioCard { Text("Guided song health").font(.headline); if song.sections.isEmpty { Text("No sections: add a named section before rehearsal.").font(.caption) }; if song.variations.isEmpty { Text("No practice variation: add a tempo and technique setup.").font(.caption) }; if song.sections.allSatisfy({ $0.blocks.allSatisfy({ $0.type != .lyrics || ($0.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }) }) { Text("No lyric text found. This may be intentional for instrumental songs; add text only when you have rights.").font(.caption) }; if !song.sections.isEmpty && !song.variations.isEmpty { Text("Review section and variation metadata before sharing an offline set.").font(.caption).foregroundStyle(.secondary) } }
             HStack { Label(song.key, systemImage: "music.quarternote.3"); Label(song.timeSignature, systemImage: "metronome"); Label(song.difficulty.capitalized, systemImage: "chart.bar") }.font(.caption).foregroundStyle(.secondary)
             StudioCard { Text("Practice variations").font(.headline); ForEach(song.variations) { variation in Button { selectedVariationID = variation.id } label: { HStack { VStack(alignment: .leading) { Text(variation.name).bold(); Text("\(variation.technique.capitalized) · \(variation.instrument ?? "guitar") · \(variation.tuningLabel ?? variation.tuningId) · capo \(variation.capo) · \(variation.key) · \(variation.timeSignature) · \(variation.bpm) BPM").font(.caption).foregroundStyle(.secondary); Text(variation.pattern).font(.caption.monospaced()) }; Spacer(); if selectedVariationID == variation.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(ChordHeroStyle.accent) } } }.buttonStyle(.plain); Divider() } }
+            if let lanes = song.partLanes, !lanes.isEmpty { StudioCard { Text("Arrangement parts").font(.headline); ForEach(lanes, id: \.id) { lane in VStack(alignment: .leading, spacing: 5) { Text("\(lane.name) · \(lane.instrument)").font(.subheadline.bold()); if let performer = lane.performer, !performer.isEmpty { Text(performer).font(.caption).foregroundStyle(.secondary) }; ForEach(lane.sections, id: \.sectionId) { part in let title = song.sections.first(where: { $0.id == part.sectionId })?.title ?? part.sectionId; Text("\(title): \(part.content)").font(.caption).textSelection(.enabled) }; if let notes = lane.notes, !notes.isEmpty { Text(notes).font(.caption).foregroundStyle(.secondary) } }; Divider() } } }
             HStack { if !song.chords.isEmpty { NavigationLink { SongCoachView(content: contentWithCustomSongs, initialSongID: song.id, initialVariationID: selectedVariationID) } label: { Label("Open Song Coach", systemImage: "play.fill") }.buttonStyle(.borderedProminent) } else if !song.sections.isEmpty { Text("Add chord symbols to use Song Coach.").font(.caption).foregroundStyle(.secondary) } else if let url = song.sourceUrl.flatMap(URL.init(string:)) { Link(destination: url) { Label("Open original source", systemImage: "link") }.buttonStyle(.borderedProminent) }; Button("Add to library") { addToCollection(song.id) }.buttonStyle(.bordered); Button(isFavorite(song.id) ? "★ Favorite" : "☆ Favorite") { toggleFavorite(song.id) }.buttonStyle(.bordered) }
             if song.origin == "manual" { Button("Edit Song Builder sheet") { editManualSong(song) }.buttonStyle(.bordered) }
             if let record = practiceRecords.first(where: { $0.profileID == profile?.id && $0.songID == song.id }), record.practiceCount > 0 { Text("Practiced \(record.practiceCount) time(s)").font(.caption).foregroundStyle(.secondary) }
@@ -426,6 +428,9 @@ struct SongLibraryView: View {
                 Section("Song Builder · offline song sheet") {
                     TextField("Title", text: $manualTitle)
                     TextField("Artist / tradition", text: $manualArtist)
+                    Text("Arrangement part lanes · JSON").font(.caption).foregroundStyle(.secondary)
+                    TextEditor(text: $manualPartLanesJSON).frame(minHeight: 90).accessibilityLabel("Arrangement part lanes JSON")
+                    Text("Optional, maximum 4 parts and 64 section cues. Keep section IDs aligned with the section list.").font(.caption).foregroundStyle(.secondary)
                     Picker("Key", selection: $manualKey) { ForEach(["C", "G", "D", "A", "E", "F", "Bb", "Eb", "Am", "Em", "Dm", "Bm"], id: \.self) { Text($0).tag($0) } }
                     Stepper("Tempo · \(manualBPM) BPM", value: $manualBPM, in: 40...240)
                     Picker("Meter", selection: $manualMeter) { ForEach(["2/4", "3/4", "4/4", "6/8", "12/8"], id: \.self) { Text($0).tag($0) } }
@@ -499,10 +504,14 @@ struct SongLibraryView: View {
             return SongSection(id: "\(id)-section-\(index + 1)", title: String((name.isEmpty ? "Section \(index + 1)" : name).prefix(120)), blocks: blocks)
         }
         guard !sections.isEmpty else { message = "Add at least one named section or chord progression."; return }
+        let allowedPartKinds = ["lead-vocal", "harmony-vocal", "rhythm", "lead", "bass", "other"]
+        let allowedPartInstruments = ["guitar", "ukulele", "bass", "piano", "vocals", "percussion"]
+        let sectionIDs = Set(sections.map(\.id))
+        guard manualPartLanesJSON.utf8.count <= 12_000, let partLanes = try? JSONDecoder().decode([SongArrangementPart].self, from: Data(manualPartLanesJSON.utf8)), partLanes.count <= 4, Set(partLanes.map(\.id)).count == partLanes.count, partLanes.allSatisfy({ !$0.id.isEmpty && $0.id.count <= 80 && !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.name.count <= 80 && allowedPartKinds.contains($0.kind) && allowedPartInstruments.contains($0.instrument) && ($0.performer?.count ?? 0) <= 80 && ($0.notes?.count ?? 0) <= 2_000 && $0.sections.count <= 64 && $0.sections.allSatisfy({ sectionIDs.contains($0.sectionId) && $0.content.count <= 2_000 && $0.sectionId.count <= 100 }) }) else { message = "Part lanes must be valid JSON with up to 4 unique lanes, supported kinds/instruments, and section cues linked to this song."; return }
         let tuning = manualTuningID
         let tuningLabel = manualInstrument == "guitar" ? (["standard": "Standard guitar", "drop-d": "Drop D", "dadgad": "DADGAD", "half-step-down": "Half-step down"][tuning] ?? "Custom guitar") : manualInstrument == "ukulele" ? (tuning == "ukulele-low-g" ? "G–C–E–A · low G" : "G–C–E–A · high G") : (tuning == "bass-drop-d" ? "D–A–D–G" : "E–A–D–G")
         let variation = SongVariation(id: "\(id)-beginner", name: "Song Builder arrangement", technique: "strumming", key: manualKey, timeSignature: manualMeter, bpm: manualBPM, tuningId: tuning, capo: manualCapo, pattern: "D - D -", feel: "Start slowly and keep an even pulse.", instrument: manualInstrument, tuningLabel: tuningLabel)
-        let song = SongDefinition(id: id, title: title, artist: manualArtist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "User arrangement" : manualArtist.trimmingCharacters(in: .whitespacesAndNewlines), source: "Created on this device", license: manualLicense.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "User-created arrangement" : manualLicense.trimmingCharacters(in: .whitespacesAndNewlines), rights: SongRightsMetadata(status: "user-provided", evidence: "Declared by the local creator", provider: nil, verifiedAt: nil), difficulty: "beginner", bpm: manualBPM, key: manualKey, timeSignature: manualMeter, tags: ["custom", "manual"], sections: sections, variations: [variation], origin: "manual")
+        let song = SongDefinition(id: id, title: title, artist: manualArtist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "User arrangement" : manualArtist.trimmingCharacters(in: .whitespacesAndNewlines), source: "Created on this device", license: manualLicense.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "User-created arrangement" : manualLicense.trimmingCharacters(in: .whitespacesAndNewlines), rights: SongRightsMetadata(status: "user-provided", evidence: "Declared by the local creator", provider: nil, verifiedAt: nil), difficulty: "beginner", bpm: manualBPM, key: manualKey, timeSignature: manualMeter, tags: ["custom", "manual"], sections: sections, variations: [variation], origin: "manual", partLanes: partLanes)
         do {
             let data = try JSONEncoder().encode(song)
             guard data.count <= 250_000 else { message = "A custom song sheet must be 250 KB or smaller."; return }
@@ -528,6 +537,7 @@ struct SongLibraryView: View {
             return "\(section.title) | \(chords) | \(lyrics)"
         }.joined(separator: "\n")
         manualTab = song.sections.first?.blocks.first(where: { $0.type == .tab })?.lines?.joined(separator: "\n") ?? ""
+        if let data = try? JSONEncoder().encode(song.partLanes ?? []) { manualPartLanesJSON = String(decoding: data, as: UTF8.self) }
         manualLicense = song.license; editingCustomSongID = song.id; showingSongEditor = true
     }
 
@@ -545,7 +555,7 @@ struct SongLibraryView: View {
     }
 
     private func resetManualSongDraft() {
-        manualTitle = ""; manualArtist = ""; manualSections = "Verse |  |\nChorus |  |"; manualTab = ""; manualLicense = "User-created arrangement"
+        manualTitle = ""; manualArtist = ""; manualSections = "Verse |  |\nChorus |  |"; manualTab = ""; manualPartLanesJSON = "[]"; manualLicense = "User-created arrangement"
         manualKey = "C"; manualBPM = 72; manualMeter = "4/4"; manualInstrument = "guitar"; manualTuningID = "standard"; manualCapo = 0; editingCustomSongID = nil
     }
 

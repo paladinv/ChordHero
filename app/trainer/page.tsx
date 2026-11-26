@@ -2534,6 +2534,7 @@ export default function TrainerPage() {
   const reviewTrainerStorage = useCallback(async () => {
     let localBytes = 0;
     try { localBytes = new Blob([JSON.stringify(ensurePersistenceLoaded())]).size; } catch { localBytes = 0; }
+    try { localBytes += new Blob([window.localStorage.getItem("chord-hero.trainer.geography-review.v1") ?? ""]).size; } catch {}
     let quota: number | null = null;
     try { quota = (await navigator.storage?.estimate?.()).quota ?? null; } catch { quota = null; }
     setStorageEstimate({ localBytes, quota });
@@ -2565,9 +2566,10 @@ export default function TrainerPage() {
     takesRef.current.forEach((take) => URL.revokeObjectURL(take.url));
     takesRef.current = [];
     setTakes([]);
+    try { window.localStorage.removeItem("chord-hero.trainer.geography-review.v1"); } catch {}
     savePersistence({ ...DEFAULT_PERSISTENCE, trainerSessionId: loaded.trainerSessionId || `session-${Date.now()}` });
     setStorageReview("closed");
-    setShareMessage("Trainer progress and Trainer-owned takes were removed. Downloaded offline files remain outside browser storage.");
+    setShareMessage("Trainer progress, fretboard spaced reviews, and Trainer-owned takes were removed. Downloaded offline files remain outside browser storage.");
   }, [ensurePersistenceLoaded, recording, savePersistence, status, storageReview]);
 
   const applyLast10Minutes = useCallback(() => {
@@ -3188,9 +3190,10 @@ export default function TrainerPage() {
   }, [ensurePersistenceLoaded]);
 
   const resetTrainerData = useCallback(() => {
-    if (!window.confirm("Reset local Trainer progress? This clears ratings, records, goals, history, notes, retention reminders, and the interrupted round. Display/accessibility preferences, separately saved practice sets and fingering preferences, Song Library data, and this tab's recordings are kept.")) return;
+    if (!window.confirm("Reset local Trainer progress? This clears ratings, records, goals, history, notes, retention reminders, the fretboard spaced-review queue, and the interrupted round. Display/accessibility preferences, separately saved practice sets and fingering preferences, Song Library data, and this tab's recordings are kept.")) return;
     savePersistence(DEFAULT_PERSISTENCE);
     try { window.localStorage.removeItem(STORAGE_KEY); } catch {}
+    try { window.localStorage.removeItem("chord-hero.trainer.geography-review.v1"); } catch {}
     setTransitionGoalProgress(0);
     setRestPrompt("");
   }, [savePersistence]);

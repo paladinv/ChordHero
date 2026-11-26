@@ -2,16 +2,20 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RightHandExercise, RightHandTechnique } from "../lib/rightHandExercises";
-import { readPracticeAudioPreferences, rightHandCountLabel, rightHandSubdivisionsPerBeat, validRightHandPattern, validRightHandPatternToken } from "../lib/rightHandPracticeRuntime";
+import { readPracticeAudioPreferences, rightHandSubdivisionsPerBeat, validRightHandPattern, validRightHandPatternToken } from "../lib/rightHandPracticeRuntime";
+import { rightHandMeterBarStepCount, rightHandMeterPosition } from "../lib/rightHandMeter";
 import { playRecordedGuitarStep, preloadRightHandAudio } from "../lib/recordedAudio";
 import { readPracticePlatformState, updatePracticePlatformState, type CustomRightHandRoutine } from "../lib/practicePlatform";
 import { duplicateRoutineToken, editRightHandRoutinePattern, insertRoutineToken, moveRoutineToken, removeRoutineToken, replaceRoutineToken, rightHandRoutineEditorState, toggleRoutineTokenAccent, undoRightHandRoutinePattern } from "../lib/rightHandRoutineEditing";
+import { parseRightHandMidi, parseRightHandNotation, rightHandPatternFromMidi, type RightHandMidiImport } from "../lib/rightHandNotationImport";
 
 type Props = {
   exercise: RightHandExercise;
   bpm: number;
+  meter: string;
   activeRoutineId?: string;
   onApplyRoutine?: (routine: CustomRightHandRoutine) => void;
+  onSetBpm?: (bpm: number) => void;
 };
 
 const TOKENS: Record<RightHandTechnique, string[]> = {
@@ -32,7 +36,7 @@ function usableRoutines(value: unknown, technique: RightHandTechnique) {
   });
 }
 
-export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine }: Props) {
+export default function RightHandRoutineBuilder({ exercise, bpm, meter, onApplyRoutine, onSetBpm }: Props) {
   const [title, setTitle] = useState("");
   const [editor, setEditor] = useState(() => rightHandRoutineEditorState(exercise.pattern.slice(0, 32)));
   const tokens = editor.pattern;
@@ -40,12 +44,18 @@ export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine 
   const [routines, setRoutines] = useState<CustomRightHandRoutine[]>([]);
   const [selectedRoutineId, setSelectedRoutineId] = useState("");
   const [message, setMessage] = useState("");
+  const [notationText, setNotationText] = useState("");
+  const [notationPreview, setNotationPreview] = useState<{ pattern: string[]; errors: string[] } | null>(null);
+  const [importMessage, setImportMessage] = useState("");
+  const [pendingMidi, setPendingMidi] = useState<RightHandMidiImport | null>(null);
+  const [midiPitchMapping, setMidiPitchMapping] = useState<Record<number, string>>({});
   const [auditioning, setAuditioning] = useState(false);
   const previewContextRef = useRef<AudioContext | null>(null);
   const previewTimerRef = useRef<number | null>(null);
   const previewGenerationRef = useRef(0);
   const palette = useMemo(() => TOKENS[exercise.technique], [exercise.technique]);
   const subdivisions = rightHandSubdivisionsPerBeat(exercise.subdivision);
+  const tokenPositions = useMemo(() => tokens.map((_, index) => rightHandMeterPosition(index, subdivisions, meter)), [meter, subdivisions, tokens]);
 
   const stopAudition = useCallback((announce = true) => {
     previewGenerationRef.current += 1;
@@ -77,7 +87,7 @@ export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine 
       await context.resume();
       await preloadRightHandAudio(context);
       if (generation !== previewGenerationRef.current) return;
-      const previewTokens = tokens.slice(0, Math.min(tokens.length, subdivisions * 4));
+      const previewTokens = tokens.slice(0, Math.min(tokens.length, rightHandMeterBarStepCount(meter, subdivisions)));
       const firstAt = context.currentTime + 0.08;
       const playable = previewTokens.filter((token) => token !== "·" && token !== "-");
       const results = await Promise.all(previewTokens.map((token, index) => token === "·" || token === "-" ? false : playRecordedGuitarStep(context, {
@@ -90,7 +100,7 @@ export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine 
       if (generation !== previewGenerationRef.current) return;
       if (results.filter(Boolean).length !== playable.length) throw new Error("A preview sample could not be loaded. Check the offline audio bundle or connection.");
       const previewSeconds = previewTokens.length / subdivisions * 60 / bpm;
-      setMessage(`Playing the first ${Math.ceil(previewTokens.length / subdivisions)} beat${Math.ceil(previewTokens.length / subdivisions) === 1 ? "" : "s"} of the pattern.`);
+      setMessage(`Playing the first ${Math.ceil(previewTokens.length / subdivisions)} pulse${Math.ceil(previewTokens.length / subdivisions) === 1 ? "" : "s"} of the pattern.`);
       previewTimerRef.current = window.setTimeout(() => {
         if (generation !== previewGenerationRef.current) return;
         previewTimerRef.current = null;
@@ -130,6 +140,7 @@ export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine 
     setTitle("");
     setSelectedRoutineId("");
     setMessage("");
+    setNotationText(""); setNotationPreview(null); setPendingMidi(null); setMidiPitchMapping({}); setImportMessage("");
     refresh();
     // The authored exercise remains the identity anchor for custom patterns.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -163,6 +174,43 @@ export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine 
   const toggleAccent = (index: number) => {
     updateTokens((current) => toggleRoutineTokenAccent(current, index, exercise.technique));
   };
+
+  const applyImportedPattern = (pattern: string[], label: string) => {
+    if (!validRightHandPattern(pattern, exercise.technique)) { setImportMessage("The imported pattern needs at least two valid steps for this technique."); return; }
+    updateTokens(() => pattern.slice(0, 32)); setInsertAt(Math.min(pattern.length, 32));
+    setImportMessage(`${label} loaded into the editor preview. Save or apply the routine when ready.`);
+  };
+
+  const previewNotation = () => {
+    const parsed = parseRightHandNotation(notationText, exercise.technique);
+    setNotationPreview(parsed);
+    setImportMessage(parsed.errors.length ? parsed.errors.join(" ") : `Notation preview: ${parsed.pattern.join(" · ")}`);
+  };
+
+  const importFile = async (file?: File) => {
+    if (!file) return;
+    setPendingMidi(null); setMidiPitchMapping({}); setNotationPreview(null);
+    if (file.size > 512 * 1024) { setImportMessage("Choose a MIDI or text rhythm file no larger than 512 KB."); return; }
+    const name = file.name.toLowerCase();
+    try {
+      if (name.endsWith(".mid") || name.endsWith(".midi") || file.type === "audio/midi" || file.type === "audio/x-midi") {
+        const imported = parseRightHandMidi(await file.arrayBuffer(), subdivisions);
+        const mapping = Object.fromEntries(imported.pitches.map((pitch, index) => [pitch, palette[index % palette.length]]));
+        setPendingMidi(imported); setMidiPitchMapping(mapping);
+        setImportMessage(`${imported.events.length} MIDI note onsets found · ${imported.bpm} BPM detected · review the note-to-stroke mapping before applying.`);
+      } else {
+        const text = await file.text(); setNotationText(text);
+        const parsed = parseRightHandNotation(text, exercise.technique); setNotationPreview(parsed);
+        setImportMessage(parsed.errors.length ? parsed.errors.join(" ") : `Notation preview: ${parsed.pattern.join(" · ")}`);
+      }
+    } catch (error) { setImportMessage(error instanceof Error ? error.message : "This rhythm file could not be imported."); }
+  };
+
+  const midiPreview = useMemo(() => {
+    if (!pendingMidi) return null;
+    try { return rightHandPatternFromMidi(pendingMidi, midiPitchMapping, exercise.technique); }
+    catch (error) { return { pattern: [] as string[], warnings: [error instanceof Error ? error.message : "MIDI mapping is incomplete."] }; }
+  }, [exercise.technique, midiPitchMapping, pendingMidi]);
 
   const load = (id: string) => {
     stopAudition(false);
@@ -218,13 +266,14 @@ export default function RightHandRoutineBuilder({ exercise, bpm, onApplyRoutine 
           </select></label>
           <span className="label">Add a token</span>{palette.map((token) => <button key={token} type="button" onClick={() => addToken(token)} disabled={tokens.length >= 32} aria-label={`Insert ${token} at the selected position`}>{token}</button>)}
         </div>
+        <details className="routine-import-tools"><summary>Import notation or MIDI rhythm</summary><p>Imports are limited to 32 pattern steps. MIDI is read locally; note-on events map to the current exercise grid, and velocity ≥ 87% becomes an accent. No file is uploaded.</p><label>Simple notation<input value={notationText} maxLength={2048} onChange={(event) => setNotationText(event.target.value)} placeholder={exercise.technique === "strumming" ? "D U D! · U" : exercise.technique === "plectrum" ? "6D 4U 3D 2U" : "P6 i3 m2 a1"} /></label><div className="routine-import-actions"><button type="button" onClick={previewNotation}>Preview notation</button><button type="button" disabled={!notationPreview?.pattern.length} onClick={() => notationPreview && applyImportedPattern(notationPreview.pattern, "Notation")}>Use notation pattern</button><label>Or choose a local rhythm file<input type="file" accept=".mid,.midi,.txt,.csv,text/plain,audio/midi,audio/x-midi" onChange={(event) => { void importFile(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /></label></div>{notationPreview?.errors.length ? <ul className="routine-import-errors">{notationPreview.errors.map((error, index) => <li key={`${error}-${index}`}>{error}</li>)}</ul> : null}{pendingMidi ? <><strong>Map MIDI note pitches to {exercise.technique} strokes</strong><div className="routine-midi-map">{pendingMidi.pitches.map((pitch) => <label key={pitch}>MIDI {pitch}<select value={midiPitchMapping[pitch] ?? ""} onChange={(event) => setMidiPitchMapping((current) => ({ ...current, [pitch]: event.target.value }))}><option value="">Choose token</option>{palette.map((token) => <option key={token} value={token}>{token}</option>)}</select></label>)}</div>{midiPreview?.pattern.length ? <div className="routine-midi-preview" aria-label="MIDI rhythm pattern preview">Preview · {midiPreview.pattern.join(" · ")}</div> : <small>{midiPreview?.warnings.join(" ")}</small>}{midiPreview?.warnings.length ? <small>{midiPreview.warnings.join(" ")}</small> : null}<div className="routine-import-actions"><button type="button" disabled={!midiPreview?.pattern.length} onClick={() => midiPreview && applyImportedPattern(midiPreview.pattern, "MIDI rhythm")}>Use MIDI pattern</button><button type="button" onClick={() => onSetBpm?.(Math.max(40, Math.min(180, pendingMidi.bpm)))} disabled={!onSetBpm}>Use MIDI tempo · {Math.max(40, Math.min(180, pendingMidi.bpm))} BPM</button></div></> : null}<p role="status">{importMessage}</p></details>
         <div className="routine-token-preview" aria-label="Routine pattern preview">
           <span className="label">Preview · {tokens.length}/32 steps</span>
-          <small>{exercise.subdivision} grid · count labels show beat positions · one-bar audition</small>
+          <small>{exercise.subdivision} grid · {meter} meter · one-bar audition</small>
           <div className="routine-token-list" role="list">
-            {tokens.map((token, index) => <div className={`routine-token-step${index % subdivisions === 0 ? " beat-start" : ""}`} key={`${token}-${index}`} role="listitem">
-              <span className="routine-step-count">{rightHandCountLabel(index, exercise.subdivision)}</span>
-              <label className="routine-token-value">Step {index + 1}<select value={token} onChange={(event) => replaceToken(index, event.target.value)} aria-label={`Replace token at step ${index + 1}, ${rightHandCountLabel(index, exercise.subdivision)}`}>{palette.map((option) => <option key={option} value={option}>{option}</option>)}{token.endsWith("!") && !palette.includes(token) ? <option value={token}>{token}</option> : null}</select></label>
+            {tokens.map((token, index) => <div className={`routine-token-step${index % subdivisions === 0 ? " beat-start" : ""}${tokenPositions[index]?.accent ? " accent-start" : ""}`} key={`${token}-${index}`} role="listitem">
+              <span className="routine-step-count">{`${tokenPositions[index].barIndex + 1}:${tokenPositions[index].pulseLabel}`}</span>
+              <label className="routine-token-value">Step {index + 1}<select value={token} onChange={(event) => replaceToken(index, event.target.value)} aria-label={`Replace token at step ${index + 1}, pulse ${tokenPositions[index].pulse + 1}`}>{palette.map((option) => <option key={option} value={option}>{option}</option>)}{token.endsWith("!") && !palette.includes(token) ? <option value={token}>{token}</option> : null}</select></label>
               <div className="routine-token-controls" aria-label={`Controls for ${token} at step ${index + 1}`}>
                 <button type="button" onClick={() => toggleAccent(index)} aria-pressed={token.endsWith("!")} aria-label={`${token.endsWith("!") ? "Remove" : "Add"} accent at step ${index + 1}`} title={token.endsWith("!") ? "Remove accent" : "Accent step"}>!</button>
                 <button type="button" onClick={() => moveToken(index, -1)} disabled={index === 0} aria-label={`Move ${token} at step ${index + 1} earlier`} title="Move earlier">↑</button>

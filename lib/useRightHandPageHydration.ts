@@ -5,6 +5,7 @@ import type { RightHandChallengeMode } from "../components/RightHandAdvancedTool
 import { RIGHT_HAND_EXERCISES, type RightHandDifficulty, type RightHandTechnique } from "./rightHandExercises";
 import { RIGHT_HAND_PROGRESSIONS } from "./rightHandPracticePresets";
 import { rightHandExerciseById as exerciseById, type ExerciseProgress } from "./rightHandPracticeRuntime";
+import { normalizeRightHandMeter } from "./rightHandMeter";
 import { readRightHandSession, type ActiveRightHandRoutine, type RightHandSession } from "./rightHandSessionContinuity";
 
 type SoundMode = "click" | "guitar" | "both" | "silent";
@@ -26,6 +27,8 @@ type HydrationProps = {
   setClickFeel: Dispatch<SetStateAction<ClickFeel>>;
   setAccentMode: Dispatch<SetStateAction<AccentMode>>;
   setSilentEvery: Dispatch<SetStateAction<number>>;
+  setMeter: Dispatch<SetStateAction<string>>;
+  setSpokenCount: Dispatch<SetStateAction<boolean>>;
   setLadderRequiredRounds: Dispatch<SetStateAction<number>>;
   setChallengeMode: Dispatch<SetStateAction<RightHandChallengeMode>>;
   setTechnique: Dispatch<SetStateAction<RightHandTechnique>>;
@@ -42,7 +45,7 @@ type HydrationProps = {
 export function useRightHandPageHydration({
   hydrated, setHydrated, setProgress, setRoundSeconds, setSoundMode, setProgressionId,
   setCustomProgression, setStylePreset, setAutoRamp, setRampAmount, setClickFeel,
-  setAccentMode, setSilentEvery, setLadderRequiredRounds, setChallengeMode, setTechnique,
+  setAccentMode, setSilentEvery, setMeter, setSpokenCount, setLadderRequiredRounds, setChallengeMode, setTechnique,
   setDifficulty, setSelectedId, setBpm, setTroubleLoop, setActiveRoutine, setResumePrompt,
   setStatusMessage
 }: HydrationProps) {
@@ -69,6 +72,8 @@ export function useRightHandPageHydration({
         if (["straight", "swing"].includes(settings.clickFeel)) setClickFeel(settings.clickFeel);
         if (["downbeat", "two-four", "pattern"].includes(settings.accentMode)) setAccentMode(settings.accentMode);
         if ([0, 4, 8].includes(settings.silentEvery)) setSilentEvery(settings.silentEvery);
+        if (typeof settings.meter === "string") { const meter = normalizeRightHandMeter(settings.meter); if (meter) setMeter(meter); }
+        if (typeof settings.spokenCount === "boolean") setSpokenCount(settings.spokenCount);
         if ([2, 3, 4].includes(settings.ladderRequiredRounds)) setLadderRequiredRounds(settings.ladderRequiredRounds);
         if (["standard", "sustain", "ladder", "silent", "random"].includes(settings.challengeMode)) setChallengeMode(settings.challengeMode);
       } catch { }

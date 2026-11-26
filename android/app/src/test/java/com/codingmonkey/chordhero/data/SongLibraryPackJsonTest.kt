@@ -6,6 +6,8 @@ import com.codingmonkey.chordhero.domain.SongDefinition
 import com.codingmonkey.chordhero.domain.SongSection
 import com.codingmonkey.chordhero.domain.SongRightsMetadata
 import com.codingmonkey.chordhero.domain.SongVariation
+import com.codingmonkey.chordhero.domain.SongArrangementPart
+import com.codingmonkey.chordhero.domain.SongArrangementPartSection
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +29,13 @@ class SongLibraryPackJsonTest {
         assertEquals(listOf(OfflineSetlistEntry(song.id, "example:easy")), restored.setlist.entries)
         assertEquals(listOf(song), restored.songs)
         assertFalse(restored.includesMedia)
+    }
+
+    @Test fun arrangementPartLanesRoundTripAndKeepSectionAnchors() {
+        val withParts = song.copy(partLanes = listOf(SongArrangementPart("lead", "Lead vocal", "lead-vocal", "vocals", "Alex", "Hold the final note", listOf(SongArrangementPartSection("verse", "Enter after the pickup")))))
+        val pack = SongLibraryPackJson.create("Rehearsal", listOf(withParts.id), listOf(withParts), emptyList(), "2026-10-22T00:00:00.000Z")
+        val restored = SongLibraryPackJson.decode(SongLibraryPackJson.encode(pack)).songs.single()
+        assertEquals(withParts.partLanes, restored.partLanes)
     }
 
     @Test fun malformedReferencesAndUnlicensedSheetsAreRejected() {

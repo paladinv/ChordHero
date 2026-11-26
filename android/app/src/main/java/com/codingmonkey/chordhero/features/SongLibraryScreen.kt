@@ -48,10 +48,12 @@ import com.codingmonkey.chordhero.domain.SongBlockType
 import com.codingmonkey.chordhero.domain.SongSection
 import com.codingmonkey.chordhero.domain.SongRightsMetadata
 import com.codingmonkey.chordhero.domain.SongVariation
+import com.codingmonkey.chordhero.domain.SongArrangementPart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 
 private fun songPracticePriority(record: SongPracticeEntity?, focus: String, now: Long): Int {
@@ -102,6 +104,7 @@ fun SongLibraryScreen(content: ContentBundle, profile: StudentProfileEntity, con
     var manualArtist by remember { mutableStateOf("") }
     var manualSections by remember { mutableStateOf("Verse | G C D G |\nChorus | C G Am F |") }
     var manualTab by remember { mutableStateOf("") }
+    var manualPartLanesJson by remember { mutableStateOf("[]") }
     var manualKey by remember { mutableStateOf("C") }
     var manualBpm by remember { mutableStateOf("72") }
     var manualMeter by remember { mutableStateOf("4/4") }
@@ -204,7 +207,12 @@ fun SongLibraryScreen(content: ContentBundle, profile: StudentProfileEntity, con
             else -> when (manualTuningId) { "drop-d" -> "Drop D"; "dadgad" -> "DADGAD"; "half-step-down" -> "Half-step down"; else -> "Standard guitar" }
         }
         val variation = SongVariation("$id-beginner", "Song Builder arrangement", "strumming", manualKey, manualMeter, bpm, manualTuningId, capo, "D - D -", "Start slowly and keep an even pulse.", manualInstrument, tuningLabel)
-        val song = SongDefinition(id, title.take(160), manualArtist.trim().ifBlank { "User arrangement" }.take(160), "Created on this device", "User-created arrangement", "beginner", bpm, manualKey, manualMeter, listOf("custom", "manual"), sections, listOf(variation), SongRightsMetadata("user-provided", "Declared by the local creator"), "manual")
+        val parsedParts = runCatching { if (manualPartLanesJson.length > 12_000) error("too large"); Json.decodeFromString<List<SongArrangementPart>>(manualPartLanesJson) }.getOrElse { message = "Part lanes must be valid JSON within the 12 KB limit."; return }
+        val sectionIDs = sections.map { it.id }.toSet()
+        val validKinds = setOf("lead-vocal", "harmony-vocal", "rhythm", "lead", "bass", "other")
+        val validInstruments = setOf("guitar", "ukulele", "bass", "piano", "vocals", "percussion")
+        if (parsedParts.size > 4 || parsedParts.map { it.id }.toSet().size != parsedParts.size || parsedParts.any { it.id.isBlank() || it.id.length > 80 || it.name.isBlank() || it.name.length > 80 || it.kind !in validKinds || it.instrument !in validInstruments || (it.performer?.length ?: 0) > 80 || (it.notes?.length ?: 0) > 2_000 || it.sections.size > 64 || it.sections.any { section -> section.content.length > 2_000 || section.sectionId.length > 100 || section.sectionId !in sectionIDs } }) { message = "Part lanes support 4 unique lanes with supported kinds/instruments and section cues linked to this song."; return }
+        val song = SongDefinition(id, title.take(160), manualArtist.trim().ifBlank { "User arrangement" }.take(160), "Created on this device", "User-created arrangement", "beginner", bpm, manualKey, manualMeter, listOf("custom", "manual"), sections, listOf(variation), SongRightsMetadata("user-provided", "Declared by the local creator"), "manual", partLanes = parsedParts)
         scope.launch {
             runCatching { container.progress.saveCustomSong(CustomSongEntity(id, profile.id, Json.encodeToString(song))) }
                 .onSuccess { selectedID = id; variationID = variation.id; resetManualSongDraft(); showManualEditor = false; message = "Custom song saved locally and available offline." }
@@ -213,7 +221,7 @@ fun SongLibraryScreen(content: ContentBundle, profile: StudentProfileEntity, con
     }
 
     fun resetManualSongDraft() {
-        manualTitle = ""; manualArtist = ""; manualSections = "Verse |  |\nChorus |  |"; manualTab = ""
+        manualTitle = ""; manualArtist = ""; manualSections = "Verse |  |\nChorus |  |"; manualTab = ""; manualPartLanesJson = "[]"
         manualKey = "C"; manualBpm = "72"; manualMeter = "4/4"; manualInstrument = "guitar"; manualTuningId = "standard"; manualCapo = "0"; manualEditId = null
     }
 
@@ -227,6 +235,7 @@ fun SongLibraryScreen(content: ContentBundle, profile: StudentProfileEntity, con
             "${section.title} | $chords | $lyrics"
         }
         manualTab = song.sections.firstOrNull()?.blocks?.firstOrNull { it.type == SongBlockType.TAB }?.lines.orEmpty().joinToString("\n")
+        manualPartLanesJson = Json.encodeToString(song.partLanes)
         manualEditId = song.id; showManualEditor = true
     }
 
@@ -309,6 +318,7 @@ fun SongLibraryScreen(content: ContentBundle, profile: StudentProfileEntity, con
                 Card(Modifier.fillMaxWidth()) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(song.title, style = MaterialTheme.typography.headlineSmall); Text("${song.artist} · ${song.source}"); Text("${song.key} · ${song.timeSignature} · ${song.difficulty}")
                     song.variations.forEach { item -> FilterChip(variation?.id == item.id, { variationID = item.id }, { Text("${item.name} · ${item.instrument} · ${item.tuningLabel ?: item.tuningId} · capo ${item.capo}") }) }
                     Text(variation?.pattern ?: song.strumPattern, style = MaterialTheme.typography.titleMedium); Text(variation?.feel ?: song.strumFeel)
+                    if (song.partLanes.isNotEmpty()) { Text("Arrangement parts", style = MaterialTheme.typography.titleMedium); song.partLanes.take(4).forEach { lane -> Text("${lane.name} · ${lane.instrument}${lane.performer?.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()}", style = MaterialTheme.typography.titleSmall); lane.sections.take(64).forEach { part -> Text("${song.sections.firstOrNull { it.id == part.sectionId }?.title ?: part.sectionId}: ${part.content}", style = MaterialTheme.typography.bodySmall) }; lane.notes?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodySmall) } } }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (song.chords.isNotEmpty()) Button(onClick = { variation?.let { val existing = practiceRecords.firstOrNull { record -> record.songId == song.id }; scope.launch { container.progress.saveSongPractice((existing ?: SongPracticeEntity(profile.id, song.id)).copy(variationId = it.id, practiceCount = (existing?.practiceCount ?: 0) + 1, lastPracticedAt = System.currentTimeMillis())); onOpenSong(song.id, it.id) } } }) { Text("Open Song Coach") }
                         else if (song.sections.isNotEmpty()) Text("Add chord symbols to use Song Coach.", style = MaterialTheme.typography.bodySmall)
@@ -369,6 +379,8 @@ fun SongLibraryScreen(content: ContentBundle, profile: StudentProfileEntity, con
             Text("Format: Section | chords | optional lyrics. The chord pad adds to the last non-empty section.", style = MaterialTheme.typography.bodySmall)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("C", "G", "D", "A", "E", "F", "Am", "Em", "Dm", "Bm").forEach { chord -> FilterChip(false, { appendBuilderChord(chord) }, { Text(chord) }) } }
             OutlinedTextField(manualTab, { manualTab = it }, label = { Text("Tab (optional)") }, minLines = 2, maxLines = 5)
+            OutlinedTextField(manualPartLanesJson, { manualPartLanesJson = it.take(12_000) }, label = { Text("Arrangement parts JSON (optional)") }, placeholder = { Text("[{\"id\":\"lead\",\"name\":\"Lead vocal\",\"kind\":\"lead-vocal\",\"instrument\":\"vocals\",\"sections\":[{\"sectionId\":\"song-section-1\",\"content\":\"Enter on beat 1\"}]}]") }, minLines = 3, maxLines = 7, modifier = Modifier.fillMaxWidth())
+            Text("Up to 4 parts. Section IDs must match the generated section IDs in the saved sheet.", style = MaterialTheme.typography.bodySmall)
             Text("Choose an instrument, tuning, and capo. Saved song sheets stay on this device and work offline; use Offline pack to transfer them.", style = MaterialTheme.typography.bodySmall)
             Text("Rights: user-provided · saved only on this device · available offline", style = MaterialTheme.typography.bodySmall)
         } },

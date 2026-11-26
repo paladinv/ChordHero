@@ -2,18 +2,19 @@ import assert from "node:assert/strict";
 import { parseChordChartMusicXml, serializeChordChartMusicXml } from "../../lib/chordChartMusicXml.ts";
 
 const chart = {
-  version: 6,
+  version: 7,
   id: "saved-1",
   name: "Morning & Evening",
   selectedIds: ["c-open", "g-open"],
   annotations: { student: "Sam", dueDate: "2026-11-25", notes: "Keep the verse soft." },
   arrangement: {
     songId: "local-song", songTitle: "Morning & Evening", key: "C",
-    sections: [{ id: "verse", title: "Verse", meter: "6/8", bpm: 90, repeats: 2, chords: ["C", "G7"], beatDurations: [6, 3], lyrics: "Walk in the morning" }],
+    sections: [{ id: "verse", title: "Verse", meter: "6/8", bpm: 90, repeats: 2, chords: ["C", "G7"], beatDurations: [6, 3], lyrics: "Walk in the morning", occurrenceLyrics: [{ before: "Walk in", after: "the morning", syllables: ["Walk", "in"] }, { before: "the", after: "morning", syllables: ["the", "morn", "ing"] }] }],
     progression: [{ role: "I", played: "C", sounded: "C" }, { role: "V", played: "G7", sounded: "G7" }],
   },
   timingAnchors: [{ sectionId: "verse", bar: 1, occurrence: 1, audioSeconds: 0 }],
   occurrenceRhythm: [{ sectionId: "verse", bar: 1, occurrence: 1, actions: ["down", "up"] }],
+  intentionalHarmonyKeys: ["verse:1"],
   instrumentParts: [{ id: "uke-rhythm", name: "Rhythm uke", instrument: "ukulele", tuning: ["G", "C", "E", "A"], capo: 1, section: "Verse", chords: "C G7 Am F" }],
 };
 

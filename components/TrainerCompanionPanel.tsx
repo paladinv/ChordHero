@@ -9,6 +9,9 @@ import DeferredDetails from "./DeferredDetails";
 const LazyLocalPractice = dynamic(() => import("./TrainerLocalPractice"), { ssr: false });
 const LazyFurtherPractice = dynamic(() => import("./TrainerFurtherPractice"), { ssr: false });
 const LazyGeographyDrills = dynamic(() => import("./TrainerGeographyDrills"), { ssr: false });
+const LazyStrumTimingLab = dynamic(() => import("./TrainerStrumTimingLab"), { ssr: false });
+const LazyTriadNavigator = dynamic(() => import("./TrainerTriadNavigator"), { ssr: false });
+const LazyTuningVoicingCatalog = dynamic(() => import("./TrainerTuningVoicingCatalog"), { ssr: false });
 const LazyChallengeShare = dynamic(() => import("./TrainerChallengeSharePanel"), { ssr: false });
 
 type Take = { id: string; kind: "audio" | "video"; url: string; durationSeconds: number; bytes: number };
@@ -59,5 +62,8 @@ export default function TrainerCompanionPanel({ state: s, actions: a }: Props) {
     <DeferredDetails className="trainer-advanced-tools" summary={<>My shapes &amp; setup <span>Local ChordLab practice, route estimate, song snapshots, adaptive preference</span></>}><LazyLocalPractice songId={s.songId} songTitle={s.songTitle} setup={s.setup} settingsLocked={s.settingsLocked} preference={s.adaptivePreference} onApply={a.applySetup} onPreference={a.setAdaptivePreference} catalogRoute={s.catalogRoute} /></DeferredDetails>
     <DeferredDetails className="trainer-advanced-tools" summary={<>Transition lab <span>Effort estimates, voicing fit, landing holds, grooves, and ear practice</span></>}><LazyFurtherPractice route={s.catalogRoute} setup={s.setup} /></DeferredDetails>
     <DeferredDetails className="trainer-advanced-tools" summary={<>Fretboard &amp; interval lab <span>Note locations, melodic interval recognition, and same-string maps</span></>}><LazyGeographyDrills route={s.catalogRoute} setup={s.setup} /></DeferredDetails>
+    <DeferredDetails className="trainer-advanced-tools" summary={<>Strum timing check <span>Optional local microphone onset analysis</span></>}><LazyStrumTimingLab setup={s.setup} roundStatus={s.status} /></DeferredDetails>
+    <DeferredDetails className="trainer-advanced-tools" summary={<>Triad &amp; neck-position lab <span>Movable inversions across five fretboard regions</span></>}><LazyTriadNavigator setup={s.setup} /></DeferredDetails>
+    <DeferredDetails className="trainer-advanced-tools" summary={<>Tuning-specific voicing catalog <span>Compare calculated shape pitch against alternate tunings</span></>}><LazyTuningVoicingCatalog route={s.catalogRoute} setup={s.setup} /></DeferredDetails>
   </section>;
 }

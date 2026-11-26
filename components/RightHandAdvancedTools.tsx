@@ -38,6 +38,7 @@ type Props = {
   midiInputs: MidiInputInfo[];
   midiConfig: MidiConfig;
   voiceEnabled: boolean;
+  voiceStatus: string;
   clickFeel: "straight" | "swing";
   accentMode: "downbeat" | "two-four" | "pattern";
   silentEvery: number;
@@ -73,6 +74,7 @@ type Props = {
   onDisableMidi: () => void;
   onMidiConfigChange: (config: MidiConfig) => void;
   onEnableVoice: () => void;
+  onDisableVoice: () => void;
   onClickFeelChange: (value: "straight" | "swing") => void;
   onAccentModeChange: (value: "downbeat" | "two-four" | "pattern") => void;
   onSilentEveryChange: (value: number) => void;
@@ -140,8 +142,10 @@ export default function RightHandAdvancedTools(props: Props) {
         </select>
         <button type="button" onClick={props.onResetSpeedLadder}>Reset ladder</button>
         <button type="button" className={props.midiEnabled ? "active" : ""} onClick={props.midiEnabled ? props.onDisableMidi : props.onEnableMidi}>{props.midiEnabled ? "Disable MIDI" : "Enable MIDI"}</button>
-        <button type="button" className={props.voiceEnabled ? "active" : ""} onClick={props.onEnableVoice}>{props.voiceEnabled ? "Voice ready" : "Voice control"}</button>
+        <button type="button" className={props.voiceEnabled ? "active" : ""} onClick={props.voiceEnabled ? props.onDisableVoice : props.onEnableVoice}>{props.voiceEnabled ? "Stop voice control" : "Voice control"}</button>
       </div>
+      <p className="voice-control-status" role="status" aria-live="polite">{props.voiceStatus}</p>
+      <small className="voice-control-status">Voice starts only after you opt in. Speech recognition is provided by the browser and may use its own processing service; check your browser&apos;s privacy settings.</small>
       {section === "practise" ? <details className="midi-setup" open={props.midiEnabled}><summary>MIDI mapping & status</summary><p role="status">{props.midiStatus}</p><div className="advanced-practice-grid"><label>Input device<select value={props.midiConfig.deviceId} onChange={(event) => props.onMidiConfigChange({ ...props.midiConfig, deviceId: event.target.value })}><option value="all">Any available input</option>{props.midiInputs.map((input) => <option key={input.id} value={input.id}>{input.name}</option>)}</select></label><label>Channel<select value={props.midiConfig.channel} onChange={(event) => props.onMidiConfigChange({ ...props.midiConfig, channel: Number(event.target.value) })}><option value={-1}>All channels</option>{Array.from({ length: 16 }, (_, index) => <option key={index} value={index}>Channel {index + 1}</option>)}</select></label>{(["playPause", "repeatLoop", "markStep"] as const).map((action) => <label key={action}>{action === "playPause" ? "Play / pause" : action === "repeatLoop" ? "Repeat trouble loop" : "Mark active step"}<span><select value={props.midiConfig[action].type} onChange={(event) => props.onMidiConfigChange({ ...props.midiConfig, [action]: { ...props.midiConfig[action], type: event.target.value as "note" | "control" } })}><option value="note">Note</option><option value="control">Control</option></select><input type="number" min={0} max={127} value={props.midiConfig[action].number} onChange={(event) => props.onMidiConfigChange({ ...props.midiConfig, [action]: { ...props.midiConfig[action], number: Math.max(0, Math.min(127, Number(event.target.value) || 0)) } })} /></span></label>)}</div><small>Mappings listen for note-on or control-change messages only, with release debouncing. Web MIDI does not discover Bluetooth devices by itself.</small></details> : null}
       </> : null}
 

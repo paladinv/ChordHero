@@ -27,6 +27,7 @@ export type PracticeResult = {
     scoringMode: "timing" | "root" | "quality";
     instrumentProfile: "acoustic" | "electric";
     retained: boolean;
+    meter?: string;
   };
 };
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import styles from "./SongLibraryLearningTools.module.css";
 import { CHORD_LIBRARY } from "../lib/chords";
@@ -16,6 +17,7 @@ type SpeechWindow = Window & { SpeechRecognition?: SpeechRecognitionConstructor;
 type Props = { song: LibrarySong; variation?: SongVariation; state: SongLibraryState; keyName: string; tempoBpm: number; displayChords: boolean; recording: boolean; canManageTracks: boolean; onStartRecording: () => void; onStopRecording: () => void; onChange: (next: SongLibraryState, description: string) => boolean | void };
 
 const MAX_TRACK_BYTES = 50_000_000;
+const VocalPitchCoach = dynamic(() => import("./SongLibraryVocalPitchCoach"), { ssr: false, loading: () => <p className="muted" role="status">Preparing local pitch analysis…</p> });
 const instruments: SongBackingTrackInstrument[] = ["vocals", "guitar", "bass", "drums", "other"];
 const shapeProfile: SongPlayabilityProfile = { maxFretSpan: 4, maxFret: 7, avoidBarre: false, preferredMode: "simplified" };
 function chordNames(song: LibrarySong) {
@@ -25,6 +27,7 @@ function chordNames(song: LibrarySong) {
 }
 
 export default function SongLibraryLearningTools({ song, variation, state, keyName, tempoBpm, displayChords, recording, canManageTracks, onStartRecording, onStopRecording, onChange }: Props) {
+  const [vocalCoachOpen, setVocalCoachOpen] = useState(false);
   const [harmonyMode, setHarmonyMode] = useState<"chords" | "nashville" | "roman">("chords");
   const [recallKind, setRecallKind] = useState<"lyrics" | "chords">("lyrics");
   const [recallSectionId, setRecallSectionId] = useState(song.sections[0]?.id ?? "");
@@ -263,6 +266,8 @@ export default function SongLibraryLearningTools({ song, variation, state, keyNa
 
   return <section className={`library-management-card feature-card ${styles.root}`} aria-labelledby="song-learning-tools-title">
     <span className="label">Song study tools</span><h2 id="song-learning-tools-title">Learn the form, not just the page</h2>
+
+    <details id="study-vocal-pitch-details" onToggle={(event) => setVocalCoachOpen(event.currentTarget.open)}><summary>Vocal pitch coach</summary>{vocalCoachOpen && <VocalPitchCoach key={song.id} song={song} />}</details>
 
     <div className="study-tour" aria-live="polite"><p>{state.preferences.learningToolsTourCompleted ? "Want a quick refresher on these tools?" : "New to these study tools? Take a short, skippable guided tour."}</p>{tourStep < 0 ? <button type="button" className="text-button" onClick={startTour}>{state.preferences.learningToolsTourCompleted ? "Replay quick tour" : "Start quick tour"}</button> : <div className="button-row"><strong>Tour {tourStep + 1} of {tourSteps.length}</strong><button type="button" className="text-button" onClick={nextTourStep}>{tourStep + 1 === tourSteps.length ? "Finish" : "Next"}</button><button type="button" className="text-button" onClick={dismissTour}>Skip tour</button></div>}</div>
 

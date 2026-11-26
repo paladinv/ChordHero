@@ -151,11 +151,26 @@ data class SongDefinition(
     val origin: String? = null,
     val sourceUrl: String? = null,
     val notes: String? = null,
+    val partLanes: List<SongArrangementPart> = emptyList(),
 ) {
     val chords: List<String> get() = sections.flatMap { section -> section.blocks.filter { it.type == SongBlockType.CHORDS }.flatMap { it.chords.orEmpty() } }
     val strumPattern: String get() = variations.firstOrNull()?.pattern ?: "D - D -"
     val strumFeel: String get() = variations.firstOrNull()?.feel ?: "Practice the changes slowly."
 }
+
+@Serializable
+data class SongArrangementPart(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val instrument: String,
+    val performer: String? = null,
+    val notes: String? = null,
+    val sections: List<SongArrangementPartSection> = emptyList(),
+)
+
+@Serializable
+data class SongArrangementPartSection(val sectionId: String, val content: String)
 
 @Serializable
 data class SongRightsMetadata(

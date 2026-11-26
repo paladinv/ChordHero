@@ -1,4 +1,5 @@
 import type { PracticeArea, PracticeAssignment, PracticeFeedbackAttachment, PracticeResult } from "./practicePlatform";
+import { normalizeRightHandMeter } from "./rightHandMeter";
 
 export function normalizePracticeAssignment(value: unknown): PracticeAssignment | null {
   if (!value || typeof value !== "object") return null;
@@ -36,14 +37,16 @@ export function normalizePracticeResult(value: unknown): PracticeResult | null {
   if (typeof input.reviewAccepted === "boolean") result.reviewAccepted = input.reviewAccepted;
   if (input.scoreReliability === "reliable" || input.scoreReliability === "limited" || input.scoreReliability === "insufficient") result.scoreReliability = input.scoreReliability;
   const context = input.rightHandContext;
-  if (context && typeof context === "object" && Number.isFinite(context.tempo) && context.tempo >= 20 && context.tempo <= 300 && Array.isArray(context.pattern) && context.pattern.length > 0 && context.pattern.length <= 128 && context.pattern.every((token) => typeof token === "string" && token.length <= 32) && Array.isArray(context.chordProgression) && context.chordProgression.length <= 16 && context.chordProgression.every((chord) => typeof chord === "string" && chord.length <= 24) && (context.scoringMode === "timing" || context.scoringMode === "root" || context.scoringMode === "quality") && (context.instrumentProfile === "acoustic" || context.instrumentProfile === "electric") && typeof context.retained === "boolean") {
+  const meter = context?.meter === undefined ? "4/4" : typeof context.meter === "string" ? normalizeRightHandMeter(context.meter) : null;
+  if (context && typeof context === "object" && meter && Number.isFinite(context.tempo) && context.tempo >= 20 && context.tempo <= 300 && Array.isArray(context.pattern) && context.pattern.length > 0 && context.pattern.length <= 128 && context.pattern.every((token) => typeof token === "string" && token.length <= 32) && Array.isArray(context.chordProgression) && context.chordProgression.length <= 16 && context.chordProgression.every((chord) => typeof chord === "string" && chord.length <= 24) && (context.scoringMode === "timing" || context.scoringMode === "root" || context.scoringMode === "quality") && (context.instrumentProfile === "acoustic" || context.instrumentProfile === "electric") && typeof context.retained === "boolean") {
     result.rightHandContext = {
       tempo: Math.round(context.tempo),
       pattern: context.pattern.map((token) => token.slice(0, 32)),
       chordProgression: context.chordProgression.map((chord) => chord.slice(0, 24)),
       scoringMode: context.scoringMode,
       instrumentProfile: context.instrumentProfile,
-      retained: context.retained
+      retained: context.retained,
+      meter
     };
   }
   return result;

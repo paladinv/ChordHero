@@ -66,6 +66,7 @@ export function useRightHandMidi({ onToggle, onRepeatLoop, onMarkStep }: Props) 
             if (config.channel >= 0 && config.channel !== (statusByte & 0x0f)) return;
             const command = statusByte & 0xf0;
             if (value <= 0 || (command !== 0x90 && command !== 0xb0)) return;
+            if (command === 0x90) window.dispatchEvent(new CustomEvent("chord-hero:right-hand-midi-note", { detail: { inputId: input.id, channel: (statusByte & 0x0f) + 1, note: number, velocity: value, at: performance.now() } }));
             const kind = command === 0x90 ? "note" : "control";
             (Object.keys(config) as Array<keyof MidiConfig>).filter((key): key is "playPause" | "repeatLoop" | "markStep" => key !== "deviceId" && key !== "channel").forEach((action) => {
               if (config[action].type === kind && config[action].number === number) trigger(action);

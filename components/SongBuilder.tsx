@@ -3,6 +3,7 @@
 import SongBuilderTimeline from "./SongBuilderTimeline";
 import SongBuilderPianoRoll from "./SongBuilderPianoRoll";
 import SongBuilderAccessibleScore from "./SongBuilderAccessibleScore";
+import SongBuilderStageMode from "./SongBuilderStageMode";
 import SongBuilderStudio, { type BuilderWorkspace } from "./SongBuilderStudio";
 import SongBuilderRecorder from "./SongBuilderRecorder";
 import SongBuilderReferenceTracks from "./SongBuilderReferenceTracks";
@@ -23,16 +24,20 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEven
 import Link from "next/link";
 import { CHORD_LOOKUP } from "@/lib/chords";
 import { addSectionBookmark, deleteSectionBookmark, normalizeComposition, createManualSong, readSongLibraryState, writeSongLibraryState, type LibrarySong, type SongComposition, type SongCompositionEvent, type SongCompositionMeasure, type SongCompositionSection, type SongCompositionTrack, type SongInstrument, type SongLibraryState, type SongSection } from "@/lib/songLibrary";
-import { barBeatSeconds, barSecondsBeat, addCompositionMeasure, addCompositionSection, addCompositionTrack, addOrRemoveEvent, buildSongTimeline, createSongComposition, duplicateCompositionSection, measureClickCount, measureCount, measureQuarterBeats, measureStepCount, meterParts, midiNoteLabel, parseTuningNotes, removeCompositionMeasure, removeCompositionSection, removeCompositionTrack, reorderCompositionSection, SONG_BUILDER_DRUMS, songBuilderDrumName, SONG_BUILDER_KEYS, SONG_BUILDER_METERS, SONG_BUILDER_SUBDIVISIONS, SONG_BUILDER_TUNINGS, updateTrackTuning, type SongTimeline, type TimelineBar } from "@/lib/songBuilder";
+import { barBeatSeconds, barSecondsBeat, addCompositionMeasure, addCompositionSection, addCompositionTrack, addOrRemoveEvent, buildSongTimeline, createSongComposition, duplicateCompositionSection, measureClickCount, measureCount, measureQuarterBeats, measureStepCount, meterParts, midiNoteLabel, parseTuningNotes, removeCompositionMeasure, removeCompositionSection, removeCompositionTrack, reorderCompositionSection, resolveSongMixAt, SONG_BUILDER_DRUMS, songBuilderDrumName, SONG_BUILDER_KEYS, SONG_BUILDER_METERS, SONG_BUILDER_SUBDIVISIONS, SONG_BUILDER_TUNINGS, updateTrackTuning, type SongTimeline, type TimelineBar } from "@/lib/songBuilder";
 import { createSongBuilderAudio, type SongBuilderAudio } from "@/lib/songBuilderAudio";
 import { loadSongBuilderSoundFont } from "@/lib/songBuilderSoundfont";
+import type { SharedRehearsalClock } from "@/lib/songLibraryRehearsalClock";
 import { BUILDER_SHEET_HEIGHT, BUILDER_SHEET_WIDTH, canvasPng, canvasesPdf, drawNotationPage, makeLongPng, renderNotationPages, renderLeadSheetPages, notationPageGroups, type NotationView } from "@/lib/songBuilderExport";
 
 type PlaybackState = "idle" | "loading" | "count-in" | "playing" | "paused" | "finished";
 type PlaybackPosition = { barIndex: number; sectionId: string; measureIndex: number; fraction: number; beat: number };
 type MeterCue = { at: number; accent: boolean };
 type MidiOutputLike = { id: string; name?: string; state?: string; send: (data: number[], timestamp?: number) => void; clear?: () => void };
-type MidiAccessOutputLike = { outputs: { values: () => IterableIterator<MidiOutputLike> }; onstatechange: (() => void) | null };
+type MidiInputLike = { id: string; name?: string; state?: string; onmidimessage: ((event: { data: Uint8Array }) => void) | null };
+type MidiAccessOutputLike = { outputs: { values: () => IterableIterator<MidiOutputLike> }; inputs: { values: () => IterableIterator<MidiInputLike> }; onstatechange: (() => void) | null };
+type MidiCaptureInput = { sectionId: string; trackId: string; measureIndex: number; startBeat: number; startedAt: number; bpm: number; velocity: number };
+type MidiCaptureContext = { sectionId: string; trackId: string; measureIndex: number; selectedBeat: number; duration: number; playbackState: PlaybackState; position: PlaybackPosition | null; bpm: number };
 type PendingImportReview = { fileName: string; title: string; artist: string; composition: SongComposition; warnings: string[]; builderPhrases?: LibrarySong["builderPhrases"]; builderArrangements?: LibrarySong["builderArrangements"] };
 
 const UID = (prefix: string) => `${prefix}-${crypto.randomUUID()}`;
@@ -146,6 +151,10 @@ export default function SongBuilder() {
   const [selectedBeat, setSelectedBeat] = useState(0);
   const [keyboardGridStep, setKeyboardGridStep] = useState(0);
   const [focusMode, setFocusMode] = useState(false);
+  const [stageMode, setStageMode] = useState(false);
+  const [stageAutoFollow, setStageAutoFollow] = useState(true);
+  const [stageFootswitchPitch, setStageFootswitchPitch] = useState(60);
+  const [stageFootswitchAction, setStageFootswitchAction] = useState<"play-pause" | "next-page">("play-pause");
   const [practice, setPractice] = useState<PracticeSettings>({ enabled: false, start: 1, end: 4, beat: 1, countIn: true, increase: 0, maximum: 120 });
   const [score, setScore] = useState<ScoreSettings>({ barsPerLine: 4, trackId: "", diagrams: false, sectionBreaks: false, paper: "letter", orientation: "landscape" });
   const historyRef = useRef(new Map<string, { past: LibrarySong[]; future: LibrarySong[] }>());
@@ -153,6 +162,7 @@ export default function SongBuilder() {
   const practiceRef = useRef(practice);
   const playbackTempoRef = useRef(100);
   const rangeAnchorRef = useRef<number | null>(null);
+  const appliedSharedClockRef = useRef("");
   useEffect(() => { practiceRef.current = practice; }, [practice]);
   const [library, setLibrary] = useState<SongLibraryState | null>(null);
   const libraryRef = useRef<SongLibraryState | null>(null);
@@ -176,6 +186,7 @@ export default function SongBuilder() {
   const [duration, setDuration] = useState(1);
   const [accentNext, setAccentNext] = useState(false);
   const [playbackState, setPlaybackState] = useState<PlaybackState>("idle");
+  const playbackStateRef = useRef<PlaybackState>("idle");
   const [playbackPosition, setPlaybackPosition] = useState<PlaybackPosition | null>(null);
   const [countIn, setCountIn] = useState(0);
   const [playbackScope, setPlaybackScope] = useState("song");
@@ -186,6 +197,12 @@ export default function SongBuilder() {
   const [loop, setLoop] = useState(false);
   const [midiOutputs, setMidiOutputs] = useState<Array<{ id: string; name: string }>>([]);
   const [midiOutputId, setMidiOutputId] = useState("");
+  const [midiInputs, setMidiInputs] = useState<Array<{ id: string; name: string }>>([]);
+  const [midiInputId, setMidiInputId] = useState("");
+  const [midiInputArmed, setMidiInputArmed] = useState(false);
+  const [midiInputMode, setMidiInputMode] = useState<"step" | "live">("step");
+  const [midiInputQuantize, setMidiInputQuantize] = useState(0.25);
+  const [midiConnectionRevision, setMidiConnectionRevision] = useState(0);
   const [midiClockEnabled, setMidiClockEnabled] = useState(false);
   const [midiNotesEnabled, setMidiNotesEnabled] = useState(false);
   const [notationView, setNotationView] = useState<NotationView>("tab");
@@ -208,6 +225,9 @@ export default function SongBuilder() {
   const nextMidiClockRef = useRef(0);
   const midiOutputRef = useRef<MidiOutputLike | null>(null);
   const midiAccessRef = useRef<MidiAccessOutputLike | null>(null);
+  const midiInputContextRef = useRef<MidiCaptureContext | null>(null);
+  const midiCaptureNotesRef = useRef(new Map<string, MidiCaptureInput>());
+  const captureMidiNoteRef = useRef<((note: { pitch: number | number[]; startBeat: number; durationBeats: number; velocity: number; sectionId: string; trackId: string; measureIndex: number }) => void) | null>(null);
   const startedAtRef = useRef(0);
   const countInStartRef = useRef(0);
   const countInSecondsRef = useRef(0);
@@ -222,23 +242,45 @@ export default function SongBuilder() {
   const playbackOptionsRef = useRef({ hearTracks, metronome, loop, midiNotesEnabled, midiClockEnabled });
   const recordingLoopRef = useRef<boolean | null>(null);
 
+  function changePlaybackState(next: PlaybackState) {
+    playbackStateRef.current = next;
+    setPlaybackState(next);
+  }
+
   useEffect(() => { playbackOptionsRef.current = { hearTracks, metronome, loop, midiNotesEnabled, midiClockEnabled }; }, [hearTracks, metronome, loop, midiNotesEnabled, midiClockEnabled]);
+
+  function refreshMidiPorts(access: MidiAccessOutputLike) {
+    const outputs = [...access.outputs.values()].filter((port) => port.state !== "disconnected");
+    const inputs = [...access.inputs.values()].filter((port) => port.state !== "disconnected");
+    setMidiOutputs(outputs.map((port) => ({ id: port.id, name: port.name || "MIDI device" })));
+    setMidiInputs(inputs.map((port) => ({ id: port.id, name: port.name || "MIDI keyboard" })));
+    setMidiOutputId((current) => outputs.some((port) => port.id === current) ? current : outputs[0]?.id ?? "");
+    setMidiInputId((current) => inputs.some((port) => port.id === current) ? current : inputs[0]?.id ?? "");
+    setMidiConnectionRevision((current) => current + 1);
+  }
 
   async function connectMidiOutput() {
     const request = (navigator as Navigator & { requestMIDIAccess?: (options?: { sysex: boolean }) => Promise<MidiAccessOutputLike> }).requestMIDIAccess;
     if (!request) { setMessage("MIDI output is unavailable here. Try a Chromium browser on HTTPS or localhost."); return; }
     try {
       const access = await request.call(navigator, { sysex: false });
-      const refresh = () => {
-        const ports = [...access.outputs.values()].filter((port) => port.state !== "disconnected");
-        setMidiOutputs(ports.map((port) => ({ id: port.id, name: port.name || "MIDI device" })));
-        setMidiOutputId((current) => ports.some((port) => port.id === current) ? current : ports[0]?.id ?? "");
-      };
-      access.onstatechange = refresh;
+      access.onstatechange = () => refreshMidiPorts(access);
       midiAccessRef.current = access;
-      refresh();
-      setMessage("MIDI output is ready. Select a device to route notes and optional MIDI clock.");
+      refreshMidiPorts(access);
+      setMessage("MIDI devices are ready. Choose an output for playback or arm an input for note entry.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not connect to MIDI output."); }
+  }
+
+  async function connectMidiInput() {
+    const request = (navigator as Navigator & { requestMIDIAccess?: (options?: { sysex: boolean }) => Promise<MidiAccessOutputLike> }).requestMIDIAccess;
+    if (!request) { setMessage("MIDI input is unavailable here. Try a Chromium browser on HTTPS or localhost."); return; }
+    try {
+      const access = await request.call(navigator, { sysex: false });
+      access.onstatechange = () => refreshMidiPorts(access);
+      midiAccessRef.current = access;
+      refreshMidiPorts(access);
+      setMessage("MIDI input is ready. Select your keyboard, then arm step entry or live recording.");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not connect to MIDI input."); }
   }
 
   function selectedMidiOutput() {
@@ -308,6 +350,8 @@ export default function SongBuilder() {
     : libraryVoicing(track, chordQuery)) : undefined;
   const notationTimeline = useMemo(() => song ? buildSongTimeline(song, previewScope === "song" ? undefined : previewScope) : { bars: [], events: [], duration: 0 }, [song, previewScope]);
   const playbackTimeline = useMemo(() => song ? buildSongTimeline(song, playbackScope === "song" ? undefined : playbackScope) : { bars: [], events: [], duration: 0 }, [song, playbackScope]);
+  const midiPlaybackBar = playbackPosition ? playbackTimeline.bars[playbackPosition.barIndex] : undefined;
+  midiInputContextRef.current = { sectionId: section?.id ?? "", trackId: track?.id ?? "", measureIndex: activeMeasureIndex, selectedBeat, duration, playbackState, position: playbackPosition, bpm: (midiPlaybackBar?.bpm ?? section?.bpm ?? composition?.bpm ?? 90) * playbackTempo / 100 };
   const feedbackBar = playbackPosition ? playbackTimeline.bars.find((item) => item.index === playbackPosition.barIndex) : undefined;
   const playbackSection = playbackPosition ? composition?.sections.find((item) => item.id === playbackPosition.sectionId) : undefined;
   const feedbackSection = composition?.sections.find((item) => item.id === (feedbackBar?.sectionId ?? section?.id));
@@ -318,6 +362,10 @@ export default function SongBuilder() {
   const pageCount = Math.max(1, notationPages.length);
   const followPage = playbackPosition && ["playing", "count-in", "paused"].includes(playbackState) ? notationPages.findIndex((blocks) => blocks.some((block) => block.bars.some((bar) => bar.index === playbackPosition.barIndex))) : -1;
   const boundedPage = Math.max(0, Math.min(followPage >= 0 ? followPage : page, pageCount - 1));
+  const stageNotationPages = useMemo(() => song ? notationPageGroups(song, playbackTimeline.bars, notationView, score) : [], [song, playbackTimeline.bars, notationView, score]);
+  const stagePageCount = Math.max(1, stageNotationPages.length);
+  const stageFollowPage = playbackPosition && ["playing", "count-in", "paused"].includes(playbackState) ? stageNotationPages.findIndex((blocks) => blocks.some((block) => block.bars.some((bar) => bar.index === playbackPosition.barIndex))) : -1;
+  const stagePage = Math.max(0, Math.min(stagePageCount - 1, stageAutoFollow && stageFollowPage >= 0 ? stageFollowPage : page));
   const previewPosition = playbackPosition && playbackScope === previewScope ? playbackPosition : null;
   const availableInstruments = composition && composition.tracks.length >= 15 ? [] : INSTRUMENTS;
 
@@ -368,7 +416,7 @@ export default function SongBuilder() {
     stopClock();
     audioRef.current?.stop();
     flushMidiOutput();
-    setPlaybackState("idle");
+    changePlaybackState("idle");
     setPlaybackPosition(null);
     setCountIn(0);
     timelineRef.current = null;
@@ -631,6 +679,54 @@ export default function SongBuilder() {
     }
   }
 
+  captureMidiNoteRef.current = captureNote;
+
+  useEffect(() => {
+    const access = midiAccessRef.current;
+    const input = access ? [...access.inputs.values()].find((port) => port.id === midiInputId && port.state !== "disconnected") : undefined;
+    if ((!midiInputArmed && !stageMode) || !input) { midiCaptureNotesRef.current.clear(); return; }
+    const quantize = (beat: number) => midiInputQuantize > 0 ? Math.max(0, Math.round(beat / midiInputQuantize) * midiInputQuantize) : Math.max(0, beat);
+    const onMidiMessage = (message: { data: Uint8Array }) => {
+      const [statusByte, pitch, rawVelocity] = message.data;
+      if (statusByte === undefined || pitch === undefined || rawVelocity === undefined || pitch > 127) return;
+      const command = statusByte & 0xf0;
+      const channel = statusByte & 0x0f;
+      const noteKey = `${channel}:${pitch}`;
+      const noteOn = command === 0x90 && rawVelocity > 0;
+      const noteOff = command === 0x80 || command === 0x90 && rawVelocity === 0;
+      if (stageMode && noteOn && pitch === stageFootswitchPitch) {
+        if (stageFootswitchAction === "next-page") setPage((current) => Math.min(pageCount - 1, current + 1));
+        else if (["playing", "count-in", "loading"].includes(playbackState)) pausePlayback();
+        else if (playbackState === "paused") resumePlayback();
+        else void startPlayback({ ...practice, enabled: false, countIn: true }, playbackScope, playbackTempo);
+        return;
+      }
+      if (!midiInputArmed) return;
+      const context = midiInputContextRef.current;
+      if (!context) return;
+      if (noteOn) {
+        if (midiInputMode === "step") {
+          if (!context.sectionId || !context.trackId) { setMessage("Open a song and select a destination track before entering MIDI notes."); return; }
+          captureMidiNoteRef.current?.({ pitch, startBeat: context.selectedBeat, durationBeats: context.duration, velocity: rawVelocity / 127, sectionId: context.sectionId, trackId: context.trackId, measureIndex: context.measureIndex });
+          return;
+        }
+        if (context.playbackState !== "playing" || !context.position) { setMessage("Start score playback to record live MIDI input, or switch to step entry."); return; }
+        midiCaptureNotesRef.current.set(noteKey, { sectionId: context.position.sectionId, trackId: context.trackId, measureIndex: context.position.measureIndex, startBeat: quantize(context.position.beat), startedAt: performance.now(), bpm: Math.max(30, context.bpm), velocity: rawVelocity / 127 });
+        return;
+      }
+      if (noteOff && midiInputMode === "live") {
+        const started = midiCaptureNotesRef.current.get(noteKey);
+        if (!started) return;
+        midiCaptureNotesRef.current.delete(noteKey);
+        const rawDuration = Math.max(0.0625, (performance.now() - started.startedAt) / 1000 * started.bpm / 60);
+        const durationBeats = midiInputQuantize > 0 ? Math.max(midiInputQuantize, Math.round(rawDuration / midiInputQuantize) * midiInputQuantize) : rawDuration;
+        captureMidiNoteRef.current?.({ pitch, startBeat: started.startBeat, durationBeats, velocity: started.velocity, sectionId: started.sectionId, trackId: started.trackId, measureIndex: started.measureIndex });
+      }
+    };
+    input.onmidimessage = onMidiMessage;
+    return () => { if (input.onmidimessage === onMidiMessage) input.onmidimessage = null; midiCaptureNotesRef.current.clear(); };
+  }, [midiInputId, midiInputArmed, midiInputMode, midiInputQuantize, midiConnectionRevision, stageMode, stageFootswitchPitch, stageFootswitchAction, pageCount, playbackState, practice, playbackScope, playbackTempo]);
+
   function createSection() {
     if (!composition) return;
     if (composition.sections.length >= 64) { setMessage("A composition supports up to 64 sections."); return; }
@@ -719,18 +815,18 @@ export default function SongBuilder() {
     const now = player.context.currentTime;
     const startAt = startedAtRef.current;
     if (now < startAt) {
-      setPlaybackState("count-in");
+      changePlaybackState("count-in");
       const elapsed = Math.max(0, now - countInStartRef.current);
       const beatIndex = Math.max(0, Math.min(Math.ceil(countInSecondsRef.current / Math.max(0.01, countInBeatDurationRef.current)) - 1, Math.floor(elapsed / Math.max(0.01, countInBeatDurationRef.current))));
       const beatChanged = beatIndex !== lastCountBeatRef.current;
       if (beatChanged) {
         lastCountBeatRef.current = beatIndex;
-        setCountIn(Math.max(1, measureClickCount(timeline.bars[0].meter) - beatIndex));
+        setCountIn(Math.max(1, Math.ceil(Math.max(0, countInSecondsRef.current - elapsed) / Math.max(0.01, countInBeatDurationRef.current))));
         if (playbackOptionsRef.current.metronome) player.click(now + 0.01, beatIndex === 0);
       }
       return;
     }
-    setPlaybackState("playing");
+    changePlaybackState("playing");
     const elapsed = now - startAt;
     const looping = playbackOptionsRef.current.loop;
     if (elapsed >= timeline.duration && !looping) {
@@ -738,7 +834,7 @@ export default function SongBuilder() {
       if (last) setPlaybackPosition({ barIndex: last.index, sectionId: last.sectionId, measureIndex: last.measureIndex, fraction: 1, beat: last.measureBeats });
       stopClock();
       flushMidiOutput();
-      setPlaybackState("finished");
+      changePlaybackState("finished");
       return;
     }
     const cycle = looping && timeline.duration > 0 ? Math.floor(elapsed / timeline.duration) : 0;
@@ -766,12 +862,11 @@ export default function SongBuilder() {
       const source = occurrence?.linkedTo ? liveSectionsRef.current.find((item) => item.id === occurrence.linkedTo) : undefined;
       const points = [...(source?.mixAutomation ?? []), ...(occurrence?.mixAutomation ?? [])].sort((left, right) => left.measure - right.measure || left.beat - right.beat);
       const beat = barSecondsBeat(bar, localTime - bar.startsAt);
-      const due = points.filter((point) => point.measure < bar.measureIndex + 1 || point.measure === bar.measureIndex + 1 && point.beat <= beat + 0.001);
-      const fingerprint = `${bar.sectionId}:${due.map((point) => point.id).join(",")}`;
+      const baseMix = { ...(source?.mixByTrack ?? {}), ...(occurrence?.mixByTrack ?? {}) };
+      const mix = resolveSongMixAt(liveTracksRef.current, points, timeline.bars, bar.index, beat, baseMix);
+      const fingerprint = `${bar.sectionId}:${mix.map((item) => `${item.id}:${(item.volume ?? 1).toFixed(3)}:${(item.pan ?? 0).toFixed(3)}:${(item.reverb ?? 0).toFixed(3)}`).join("|")}`;
       if (fingerprint !== playbackMixFingerprintRef.current) {
-        const mix: Record<string, { volume?: number; pan?: number; reverb?: number }> = { ...(source?.mixByTrack ?? {}), ...(occurrence?.mixByTrack ?? {}) };
-        for (const point of due) mix[point.trackId] = { ...mix[point.trackId], volume: point.volume ?? mix[point.trackId]?.volume, pan: point.pan ?? mix[point.trackId]?.pan, reverb: point.reverb ?? mix[point.trackId]?.reverb };
-        livePlaybackTracksRef.current = liveTracksRef.current.map((item) => ({ ...item, ...(mix[item.id] ?? {}) }));
+        livePlaybackTracksRef.current = mix;
         player.updateMix(livePlaybackTracksRef.current);
         playbackMixFingerprintRef.current = fingerprint;
       }
@@ -816,9 +911,14 @@ export default function SongBuilder() {
     }
   }
 
-  async function startPlayback(settings = practice, scopeOverride = playbackScope, tempoOverride = playbackTempo) {
+  async function startPlayback(settings = practice, scopeOverride = playbackScope, tempoOverride = playbackTempo, synchronized?: { elapsedSeconds: number; startInSeconds: number; loop: boolean; paused?: boolean }) {
     if (!song || !composition) return;
+    const synchronizedReceivedAt = performance.now();
     stopPlayback();
+    if (synchronized) {
+      setLoop(synchronized.loop);
+      playbackOptionsRef.current = { ...playbackOptionsRef.current, loop: synchronized.loop };
+    }
     const scope = scopeOverride === "song" ? undefined : scopeOverride;
     let timeline = buildSongTimeline(song, scope, tempoOverride / 100);
     playbackTempoRef.current = tempoOverride;
@@ -839,7 +939,7 @@ export default function SongBuilder() {
     timelineRef.current = timeline;
     metronomeCuesRef.current = makePlaybackCues(timeline);
     midiClockCuesRef.current = makeMidiClockCues(timeline);
-    setPlaybackState("loading");
+    changePlaybackState("loading");
     setMessage("Preparing the arrangement…");
     try {
       const soundfont = await loadSongBuilderSoundFont().catch(() => undefined);
@@ -854,41 +954,61 @@ export default function SongBuilder() {
     const { denominator } = meterParts(firstBar.meter);
     const beatDuration = 60 / firstBar.bpm * 4 / denominator;
     const clickCount = measureClickCount(firstBar.meter);
+    const synchronizedDelay = synchronized ? Math.max(0, (performance.now() - synchronizedReceivedAt) / 1000) : 0;
+    const synchronizedElapsed = synchronized ? synchronized.elapsedSeconds + Math.max(0, synchronizedDelay - synchronized.startInSeconds) : 0;
+    const synchronizedLead = synchronized ? Math.max(0, synchronized.startInSeconds - synchronizedDelay) : 0;
     countInBeatDurationRef.current = beatDuration;
-    countInSecondsRef.current = settings.countIn ? beatDuration * clickCount : 0;
+    countInSecondsRef.current = synchronized ? synchronizedLead : settings.countIn ? beatDuration * clickCount : 0;
     countInStartRef.current = player.context.currentTime;
-    startedAtRef.current = countInStartRef.current + countInSecondsRef.current;
+    startedAtRef.current = countInStartRef.current + countInSecondsRef.current - synchronizedElapsed;
     const output = selectedMidiOutput();
     if (midiClockEnabled && output) { try { output.send([0xfa], performance.now() + countInSecondsRef.current * 1000); } catch { /* device disconnected */ } }
     savedCountRemainingRef.current = 0;
     pausedElapsedRef.current = 0;
-    nextEventRef.current = 0;
-    nextClickRef.current = 0;
+    const initialElapsed = Math.max(0, synchronizedElapsed);
+    const looping = playbackOptionsRef.current.loop && timeline.duration > 0;
+    const initialLocal = looping ? initialElapsed % timeline.duration : initialElapsed;
+    nextEventRef.current = initialLocal ? timeline.events.findIndex((cue) => cue.at >= initialLocal - 0.075) : 0;
+    if (nextEventRef.current < 0) nextEventRef.current = timeline.events.length;
+    nextClickRef.current = initialLocal ? metronomeCuesRef.current.findIndex((cue) => cue.at >= initialLocal - 0.075) : 0;
+    if (nextClickRef.current < 0) nextClickRef.current = metronomeCuesRef.current.length;
     lastCountBeatRef.current = -1;
     lastPositionAtRef.current = 0;
-    lastLoopRef.current = 0;
-    setCountIn(clickCount);
+    lastLoopRef.current = looping ? Math.floor(initialElapsed / timeline.duration) : 0;
+    setCountIn(countInSecondsRef.current > 0 ? Math.max(1, Math.ceil(countInSecondsRef.current / beatDuration)) : 0);
     setPreviewScope(scope ?? "song");
     setPage(0);
+    if (synchronized?.paused) {
+      pausedElapsedRef.current = initialElapsed;
+      setCountIn(0);
+      const pausedBar = timeline.bars.find((bar) => initialLocal >= bar.startsAt && initialLocal < bar.startsAt + bar.duration) ?? (initialElapsed >= timeline.duration ? timeline.bars.at(-1) : undefined);
+      if (pausedBar) {
+        const beat = initialElapsed >= timeline.duration && !looping ? pausedBar.measureBeats : barSecondsBeat(pausedBar, Math.max(0, initialLocal - pausedBar.startsAt));
+        setPlaybackPosition({ barIndex: pausedBar.index, sectionId: pausedBar.sectionId, measureIndex: pausedBar.measureIndex, fraction: Math.min(1, beat / pausedBar.measureBeats), beat });
+      }
+      setMessage("Shared rehearsal is paused at the current score position.");
+      changePlaybackState("paused");
+      return;
+    }
     setMessage(hearTracks ? "Playing the arrangement. Turn off Hear tracks to follow along silently." : "Follow along with the moving playhead.");
-    setPlaybackState("count-in");
+    changePlaybackState(countInSecondsRef.current > 0 ? "count-in" : "playing");
     timerRef.current = window.setInterval(() => tickPlayback(), 20);
   }
 
   function pausePlayback() {
-    if (playbackState !== "playing" && playbackState !== "count-in") return;
+    if (playbackStateRef.current !== "playing" && playbackStateRef.current !== "count-in") return;
     const now = audioRef.current?.context.currentTime ?? 0;
     savedCountRemainingRef.current = Math.max(0, startedAtRef.current - now);
     pausedElapsedRef.current = Math.max(0, now - startedAtRef.current);
     stopClock();
     audioRef.current?.stop();
     flushMidiOutput();
-    setPlaybackState("paused");
+    changePlaybackState("paused");
   }
 
   function resumePlayback() {
     const player = audioRef.current;
-    if (!player || playbackState !== "paused" || !timelineRef.current) return;
+    if (!player || playbackStateRef.current !== "paused" || !timelineRef.current) return;
     const now = player.context.currentTime;
     if (savedCountRemainingRef.current > 0) {
       const elapsedCount = countInSecondsRef.current - savedCountRemainingRef.current;
@@ -909,8 +1029,29 @@ export default function SongBuilder() {
       lastLoopRef.current = timeline.duration > 0 ? Math.floor(pausedElapsedRef.current / timeline.duration) : 0;
       if (playbackOptionsRef.current.midiClockEnabled && midiOutputRef.current) { try { midiOutputRef.current.send([0xfb], performance.now()); } catch { /* device disconnected */ } }
     }
-    setPlaybackState(savedCountRemainingRef.current > 0 ? "count-in" : "playing");
+    changePlaybackState(savedCountRemainingRef.current > 0 ? "count-in" : "playing");
     timerRef.current = window.setInterval(() => tickPlayback(), 20);
+  }
+
+  async function applySharedTransport(clock: SharedRehearsalClock, elapsedSeconds: number, startInSeconds: number) {
+    if (!song || !composition || clock.songId !== song.id) return;
+    const signature = `${clock.runId}:${clock.updatedAt}:${clock.status}`;
+    if (signature === appliedSharedClockRef.current) return;
+    appliedSharedClockRef.current = signature;
+    const scope = clock.scope === "song" || composition.sections.some((item) => item.id === clock.scope) ? clock.scope ?? "song" : "song";
+    const tempo = Math.max(50, Math.min(200, Math.round((clock.tempoScale ?? 1) * 100)));
+    setPlaybackScope(scope);
+    setPlaybackTempo(tempo);
+    if (clock.status === "stopped") {
+      setLoop(false);
+      stopPlayback();
+      return;
+    }
+    if (clock.status === "paused") {
+      await startPlayback({ ...practice, enabled: false, countIn: false }, scope, tempo, { elapsedSeconds, startInSeconds: 0, loop: clock.loop ?? false, paused: true });
+      return;
+    }
+    await startPlayback({ ...practice, enabled: false, countIn: false }, scope, tempo, { elapsedSeconds, startInSeconds, loop: clock.loop ?? false });
   }
 
   async function exportNotation(format: "png" | "pdf", sheet: "score" | "lead" = "score") {
@@ -927,6 +1068,19 @@ export default function SongBuilder() {
     }
   }
 
+  async function exportPartBook() {
+    if (!song || !composition) return;
+    const scope = previewScope === "song" ? undefined : previewScope;
+    try {
+      const pages = composition.tracks.flatMap((part) => renderNotationPages(song, notationView, scope, null, { ...score, trackId: part.id, diagrams: true }));
+      if (!pages.length) throw new Error("There are no instrument parts to export.");
+      downloadBlob(canvasesPdf(pages, score.paper, score.orientation), `${safeName(song.title)}-individual-parts.pdf`);
+      setMessage(`Downloaded a part book with ${composition.tracks.length} separate instrument part${composition.tracks.length === 1 ? "" : "s"}.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "The instrument part book could not be exported.");
+    }
+  }
+
   function travelHistory(direction: "undo" | "redo") {
     const id = selectedSongId; const history = historyRef.current.get(id); const latest = libraryRef.current?.songs.find((item) => item.id === id);
     if (!history || !latest) return;
@@ -940,6 +1094,18 @@ export default function SongBuilder() {
       const target = event.target as HTMLElement | null;
       if (!target?.closest(".song-builder")) return;
       const editable = target.matches("input, textarea, select, [contenteditable=true]");
+      if (stageMode && !editable && !target.closest("button, a")) {
+        if (event.key === "Escape") { event.preventDefault(); setStageMode(false); return; }
+        if (event.code === "Space") {
+          event.preventDefault();
+          if (["playing", "count-in", "loading"].includes(playbackState)) pausePlayback();
+          else if (playbackState === "paused") resumePlayback();
+          else void startPlayback({ ...practice, enabled: false, countIn: true }, playbackScope, playbackTempo);
+          return;
+        }
+        if (event.key === "ArrowRight" && !stageAutoFollow) { event.preventDefault(); setPage((current) => Math.min(pageCount - 1, current + 1)); return; }
+        if (event.key === "ArrowLeft" && !stageAutoFollow) { event.preventDefault(); setPage((current) => Math.max(0, current - 1)); return; }
+      }
       if ((event.metaKey || event.ctrlKey) && !event.altKey && key === "k") { event.preventDefault(); setCommandsOpen(true); return; }
       if ((event.metaKey || event.ctrlKey) && !event.altKey && ["z", "y"].includes(key)) {
         if (editable) return;
@@ -958,7 +1124,7 @@ export default function SongBuilder() {
       }
     };
     window.addEventListener("keydown", handle); return () => window.removeEventListener("keydown", handle);
-  }, [sectionMeasures.length, track?.instrument]);
+  }, [sectionMeasures.length, track?.instrument, stageMode, stageAutoFollow, playbackState, practice, playbackScope, playbackTempo, pageCount]);
   function saveRevision(name: string) {
     if (!song || !composition) return;
     persistSong({ ...song, builderRevisions: [...(song.builderRevisions ?? []), { id: UID("revision"), name, savedAt: new Date().toISOString(), composition }].slice(-20) });
@@ -1008,14 +1174,19 @@ export default function SongBuilder() {
     { id: "download-pdf", label: "Download score as PDF", keywords: "print notation export", disabled: !song, run: () => void exportNotation("pdf") },
     { id: "download-png", label: "Download score as PNG", keywords: "image notation export", disabled: !song, run: () => void exportNotation("png") },
   ];
+  const sharedTransportSection = composition?.sections.find((item) => item.id === playbackScope) ?? composition?.sections[0];
+  const sharedTransportBpm = sharedTransportSection?.bpm ?? composition?.bpm ?? 90;
+  const sharedTransportMeter = sharedTransportSection?.timeSignature ?? composition?.timeSignature ?? "4/4";
 
   if (!library) return <section className="song-builder card"><p>Loading Song Builder…</p></section>;
 
-  return <div className={`song-builder builder-workspace ${song ? "builder-has-song" : ""} ${libraryOpen ? "builder-library-open" : ""} ${focusMode ? "builder-focus-mode" : ""}`} data-workspace={workspace}>
+  return <div className={`song-builder builder-workspace ${song ? "builder-has-song" : ""} ${libraryOpen ? "builder-library-open" : ""} ${focusMode ? "builder-focus-mode" : ""} ${stageMode ? "builder-stage-active" : ""}`} data-workspace={workspace}>
     <header className="song-builder-heading">
       <div><span className="label">Compose and rehearse</span><h1><LocalizedCopy id="songBuilderTitle" /></h1><p>Compose guitar, ukulele, bass, piano, and vocal parts in one arrangement.</p></div>
       <Link className="btn" href="/song-library">Open Song Library</Link>
     </header>
+
+    {stageMode && song && composition ? <SongBuilderStageMode song={song} composition={composition} bars={playbackTimeline.bars} view={notationView} score={score} page={stagePage} pageCount={stagePageCount} position={playbackPosition} playbackState={playbackState} currentSection={playbackSection ?? section} currentBpm={(feedbackBar?.bpm ?? section?.bpm ?? composition.bpm) * playbackTempo / 100} cue={activeArrangementCue?.label ?? (feedbackCue?.event.chord || (feedbackCue?.event.lyric ? `“${feedbackCue.event.lyric}”` : undefined))} autoFollow={stageAutoFollow} loop={loop} tempo={playbackTempo} countIn={countIn} midiInputs={midiInputs} midiInputId={midiInputId} footswitchPitch={stageFootswitchPitch} footswitchAction={stageFootswitchAction} onStart={() => { void startPlayback({ ...practice, enabled: false, countIn: true }, playbackScope, playbackTempo); }} onPause={pausePlayback} onResume={resumePlayback} onStop={stopPlayback} onPage={(next) => { setStageAutoFollow(false); setPage(Math.max(0, Math.min(stagePageCount - 1, next))); }} onAutoFollow={(enabled) => { setStageAutoFollow(enabled); if (enabled && stageFollowPage >= 0) setPage(stageFollowPage); }} onLoop={setLoop} onTempo={(next) => { stopPlayback(); setPlaybackTempo(next); }} onConnectMidi={() => void connectMidiInput()} onMidiInput={setMidiInputId} onFootSwitchPitch={setStageFootswitchPitch} onFootswitchAction={setStageFootswitchAction} onExit={() => setStageMode(false)} /> : null}
 
     {guideStep!==null?<section className="card builder-guide" aria-label="Song Builder introduction"><h2>Your first four bars · step {guideStep+1} of 4</h2><p>{["Create a separate practice song with four empty bars.","Write a C–G–Am–F progression, then try changing one chord in the grid.","Hear the four bars and follow the playhead. Stop playback when ready.","Export your score and keep a portable composition backup."][Math.min(guideStep,3)]}</p><button className="btn primary" type="button" onClick={()=>{if(guideStep===0){const comp=createSongComposition();const base=createManualSong({title:"My first four bars",artist:"Me",key:comp.key,bpm:comp.bpm,timeSignature:comp.timeSignature,chords:[]});const fresh={...base,composition:comp,sections:librarySections(comp)};persistSong(fresh);openSong(fresh);guidedSongRef.current=fresh.id;setWorkspace("compose");setGuideStep(1);}else if(guideStep===1){if(song?.id!==guidedSongRef.current){setMessage("Use Start again to create a separate guide song.");return;}const comp=createTemplate("Pop song");comp.sections=comp.sections.slice(0,1);saveComposition(comp);setActiveSectionId(comp.sections[0].id);setActiveTrackId(comp.tracks[0].id);setGuideStep(2);}else if(guideStep===2){void startPlayback();setWorkspace("practice");setGuideStep(3);}else{stopPlayback();setWorkspace("export");void exportNotation("pdf");setGuideStep(null);try{localStorage.setItem("chord-builder-guide-seen","yes");}catch{}}}}>{["Create guide song","Fill four-bar progression","Play and follow along","Download score"][Math.min(guideStep,3)]}</button><button className="btn" type="button" onClick={()=>setGuideStep(0)}>Start again</button><button className="btn" type="button" onClick={()=>{setGuideStep(null);try{localStorage.setItem("chord-builder-guide-seen","yes");}catch{}}}>Dismiss guide</button></section>:null}
     <div className="song-builder-shell">
@@ -1147,15 +1318,15 @@ export default function SongBuilder() {
         </section>
 
         {workspace==="arrange"?<SongBuilderTimeline hasSelection={Boolean(selectedEventId)} onEdit={()=>setWorkspace("compose")} composition={composition} onChange={saveComposition} onSelect={(sectionId,trackId,index,eventId)=>{setActiveSectionId(sectionId);setActiveTrackId(trackId);setActiveMeasureIndex(index);setSelectedEventId(eventId??"");}} onMessage={setMessage} position={playbackPosition} selectedSectionId={section.id} selectedMeasureIndex={activeMeasureIndex}/>:null}
-        <SongBuilderStudio sharedPhrases={library.songs.flatMap(item=>item.builderPhrases??[]).slice(-200)} library={library} song={song} composition={composition} section={section} track={track} measureIndex={activeMeasureIndex} eventId={selectedEventId} workspace={workspace} startBeat={selectedBeat} onCapture={captureNote} onLocate={(sectionId, trackId, index) => { setActiveSectionId(sectionId); setActiveTrackId(trackId); setActiveMeasureIndex(index); setWorkspace("compose"); }} onChange={saveComposition} onSaveSong={persistSong} onApplyLibrary={applySyncedLibrary} onMessage={setMessage} onDownload={downloadBlob}/>
+        <SongBuilderStudio sharedPhrases={library.songs.flatMap(item=>item.builderPhrases??[]).slice(-200)} library={library} song={song} composition={composition} section={section} track={track} measureIndex={activeMeasureIndex} eventId={selectedEventId} workspace={workspace} startBeat={selectedBeat} onCapture={captureNote} onLocate={(sectionId, trackId, index) => { setActiveSectionId(sectionId); setActiveTrackId(trackId); setActiveMeasureIndex(index); setWorkspace("compose"); }} onChange={saveComposition} onSaveSong={persistSong} onApplyLibrary={applySyncedLibrary} onMessage={setMessage} onDownload={downloadBlob} transport={{ songId: song.id, songTitle: song.title, bpm: sharedTransportBpm, meter: sharedTransportMeter, scope: playbackScope, tempoScale: playbackTempo / 100, loop, onClock: applySharedTransport }}/>
         {workspace === "practice" ? <><SongBuilderReferenceTracks song={song} composition={composition} library={library} sectionId={section.id} playbackState={playbackState} timeline={playbackTimeline} position={playbackPosition} currentBpm={feedbackBar?.bpm ?? section.bpm ?? composition.bpm} onApplyLibrary={applySyncedLibrary} onMessage={setMessage}/><SongBuilderRecorder key={`${song.id}:${section.id}`} song={song} tracks={composition.tracks} signature={recordingSignature} sectionId={section.id} measureCount={sectionMeasures.length} selectedMeasure={activeMeasureIndex} preferredRange={practice.enabled ? { start: practice.start, end: Math.min(sectionMeasures.length, practice.end) } : undefined} onPlay={async (range, sectionId) => { await playRecordingRange(range, sectionId, true); return countInSecondsRef.current; }} onReplay={async (range, sectionId) => { await playRecordingRange(range, sectionId, false); }} onStop={stopRecordingPlayback} onMessage={setMessage} onDownload={downloadBlob}/><SongBuilderFeedback expectedPitches={feedbackCue?.pitches ?? []} expectedKey={feedbackCue ? `${feedbackCue.barIndex}:${feedbackCue.event.id}` : ""} expectedSecondsUntil={feedbackCue ? feedbackCue.at - feedbackTime : null} expectedMeasure={feedbackBar ? feedbackBar.measureIndex + 1 : null} active={playbackState === "playing"} sectionId={feedbackBar?.sectionId ?? section.id} sectionName={feedbackBar?.sectionTitle ?? section.title} measureCount={Math.max(0, ...(feedbackSection ? composition.tracks.map((item) => feedbackSection.measuresByTrack[item.id]?.length ?? 0) : []))} currentTempo={feedbackBar?.bpm ?? section.bpm ?? composition.bpm} history={song.builderPracticeSessions ?? []} goals={song.builderPracticeGoals ?? []} onSaveSession={(sessions) => { const latest = libraryRef.current?.songs.find((item) => item.id === song.id) ?? song; persistSong({ ...latest, builderPracticeSessions: [...(latest.builderPracticeSessions ?? []), ...sessions].slice(-100) }, false); }} onSaveGoals={(goals) => { const latest = libraryRef.current?.songs.find((item) => item.id === song.id) ?? song; persistSong({ ...latest, builderPracticeGoals: goals }, false); }} onLocateMeasure={(index) => { const targetSectionId = feedbackBar?.sectionId ?? section.id; stopPlayback(); setActiveSectionId(targetSectionId); setActiveTrackId(track.id); setActiveMeasureIndex(index); setPlaybackScope(targetSectionId); setPractice((current) => ({ ...current, enabled: true, start: index + 1, end: index + 1, beat: 1 })); setMessage(`Selected bar ${index + 1} in ${feedbackBar?.sectionTitle ?? section.title} for focused practice.`); }} onSetPracticeTempo={(sectionId, bpm) => { const targetSection = composition.sections.find((item) => item.id === sectionId); const baseTempo = targetSection?.bpm ?? composition.bpm; stopPlayback(); setPlaybackScope(sectionId); setPlaybackTempo(Math.max(50, Math.min(200, Math.round(bpm / baseTempo * 100)))); setMessage(`Practice tempo set to ${bpm} BPM for ${targetSection?.title ?? section.title}. Start playback when ready.`); }}/></> : null}
-        <SongBuilderTools workspace={workspace} song={song} composition={composition} section={section} track={track} measureIndex={activeMeasureIndex} startBeat={selectedBeat} selectedEventId={selectedEventId} onSelectEvent={setSelectedEventId} onChange={saveComposition} onMessage={setMessage} onLocate={(sectionId, trackId, index) => { setActiveSectionId(sectionId); setActiveTrackId(trackId); setActiveMeasureIndex(index); }} practice={practice} onPractice={(settings) => { stopPlayback(); setPractice(settings); }} score={score} onScore={setScore} onDownload={async (format) => { try { if (format === "chordpro") { downloadBlob(exportChordPro(song, previewScope === "song" ? undefined : previewScope), `${safeName(song.title)}.pro`); } else if (format === "guitarpro") { downloadBlob(await exportGuitarProFromMusicXml(exportMusicXml(song)), `${safeName(song.title)}.gp`); } else { downloadBlob(format === "midi" ? exportMidi(song) : exportMusicXml(song), `${safeName(song.title)}.${format === "midi" ? "mid" : "musicxml"}`); } setMessage(`${format === "guitarpro" ? "Guitar Pro" : format.toUpperCase()} downloaded.`); } catch (error) { setMessage(error instanceof Error ? error.message : "Export failed."); } }} onImport={(file) => void importFile(file)} onRevision={saveRevision} onRestore={saveComposition}/>
+        <SongBuilderTools workspace={workspace} song={song} composition={composition} section={section} track={track} measureIndex={activeMeasureIndex} startBeat={selectedBeat} selectedEventId={selectedEventId} onSelectEvent={setSelectedEventId} onChange={saveComposition} onMessage={setMessage} onLocate={(sectionId, trackId, index, eventId) => { stopPlayback(); setActiveSectionId(sectionId); setActiveTrackId(trackId); setActiveMeasureIndex(index); setSelectedEventId(eventId ?? ""); const located = composition.sections.find((item) => item.id === sectionId)?.measuresByTrack[trackId]?.[index]?.events.find((item) => item.id === eventId); if (located) setSelectedBeat(located.startBeat); setWorkspace("compose"); }} practice={practice} onPractice={(settings) => { stopPlayback(); setPractice(settings); }} score={score} onScore={setScore} onDownload={async (format) => { try { if (format === "chordpro") { downloadBlob(exportChordPro(song, previewScope === "song" ? undefined : previewScope), `${safeName(song.title)}.pro`); } else if (format === "guitarpro") { downloadBlob(await exportGuitarProFromMusicXml(exportMusicXml(song)), `${safeName(song.title)}.gp`); } else { downloadBlob(format === "midi" ? exportMidi(song) : exportMusicXml(song), `${safeName(song.title)}.${format === "midi" ? "mid" : "musicxml"}`); } setMessage(`${format === "guitarpro" ? "Guitar Pro" : format.toUpperCase()} downloaded.`); } catch (error) { setMessage(error instanceof Error ? error.message : "Export failed."); } }} onImport={(file) => void importFile(file)} onRevision={saveRevision} onRestore={saveComposition}/>
         <section className="song-builder-card card" data-builder-panel="playback" aria-label="Follow along and listen">
           <div className="song-builder-card-head"><div><span className="label">Follow along and listen</span><h2>Play the arrangement</h2></div><div className="builder-play-status"><span className={`song-builder-play-state state-${playbackState}`} role="status">{playbackState === "count-in" ? `Count-in · ${countIn}` : playbackState === "idle" || playbackState === "finished" ? "Ready" : playbackState}</span>{activeArrangementCue ? <span className="builder-active-cue" aria-live="polite">Cue: {activeArrangementCue.label}</span> : null}</div></div>
           <div className="song-builder-transport">
             <label>Play<select value={playbackScope} disabled={["playing", "loading", "count-in"].includes(playbackState)} onChange={(event) => setPlaybackScope(event.target.value)}><option value="song">Full song</option>{composition.sections.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
             {playbackState === "idle" || playbackState === "finished" ? <button className="btn primary" type="button" onClick={() => void startPlayback()}>{playbackState === "finished" ? "Play again" : "Play"}</button> : playbackState === "paused" ? <button className="btn primary" type="button" onClick={resumePlayback}><LocalizedCopy id="resume" /></button> : <button className="btn primary" type="button" onClick={pausePlayback} disabled={playbackState === "loading"}><LocalizedCopy id="pause" /></button>}
-            <button className="btn" type="button" onClick={() => { stopPlayback(); setPractice({ ...practice, enabled: true, start: activeMeasureIndex + 1, end: sectionMeasures.length, beat: selectedBeat + 1 }); setPlaybackScope(section.id); void startPlayback({ ...practice, enabled: true, start: activeMeasureIndex + 1, end: sectionMeasures.length, beat: selectedBeat + 1 }, section.id); }}>Start here</button><button className="btn" type="button" onClick={stopPlayback} disabled={playbackState === "idle" || playbackState === "finished"}>Stop</button>
+            <button className="btn" type="button" onClick={() => { stopPlayback(); setPractice({ ...practice, enabled: true, start: activeMeasureIndex + 1, end: sectionMeasures.length, beat: selectedBeat + 1 }); setPlaybackScope(section.id); void startPlayback({ ...practice, enabled: true, start: activeMeasureIndex + 1, end: sectionMeasures.length, beat: selectedBeat + 1 }, section.id); }}>Start here</button><button className="btn" type="button" onClick={stopPlayback} disabled={playbackState === "idle" || playbackState === "finished"}>Stop</button><button className="btn" type="button" aria-pressed={stageMode} onClick={() => { setStageAutoFollow(true); setPage(0); setStageMode(true); }}>Stage mode · hands-free</button>
             <label className="song-builder-check"><input type="checkbox" checked={hearTracks} disabled={["playing", "loading", "count-in"].includes(playbackState)} onChange={(event) => setHearTracks(event.target.checked)} /> Hear tracks</label>
             <label className="song-builder-check"><input type="checkbox" checked={metronome} onChange={(event) => setMetronome(event.target.checked)} /> Metronome</label>
             <label className="song-builder-check"><input type="checkbox" checked={loop} onChange={(event) => setLoop(event.target.checked)} /> Loop selected range</label>
@@ -1167,11 +1338,18 @@ export default function SongBuilder() {
             <label className="song-builder-check"><input type="checkbox" checked={midiNotesEnabled} disabled={!midiOutputId} onChange={(event) => setMidiNotesEnabled(event.target.checked)} /> Send MIDI notes</label>
             <label className="song-builder-check"><input type="checkbox" checked={midiClockEnabled} disabled={!midiOutputId} onChange={(event) => setMidiClockEnabled(event.target.checked)} /> Send MIDI clock</label>
           </div>
-          <p className="song-builder-help">Hear tracks plays the composed notes. Turn it off to follow the moving score with only the metronome.</p>
+          <div className="song-builder-fields builder-midi-input">
+            <button className="btn" type="button" onClick={() => void connectMidiInput()}>Connect MIDI input</button>
+            <label>MIDI keyboard<select value={midiInputId} onChange={(event) => setMidiInputId(event.target.value)}><option value="">No input selected</option>{midiInputs.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}</select></label>
+            <label>Input mode<select value={midiInputMode} onChange={(event) => setMidiInputMode(event.target.value as "step" | "live")}><option value="step">Step entry · selected beat and note length</option><option value="live">Live capture · while score plays</option></select></label>
+            <label>Quantize<select value={midiInputQuantize} onChange={(event) => setMidiInputQuantize(Number(event.target.value))}><option value={0.25}>1/16 note</option><option value={0.5}>1/8 note</option><option value={1}>Quarter note</option><option value={0}>Off</option></select></label>
+            <label className="song-builder-check"><input type="checkbox" checked={midiInputArmed} disabled={!midiInputId || !track} onChange={(event) => { setMidiInputArmed(event.target.checked); if (event.target.checked) setMessage(midiInputMode === "step" ? `MIDI step entry armed for ${track?.name}. Play a key to add it at the selected beat.` : "MIDI live capture armed. Start score playback, then play your part."); else setMessage("MIDI input disarmed."); }} /> Arm MIDI input · {track?.name ?? "no track"}</label>
+          </div>
+          <p className="song-builder-help">Hear tracks plays the composed notes. MIDI input overdubs onto the selected track and keeps existing notes. Step entry uses the selected beat and note length; live capture records note durations while the score plays. Turn Hear tracks off to follow the moving score with only the metronome.</p>
         </section>
 
         </div><section className="song-builder-card card builder-score-preview" aria-label="Notation preview and export">
-          <div className="song-builder-card-head"><div><span className="label">Print and export</span><h2>Notation preview</h2></div><div className="song-builder-export-buttons"><label>Show<select value={previewScope} onChange={(event) => { setPreviewScope(event.target.value); setPage(0); }}><option value="song">Full song</option>{composition.sections.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><button className="btn" type="button" onClick={() => void exportNotation("png")}>Download PNG</button><button className="btn primary" type="button" onClick={() => void exportNotation("pdf")}>Download PDF</button><button className="btn" type="button" onClick={() => void exportNotation("png", "lead")}>Lead sheet PNG</button><button className="btn" type="button" onClick={() => void exportNotation("pdf", "lead")}>Lead sheet PDF</button><button className="btn" type="button" onClick={() => { try { downloadBlob(exportChordPro(song, previewScope === "song" ? undefined : previewScope), `${safeName(song.title)}${previewScope === "song" ? "" : `-${safeName(composition.sections.find((item) => item.id === previewScope)?.title ?? "section")}`}.pro`); setMessage("ChordPro sheet downloaded."); } catch (error) { setMessage(error instanceof Error ? error.message : "ChordPro export failed."); } }}>ChordPro</button></div></div>
+          <div className="song-builder-card-head"><div><span className="label">Print and export</span><h2>Notation preview</h2></div><div className="song-builder-export-buttons"><label>Show<select value={previewScope} onChange={(event) => { setPreviewScope(event.target.value); setPage(0); }}><option value="song">Full song</option>{composition.sections.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><button className="btn" type="button" onClick={() => void exportNotation("png")}>Download PNG</button><button className="btn primary" type="button" onClick={() => void exportNotation("pdf")}>Download PDF</button><button className="btn" type="button" onClick={() => void exportPartBook()}>All instrument parts PDF</button><button className="btn" type="button" onClick={() => void exportNotation("png", "lead")}>Lead sheet PNG</button><button className="btn" type="button" onClick={() => void exportNotation("pdf", "lead")}>Lead sheet PDF</button><button className="btn" type="button" onClick={() => { try { downloadBlob(exportChordPro(song, previewScope === "song" ? undefined : previewScope), `${safeName(song.title)}${previewScope === "song" ? "" : `-${safeName(composition.sections.find((item) => item.id === previewScope)?.title ?? "section")}`}.pro`); setMessage("ChordPro sheet downloaded."); } catch (error) { setMessage(error instanceof Error ? error.message : "ChordPro export failed."); } }}>ChordPro</button></div></div>
           <div className="song-builder-notation-switch" role="group" aria-label="Notation view"><button type="button" aria-pressed={notationView === "tab"} className={notationView === "tab" ? "active" : ""} onClick={() => setNotationView("tab")}>Tablature</button><button type="button" aria-pressed={notationView === "staff"} className={notationView === "staff" ? "active" : ""} onClick={() => setNotationView("staff")}>Standard notation</button><button type="button" aria-pressed={notationView === "both"} className={notationView === "both" ? "active" : ""} onClick={() => setNotationView("both")}>Staff + tab</button><span>Guitar uses octave treble; ukulele and piano use treble; bass uses bass clef. MIDI parts print on staff.</span></div>
           {pageCount > 1 ? <div className="song-builder-pages"><button type="button" disabled={boundedPage === 0} onClick={() => setPage((current) => Math.max(0, current - 1))}>Previous page</button><span>Page {boundedPage + 1} of {pageCount}</span><button type="button" disabled={boundedPage >= pageCount - 1} onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))}>Next page</button></div> : null}
           <div className="builder-interactive-score"><canvas ref={canvasRef} className="song-builder-canvas" aria-label={`${notationView === "both" ? "Staff and tablature" : notationView === "tab" ? "Tablature" : "Standard notation"} preview for ${song.title}`} />

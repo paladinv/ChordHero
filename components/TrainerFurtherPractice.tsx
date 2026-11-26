@@ -9,6 +9,7 @@ import styles from "./TrainerFurtherPractice.module.css";
 
 const HAND_SPAN_KEY = "chord-hero.trainer.hand-span.v1";
 const STRETCH_KEY = "chord-hero.trainer.stretch-tolerance.v1";
+const INSTRUMENT_FIT_KEY = "chord-hero.trainer.instrument-fit.v1";
 const GROOVES_KEY = "chord-hero.trainer.custom-grooves.v1";
 const STRING_MIDI = [40, 45, 50, 55, 59, 64];
 const TUNINGS: Record<string, number[]> = {
@@ -21,6 +22,7 @@ const DEFAULT_STEPS: TrainerGrooveStep[] = Array.from({ length: 8 }, (_, index) 
 type Setup = { tuning?: unknown; capo?: unknown; bpm?: unknown };
 type Transition = { from: Chord; to: Chord; index: number };
 type StretchTolerance = "guarded" | "balanced" | "flexible";
+type ActionFeel = "low" | "medium" | "high";
 const STRETCH_LIMIT: Record<StretchTolerance, number> = { guarded: 2, balanced: 4, flexible: 6 };
 
 function boundedBpm(value: unknown) {
@@ -45,6 +47,8 @@ export default function TrainerFurtherPractice({ route, setup }: { route: Chord[
   const capo = Math.max(0, Math.min(12, Number(trainerSetup.capo) || 0));
   const bpm = boundedBpm(trainerSetup.bpm);
   const [handSpan, setHandSpan] = useState(19);
+  const [scaleLength, setScaleLength] = useState(25.5);
+  const [actionFeel, setActionFeel] = useState<ActionFeel>("medium");
   const [stretchTolerance, setStretchTolerance] = useState<StretchTolerance>("balanced");
   const [grooves, setGrooves] = useState<TrainerCustomGroove[]>([]);
   const [grooveName, setGrooveName] = useState("");
@@ -65,6 +69,11 @@ export default function TrainerFurtherPractice({ route, setup }: { route: Chord[
       if (Number.isFinite(span) && span >= 12 && span <= 24) setHandSpan(Math.round(span * 2) / 2);
       const savedTolerance = localStorage.getItem(STRETCH_KEY);
       if (savedTolerance === "guarded" || savedTolerance === "balanced" || savedTolerance === "flexible") setStretchTolerance(savedTolerance);
+      const parsedFit = JSON.parse(localStorage.getItem(INSTRUMENT_FIT_KEY) || "{}");
+      const savedFit = parsedFit && typeof parsedFit === "object" && !Array.isArray(parsedFit) ? parsedFit as Record<string, unknown> : {};
+      const savedScaleLength = Number(savedFit.scaleLength);
+      if (Number.isFinite(savedScaleLength) && savedScaleLength >= 20 && savedScaleLength <= 30) setScaleLength(savedScaleLength);
+      if (savedFit.actionFeel === "low" || savedFit.actionFeel === "medium" || savedFit.actionFeel === "high") setActionFeel(savedFit.actionFeel);
       const savedGrooves = localStorage.getItem(GROOVES_KEY) || "[]";
       if (savedGrooves.length > 50_000) throw new Error("Local groove data is larger than the supported limit.");
       setGrooves(normalizeTrainerCustomGrooves(JSON.parse(savedGrooves)));
@@ -102,12 +111,12 @@ export default function TrainerFurtherPractice({ route, setup }: { route: Chord[
     const matches = CHORD_LIBRARY.slice(0, 1000).filter((entry) => entry.chord.name.toLowerCase() === transition.to.name.toLowerCase()).slice(0, 40);
     return matches.map((entry) => {
       const move = estimateTrainerTransitionMovement(transition.from, entry.chord).estimatedCost;
-      const fit = scoreVoicing(entry, handSpan, 25.5, "medium", undefined, tuningOffsets, capo);
+      const fit = scoreVoicing(entry, handSpan, scaleLength, actionFeel, undefined, tuningOffsets, capo);
       const comfortGap = Math.max(0, fit.span - STRETCH_LIMIT[stretchTolerance]);
       const comfortPenalty = comfortGap * (stretchTolerance === "guarded" ? 14 : stretchTolerance === "balanced" ? 8 : 3);
       return { entry, move, fit, comfortGap, value: fit.score - move * 2 - comfortPenalty };
     }).sort((left, right) => right.value - left.value).slice(0, 3);
-  }, [capo, handSpan, stretchTolerance, transition, tuningOffsets]);
+  }, [actionFeel, capo, handSpan, scaleLength, stretchTolerance, transition, tuningOffsets]);
   const activeGroove = grooves.find((item) => item.id === selectedGroove) ?? grooves[0];
 
   const persistGrooves = (next: TrainerCustomGroove[]) => {
@@ -115,6 +124,11 @@ export default function TrainerFurtherPractice({ route, setup }: { route: Chord[
     setGrooves(valid);
     try { localStorage.setItem(GROOVES_KEY, JSON.stringify(valid)); }
     catch { setMessage("Could not save that groove locally; existing rounds are unchanged."); }
+  };
+
+  const persistInstrumentFit = (nextScaleLength: number, nextActionFeel: ActionFeel) => {
+    try { localStorage.setItem(INSTRUMENT_FIT_KEY, JSON.stringify({ scaleLength: nextScaleLength, actionFeel: nextActionFeel })); }
+    catch { setMessage("This visit uses the selected instrument setup, but the browser could not save it locally."); }
   };
 
   const saveGroove = () => {
@@ -231,6 +245,9 @@ export default function TrainerFurtherPractice({ route, setup }: { route: Chord[
         </div>}
         <div className={styles.comfortPreferences}>
           <label>Comfortable hand span · <output>{handSpan.toFixed(1)} cm</output><input type="range" min="12" max="24" step="0.5" value={handSpan} onChange={(event) => { const value = Number(event.target.value); setHandSpan(value); try { localStorage.setItem(HAND_SPAN_KEY, String(value)); } catch { setMessage("This visit uses the selected span, but it could not be saved locally."); } }} /></label>
+          <label>Instrument scale length<input aria-label="Instrument scale length in inches" type="number" min={20} max={30} step={0.25} value={scaleLength} onChange={(event) => { const value = Math.max(20, Math.min(30, Number(event.target.value) || 25.5)); setScaleLength(value); persistInstrumentFit(value, actionFeel); }} /> inches</label>
+          <label>String action feel<select value={actionFeel} onChange={(event) => { const value = event.target.value as ActionFeel; setActionFeel(value); persistInstrumentFit(scaleLength, value); }}><option value="low">Low</option><option value="medium">Medium / unsure</option><option value="high">High</option></select></label>
+          <small>Voicing-fit estimates use your entered scale length and self-reported action. This does not measure setup quality or recommend hardware changes.</small>
           <label>Stretch comfort<select value={stretchTolerance} onChange={(event) => { const value = event.target.value as StretchTolerance; setStretchTolerance(value); try { localStorage.setItem(STRETCH_KEY, value); } catch { setMessage("This visit uses the selected stretch preference, but it could not be saved locally."); } }}><option value="guarded">Prefer compact shapes</option><option value="balanced">Balanced stretch</option><option value="flexible">Stretch shapes are okay</option></select></label>
           <small>These are personal ranking preferences, not a measurement of your anatomy or a medical limit. You can still choose any shape.</small>
         </div>

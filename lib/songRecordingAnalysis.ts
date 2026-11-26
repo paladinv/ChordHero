@@ -64,7 +64,7 @@ export type RecordingAnalysis = {
   timingProfile?: TimingProfile;
   personalizedTiming?: { score: number; beatTimings: BeatTiming[] };
   scoringWindow?: { startMs: number; endMs: number; sourceDurationMs: number; originalRecordingId?: string };
-  practiceContext?: { bpm: number; pattern: string[]; chordProgression: string[]; tuning: string; profileId: string; subdivisionsPerBeat: number; technique: "strumming" | "plectrum" | "fingerpicking"; targetSound: "acoustic-strum" | "muted-funk" | "fingerstyle" | "clean-electric" };
+  practiceContext?: { bpm: number; pattern: string[]; chordProgression: string[]; tuning: string; profileId: string; subdivisionsPerBeat: number; technique: "strumming" | "plectrum" | "fingerpicking"; targetSound: "acoustic-strum" | "muted-funk" | "fingerstyle" | "clean-electric"; meter?: string };
   retained?: boolean;
   analysisOptions?: AnalysisOptions;
   referenceVoice?: ReferenceVoice;
@@ -111,6 +111,7 @@ export type AnalysisOptions = {
   inputLatencyMs?: number;
   expectedFirstOnsetMs?: number;
   expectedPattern?: string[];
+  meter?: string;
   expectedAccents?: number[];
   maxDurationMs?: number;
   scoringWindow?: { startMs: number; endMs: number; originalRecordingId?: string };
@@ -224,7 +225,7 @@ export async function analyzePracticeRecording(blob: Blob, options: AnalysisOpti
     const scoringMode = options.pitchScoringMode ?? "quality";
     const shouldAnalyzePitch = scoringMode !== "timing" && Boolean(options.expectedSteps || options.expectedChordProgression?.length || options.instrumentProfile);
     const pitchAndHarmony = shouldAnalyzePitch
-      ? await import("./rightHandPitchAnalysis").then(({ analyzePitchAndHarmony }) => analyzePitchAndHarmony(channel, buffer.sampleRate, detected.onsets, beatTimings.map((beat) => ({ ...beat, expectedMs: beat.expectedMs - windowStartMs, observedMs: beat.observedMs === null ? null : beat.observedMs - windowStartMs + latencyOffsetMs })), options.expectedChordProgression ?? [], subdivisions, scoringMode, options.targetSignatures ?? {}, options.expectedPattern ?? []))
+      ? await import("./rightHandPitchAnalysis").then(({ analyzePitchAndHarmony }) => analyzePitchAndHarmony(channel, buffer.sampleRate, detected.onsets, beatTimings.map((beat) => ({ ...beat, expectedMs: beat.expectedMs - windowStartMs, observedMs: beat.observedMs === null ? null : beat.observedMs - windowStartMs + latencyOffsetMs })), options.expectedChordProgression ?? [], subdivisions, scoringMode, options.targetSignatures ?? {}, options.expectedPattern ?? [], options.meter ?? "4/4"))
       : { detectedPitch: null, harmonicEvidence: [] as HarmonicEvidence[], chordAccuracyScore: null };
     const { detectedPitch, harmonicEvidence: rawHarmonicEvidence } = pitchAndHarmony;
     const minimumChordConfidence = scoreReliability === "reliable" ? 35 : 55;
