@@ -34,14 +34,14 @@ const legacyCollection = {
   updatedAt: "2026-08-09T17:00:00.000Z",
 };
 
-for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]) {
+for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]) {
   const migrated = migrateSongLibraryState({
     version,
     songs: [legacySong],
     collections: [legacyCollection],
     recentSongIds: Array.from({ length: 20 }, (_, index) => `song-${index}`),
   });
-  assert.equal(migrated.version, 17, `v${version} input upgrades to the current version`);
+  assert.equal(migrated.version, 19, `v${version} input upgrades to the current version`);
   assert.equal(migrated.songs[0]?.id, legacySong.id, `v${version} preserves songs`);
   assert.equal(migrated.collections[0]?.songIds[0], legacySong.id, `v${version} preserves collection membership`);
   assert.equal(migrated.recentSongIds.length, 12, `v${version} applies the current recent-song bound`);
@@ -51,15 +51,15 @@ for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17
   assert.equal(JSON.stringify(reloaded.collections), JSON.stringify(migrated.collections), `v${version} collections survive serialization and reload`);
 }
 
-for (const invalid of [null, {}, { schemaVersion: 7, songs: [legacySong], collections: [] }, { version: 18, songs: [legacySong], collections: [] }, { version: 8, songs: {}, collections: [] }]) {
+for (const invalid of [null, {}, { schemaVersion: 7, songs: [legacySong], collections: [] }, { version: 20, songs: [legacySong], collections: [] }, { version: 8, songs: {}, collections: [] }]) {
   const recovered = migrateSongLibraryState(invalid);
   const empty = emptySongLibraryState();
-  assert.equal(recovered.version, 17, "invalid input recovers to current empty state");
+  assert.equal(recovered.version, 19, "invalid input recovers to current empty state");
   assert.deepEqual(recovered.songs, empty.songs);
   assert.deepEqual(recovered.collections, empty.collections);
 }
 
-console.log("Song Library production migration is valid for versions v1-v17.");
+console.log("Song Library production migration is valid for versions v1-v19.");
 
 const laneSong = { ...legacySong, partLanes: [
   { id: "lead", name: "Lead vocal", kind: "lead-vocal", instrument: "vocals", sections: [{ sectionId: "verse", content: "User-authored vocal line" }, { sectionId: "missing", content: "Must be dropped" }] },
@@ -123,7 +123,7 @@ assert.ok(priorities[0].reasons.some((reason) => reason.includes("review")));
 assert.ok(priorities[0].reasons.some((reason) => reason.includes("needing work")));
 assert.deepEqual(suggestFamiliarChordAlternatives(recallSong, ["C"]), [{ original: "F", suggestion: "C" }]);
 const preferenceMigration = migrateSongLibraryState({ ...emptySongLibraryState(), version: 10, preferences: { familiarChords: ["C", "C", " G "], dashboardCards: ["health", "resume", "health"], onboarding: { instrument: "ukulele", goal: "learn-songs", completedAt: "2026-10-21T00:00:00.000Z" } } });
-assert.equal(preferenceMigration.version, 17);
+assert.equal(preferenceMigration.version, 19);
 assert.deepEqual(preferenceMigration.preferences.familiarChords, ["C", "G"]);
 assert.deepEqual(preferenceMigration.preferences.dashboardCards, ["health", "resume"]);
 assert.equal(preferenceMigration.preferences.onboarding.instrument, "ukulele");

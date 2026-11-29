@@ -2,6 +2,8 @@
 
 import { useRef, useState } from "react";
 import { analyzeAudioProgression, MAX_CHART_AUDIO_SECONDS, type ChordAudioEstimate } from "../../lib/chordChartAudioAnalysis";
+import { compareTakeToChart, type PlannedTakeChord } from "../../lib/chordChartTakeReview";
+import { editAudioSegment, mergeAudioSegmentWithNext, splitAudioSegment } from "../../lib/chordChartAudioEdits";
 
 const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 
@@ -25,14 +27,15 @@ async function probeLocalDuration(file: File) {
   }
 }
 
-export default function ChordChartAudioDraft({ onApply }: { onApply: (suggestions: ChordAudioEstimate[]) => void }) {
+export default function ChordChartAudioDraft({ onApply, plannedChords = [] }: { onApply: (suggestions: ChordAudioEstimate[]) => void; plannedChords?: PlannedTakeChord[] }) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [suggestions, setSuggestions] = useState<ChordAudioEstimate[]>([]);
+  const [segments, setSegments] = useState<ChordAudioEstimate[]>([]);
+  const [takeReview, setTakeReview] = useState<ReturnType<typeof compareTakeToChart> | null>(null);
   const [status, setStatus] = useState("Choose a short local audio clip to draft chord suggestions on this device.");
   const [busy, setBusy] = useState(false);
 
   const analyzeFile = async (file?: File) => {
-    setSuggestions([]);
+    setSegments([]);
     if (!file) return;
     if (file.size > MAX_AUDIO_BYTES) {
       setStatus("This file is over 20 MB. Choose a smaller clip; the audio is never uploaded or saved by this tool.");
@@ -71,7 +74,8 @@ export default function ChordChartAudioDraft({ onApply }: { onApply: (suggestion
         for (let index = 0; index < data.length; index += 1) samples[index] += data[index] / decoded.numberOfChannels;
       }
       const result = analyzeAudioProgression(samples, decoded.sampleRate);
-      setSuggestions(result);
+      setSegments(result);
+      setTakeReview(null);
       setStatus(result.length ? `Found ${result.length} tentative chord segment${result.length === 1 ? "" : "s"}. These are spectrum-based estimates, not a transcription; review each one before applying.` : "No stable chord segments were detected. Try a cleaner, shorter clip with less percussion or speech.");
     } catch {
       setStatus("The audio could not be decoded. Try a common browser-supported format such as WAV, MP3, or M4A.");
@@ -88,6 +92,16 @@ export default function ChordChartAudioDraft({ onApply }: { onApply: (suggestion
     <p className="muted">Uses a bounded local spectrum analysis on a clip up to {MAX_CHART_AUDIO_SECONDS} seconds. No raw audio is stored, exported, or uploaded. Estimates may confuse harmonics or instruments; check them by ear.</p>
     <div className="chart-action-row"><button className="btn" type="button" onClick={() => inputRef.current?.click()} disabled={busy}>{busy ? "Analyzing…" : "Choose local audio"}</button><input ref={inputRef} className="visually-hidden" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg" onChange={(event) => void analyzeFile(event.target.files?.[0])} /></div>
     <p className="chart-evidence" role="status" aria-live="polite">{status}</p>
-    {suggestions.length ? <><ol className="chart-audio-estimates">{suggestions.map((item, index) => <li key={`${item.symbol}-${item.fromSeconds}-${index}`}><strong>{item.symbol}</strong><span>{item.fromSeconds.toFixed(1)}–{item.toSeconds.toFixed(1)} s · {item.supportedTones} tones supported · estimate {item.score}/100</span><progress max={100} value={item.score} aria-label={`${item.symbol} spectrum estimate score`} /></li>)}</ol><button className="btn primary" type="button" onClick={() => onApply(suggestions)}>Use as progression draft</button><p className="muted">Applying updates only the current working progression. Review and save it explicitly; the source clip is discarded when analysis ends.</p></> : null}
+    {segments.length ? <><ol className="chart-audio-estimates">{segments.map((item, index) => <li key={`audio-segment-${index}`}>
+        <label>Chord symbol<input aria-label={`Edit detected chord ${index + 1}`} maxLength={20} value={item.symbol} onChange={(event) => setSegments((current) => editAudioSegment(current, index, { symbol: event.target.value }))} /></label>
+        <label>Start (seconds)<input aria-label={`Segment ${index + 1} start time`} type="number" min={0} max={MAX_CHART_AUDIO_SECONDS} step={0.1} value={item.fromSeconds.toFixed(1)} onChange={(event) => setSegments((current) => editAudioSegment(current, index, { fromSeconds: Number(event.target.value) }))} /></label>
+        <label>End (seconds)<input aria-label={`Segment ${index + 1} end time`} type="number" min={0} max={MAX_CHART_AUDIO_SECONDS} step={0.1} value={item.toSeconds.toFixed(1)} onChange={(event) => setSegments((current) => editAudioSegment(current, index, { toSeconds: Number(event.target.value) }))} /></label>
+        <span>{item.supportedTones} tones supported · estimate {item.score}/100</span><progress max={100} value={item.score} aria-label={`${item.symbol} spectrum estimate score`} />
+        <div className="chart-action-row"><button className="btn ghost" type="button" disabled={segments.length >= 80} onClick={() => setSegments((current) => splitAudioSegment(current, index))}>Split at midpoint</button><button className="btn ghost" type="button" disabled={index === segments.length - 1} onClick={() => setSegments((current) => mergeAudioSegmentWithNext(current, index))}>Merge with next</button></div>
+      </li>)}</ol>
+      <div className="chart-action-row"><button className="btn primary" type="button" onClick={() => onApply(segments)}>Use edited progression draft</button><button className="btn" type="button" disabled={!plannedChords.length} onClick={() => setTakeReview(compareTakeToChart(plannedChords, segments))}>Compare take to chart</button></div>
+      <p className="muted">Applying updates only the current working progression. Review and save it explicitly; the source clip is discarded when analysis ends. Take comparison is a heuristic review, not a grading score.</p>
+      {takeReview ? <div className="chart-take-review" aria-live="polite"><h3>Take review · approximate alignment</h3><p>{takeReview.matched} matching · {takeReview.different} different · {takeReview.missed} not detected · {takeReview.extra} extra estimates{takeReview.meanAbsoluteDriftSeconds !== null ? " · mean change offset " + takeReview.meanAbsoluteDriftSeconds.toFixed(2) + " s" : ""}.</p><ol>{takeReview.rows.slice(0, 48).map((row, index) => <li key={"take-row-" + index}><strong>{row.kind === "missed" ? "Not detected: " + row.planned : row.kind === "extra" ? "Extra estimate: " + row.detected : row.planned + " → " + row.detected}</strong><span>{row.driftSeconds === undefined ? "No sequence match" : row.timing + " · " + (row.driftSeconds > 0 ? "+" : "") + row.driftSeconds.toFixed(2) + " s"}{row.evidenceScore !== undefined ? " · spectrum estimate " + row.evidenceScore + "/100" : ""}</span></li>)}</ol><p className="muted">Room sound, harmonics, tempo drift, and missed detections can shift this alignment. Check by ear; no clean/missed marks are added automatically.</p></div> : null}
+    </> : null}
   </section>;
 }

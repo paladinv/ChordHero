@@ -1,4 +1,5 @@
 export type ChartPartInstrument = "guitar" | "ukulele" | "baritone-guitar" | "seven-string";
+export type PartRhythmAction = "down" | "up" | "accented-down" | "accented-up" | "rest";
 
 export type SavedInstrumentPart = {
   id: string;
@@ -9,6 +10,13 @@ export type SavedInstrumentPart = {
   section: string;
   chords: string;
   voicings?: SavedPartVoicing[];
+  meter?: string;
+  barCount?: number;
+  entryBeat?: number;
+  rhythmActions?: PartRhythmAction[];
+  volume?: number;
+  muted?: boolean;
+  solo?: boolean;
 };
 
 /** A locally generated shape that has been pitch-checked for the part tuning/capo. */
@@ -29,6 +37,19 @@ export type PartPracticeRecord = {
   outcome: "clean" | "missed";
   at: string;
 };
+
+/** Converts a saved low-to-high voicing into bounded MIDI notes for local audition. */
+export function savedPartVoicingMidiNotes(part: SavedInstrumentPart, voicing: SavedPartVoicing) {
+  return voicing.frets.map((fret, string) => {
+    if (fret < 0) return null;
+    const tuningPitch = PITCH_CLASS[part.tuning[string]];
+    const standardPitch = PITCH_CLASS[STANDARD_OPEN_NAMES[part.instrument][string]];
+    const standardMidi = STANDARD_OPEN_MIDI[part.instrument][string];
+    if (tuningPitch === undefined || standardPitch === undefined || standardMidi === undefined) return null;
+    const shift = ((tuningPitch - standardPitch + 6 + 12) % 12) - 6;
+    return Math.max(24, Math.min(108, standardMidi + shift + fret + part.capo));
+  });
+}
 
 export const MAX_SAVED_INSTRUMENT_PARTS = 8;
 export const MAX_PART_PRACTICE_RECORDS = 240;
@@ -59,6 +80,8 @@ export function normalizeSavedInstrumentParts(value: unknown): SavedInstrumentPa
     if (tuning.length !== STRING_COUNTS[instrument]) return [];
     const chords = typeof part.chords === "string" ? part.chords.slice(0, 4000) : "";
     const voicings = normalizeSavedPartVoicings(part.voicings, tuning.length);
+    const rhythmActions = Array.isArray(part.rhythmActions) ? part.rhythmActions.filter((action): action is PartRhythmAction => ["down", "up", "accented-down", "accented-up", "rest"].includes(String(action))).slice(0, 32) : [];
+    const meterMatch = typeof part.meter === "string" ? part.meter.match(/^(\d{1,2})\/(2|4|8|16)$/) : null;
     const baseId = typeof part.id === "string" ? part.id.trim().slice(0, 80) : "";
     let id = baseId || `part-${index + 1}`;
     let suffix = 1;
@@ -76,6 +99,13 @@ export function normalizeSavedInstrumentParts(value: unknown): SavedInstrumentPa
       section: typeof part.section === "string" ? part.section.trim().slice(0, 80) : "",
       chords,
       ...(voicings.length ? { voicings } : {}),
+      ...(meterMatch ? { meter: `${Math.max(1, Math.min(16, Number(meterMatch[1])))}/${meterMatch[2]}` } : {}),
+      ...(Number.isFinite(Number(part.barCount)) ? { barCount: Math.max(1, Math.min(1000, Math.round(Number(part.barCount)))) } : {}),
+      ...(Number.isFinite(Number(part.entryBeat)) ? { entryBeat: Math.max(0, Math.min(64, Number(part.entryBeat))) } : {}),
+      ...(rhythmActions.length ? { rhythmActions } : {}),
+      ...(Number.isFinite(Number(part.volume)) ? { volume: Math.max(0, Math.min(1, Number(part.volume))) } : {}),
+      ...(typeof part.muted === "boolean" ? { muted: part.muted } : {}),
+      ...(typeof part.solo === "boolean" ? { solo: part.solo } : {}),
     }];
   });
 }
@@ -128,6 +158,19 @@ export function parseSavedPartChord(symbol: string) {
 
 const PITCH_CLASS: Record<string, number> = { C: 0, "B#": 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, Fb: 4, "E#": 5, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11, Cb: 11 };
 const PART_INTERVALS: Record<string, number[]> = { major: [0, 4, 7], minor: [0, 3, 7], diminished: [0, 3, 6], diminished7: [0, 3, 6, 9], dominant7: [0, 4, 7, 10], major7: [0, 4, 7, 11], minor7: [0, 3, 7, 10], sus2: [0, 2, 7], sus4: [0, 5, 7], add9: [0, 2, 4, 7] };
+const SHARP_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const STANDARD_OPEN_MIDI: Record<ChartPartInstrument, number[]> = {
+  guitar: [40, 45, 50, 55, 59, 64],
+  ukulele: [67, 60, 64, 69],
+  "baritone-guitar": [35, 40, 45, 50, 54, 59],
+  "seven-string": [35, 40, 45, 50, 55, 59, 64],
+};
+const STANDARD_OPEN_NAMES: Record<ChartPartInstrument, string[]> = {
+  guitar: ["E", "A", "D", "G", "B", "E"],
+  ukulele: ["G", "C", "E", "A"],
+  "baritone-guitar": ["B", "E", "A", "D", "F#", "B"],
+  "seven-string": ["B", "E", "A", "D", "G", "B", "E"],
+};
 
 /** Recheck generated sounding pitches against the symbol before a shape is persisted. */
 export function validateSavedPartVoicing(symbol: string, frets: readonly number[], tuning: readonly string[], capo: number) {
@@ -168,4 +211,94 @@ export function summarizePartPractice(history: unknown, partId: string, chord?: 
   const records = normalizePartPracticeHistory(history).filter((item) => item.partId === partId && (!chord || item.chord === chord));
   const clean = records.filter((item) => item.outcome === "clean").length;
   return { checks: records.length, clean, missed: records.length - clean, hitRatePercent: records.length ? Math.round(clean / records.length * 100) : null, latestAt: records.at(-1)?.at ?? null };
+}
+
+export type InstrumentPartFitIssue = { kind: "unvoiced" | "missing-tone" | "doubling" | "low-overlap" | "timing-conflict" | "rhythm-conflict"; chord: string; detail: string; parts: string[] };
+export type InstrumentPartFitReport = { chordCount: number; checkedParts: number; issues: InstrumentPartFitIssue[]; state: "ready" | "needs-parts" | "needs-voicings" };
+
+/** Conservative combined-part check; register estimates assume standard string octaves. */
+export function analyzeInstrumentPartFit(value: unknown): InstrumentPartFitReport {
+  const parts = normalizeSavedInstrumentParts(value);
+  if (parts.length < 2) return { chordCount: 0, checkedParts: parts.length, issues: [], state: "needs-parts" };
+  const symbols = [...new Set(parts.flatMap((part) => parseSavedPartChordSymbols(part.chords, 32)))].slice(0, 32);
+  const issues: InstrumentPartFitIssue[] = [];
+  const groupedSections = new Map<string, SavedInstrumentPart[]>();
+  parts.filter((part) => part.section.trim()).forEach((part) => { const key = part.section.trim().toLowerCase(); groupedSections.set(key, [...(groupedSections.get(key) ?? []), part]); });
+  groupedSections.forEach((group) => {
+    if (group.length < 2) return;
+    const compare = (field: "meter" | "barCount" | "entryBeat") => {
+      const explicit = group.filter((part) => part[field] !== undefined);
+      const values = [...new Set(explicit.map((part) => String(part[field])))];
+      if (values.length > 1) issues.push({ kind: "timing-conflict", chord: explicit[0]?.section ?? "Section", detail: `Parts disagree on ${field === "entryBeat" ? "entry beat" : field === "barCount" ? "bar count" : "meter"} (${values.join(" vs ")}); confirm whether the difference is intentional.`, parts: explicit.map((part) => part.name) });
+    };
+    compare("meter"); compare("barCount"); compare("entryBeat");
+    const rhythms = group.filter((part) => part.rhythmActions?.length);
+    const cycleLengths = [...new Set(rhythms.map((part) => part.rhythmActions!.length))];
+    if (cycleLengths.length > 1) {
+      const largest = Math.max(...cycleLengths);
+      const smallest = Math.min(...cycleLengths);
+      if (largest % smallest !== 0) issues.push({ kind: "rhythm-conflict", chord: rhythms[0]?.section ?? "Section", detail: `Part rhythm cycles of ${cycleLengths.join(" and ")} actions do not align at a simple subdivision; review syncopation and bar boundaries.`, parts: rhythms.map((part) => part.name) });
+    }
+  });
+  if (!symbols.length) {
+    issues.push({ kind: "unvoiced", chord: "Progression", detail: "Add chord symbols to the saved parts before the combined check can compare their voicings.", parts: parts.map((part) => part.name) });
+    return { chordCount: 0, checkedParts: parts.length, issues: issues.slice(0, 96), state: "needs-voicings" };
+  }
+  let checkedVoicings = 0;
+
+  for (const symbol of symbols) {
+    const identity = parseSavedPartChord(symbol);
+    if (!identity) continue;
+    const root = PITCH_CLASS[identity.root];
+    const expectedIntervals = PART_INTERVALS[identity.quality];
+    if (root === undefined || !expectedIntervals) continue;
+    const expected = new Set(expectedIntervals.map((interval) => (root + interval) % 12));
+    const sounding: Array<{ part: string; midi: number; pitch: number }> = [];
+    const unresolved: string[] = [];
+    const included: string[] = [];
+
+    for (const part of parts) {
+      const partSymbol = parseSavedPartChordSymbols(part.chords, 32).find((candidate) => {
+        const parsed = parseSavedPartChord(candidate);
+        return parsed && PITCH_CLASS[parsed.root] === root && parsed.quality === identity.quality;
+      });
+      if (!partSymbol) continue;
+      included.push(part.name);
+      const voicing = part.voicings?.find((candidate) => {
+        const parsed = parseSavedPartChord(candidate.chord);
+        return parsed && PITCH_CLASS[parsed.root] === root && parsed.quality === identity.quality;
+      });
+      if (!voicing) { unresolved.push(part.name); continue; }
+      checkedVoicings += 1;
+      for (let string = 0; string < voicing.frets.length; string += 1) {
+        const fret = voicing.frets[string];
+        if (fret < 0) continue;
+        const tuningPitch = PITCH_CLASS[part.tuning[string]];
+        const standardPitch = PITCH_CLASS[STANDARD_OPEN_NAMES[part.instrument][string]];
+        const standardMidi = STANDARD_OPEN_MIDI[part.instrument][string];
+        if (tuningPitch === undefined || standardPitch === undefined || standardMidi === undefined) continue;
+        const shift = ((tuningPitch - standardPitch + 6 + 12) % 12) - 6;
+        const midi = standardMidi + shift + fret + part.capo;
+        sounding.push({ part: part.name, midi, pitch: ((midi % 12) + 12) % 12 });
+      }
+    }
+    if (!included.length) continue;
+    if (unresolved.length) issues.push({ kind: "unvoiced", chord: symbol, detail: "No verified saved voicing for this chord in " + unresolved.join(", ") + ".", parts: unresolved });
+    const actual = new Set(sounding.map((item) => item.pitch));
+    const missing = [...expected].filter((pitch) => !actual.has(pitch)).map((pitch) => SHARP_NAMES[pitch]);
+    if (missing.length && sounding.length) issues.push({ kind: "missing-tone", chord: symbol, detail: "Combined saved shapes do not show " + missing.join(", ") + " from the chord formula.", parts: included });
+    const counts = new Map<number, number>();
+    sounding.forEach((item) => counts.set(item.pitch, (counts.get(item.pitch) ?? 0) + 1));
+    const repeated = [...counts].filter(([, count]) => count >= 4).map(([pitch]) => SHARP_NAMES[pitch]);
+    if (repeated.length) issues.push({ kind: "doubling", chord: symbol, detail: "Four or more strings double " + repeated.join(", ") + "; check whether that density is intentional.", parts: included });
+    const low = sounding.filter((item) => item.midi < 55).sort((a, b) => a.midi - b.midi);
+    const closeLowPairs: string[] = [];
+    for (let index = 1; index < low.length; index += 1) {
+      const previous = low[index - 1];
+      const current = low[index];
+      if (previous.part !== current.part && current.midi - previous.midi <= 2) closeLowPairs.push(previous.part + " / " + current.part);
+    }
+    if (closeLowPairs.length) issues.push({ kind: "low-overlap", chord: symbol, detail: "Close low-register notes across parts (" + [...new Set(closeLowPairs)].join(", ") + ") may sound dense; verify by ear.", parts: [...new Set(closeLowPairs.flatMap((pair) => pair.split(" / "))) ] });
+  }
+  return { chordCount: symbols.length, checkedParts: parts.length, issues: issues.slice(0, 96), state: checkedVoicings ? "ready" : "needs-voicings" };
 }

@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { mergeLibraryStates } from "@/lib/songSync";
 import { createSongSyncClient, type SongSyncPresence } from "@/lib/songSyncClient";
 import { migrateSongLibraryState, type SongLibraryState } from "@/lib/songLibrary";
+import { applySongBuilderConflictChoice, describeSongBuilderConflict, mergeCollaborativeSongLibraries, type SongBuilderMergeConflict } from "@/lib/songBuilderCollaboration";
 import { estimateClockCalibration, sharedClockElapsed, type SharedRehearsalClock } from "@/lib/songLibraryRehearsalClock";
 import SongBuilderMediaSync from "./SongBuilderMediaSync";
 
@@ -14,6 +14,11 @@ function stable(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
   if (value && typeof value === "object") return `{${Object.entries(value).sort(([left], [right]) => left.localeCompare(right)).map(([key, item]) => `${JSON.stringify(key)}:${stable(item)}`).join(",")}}`;
   return JSON.stringify(value) ?? "null";
+}
+function appendConflicts(current: SongBuilderMergeConflict[], incoming: SongBuilderMergeConflict[]) {
+  const byId = new Map(current.map((item) => [item.id, item]));
+  incoming.forEach((item) => byId.set(item.id, item));
+  return [...byId.values()].slice(-200);
 }
 
 export default function SongBuilderSync({ library, location, onApply, onMessage, transport }: Props) {
@@ -32,7 +37,10 @@ export default function SongBuilderSync({ library, location, onApply, onMessage,
   const [clockNow, setClockNow] = useState(Date.now());
   const [clockCalibrationMs, setClockCalibrationMs] = useState(0);
   const [status, setStatus] = useState("Cloud sync is off until you configure a server.");
+  const [mergeConflicts, setMergeConflicts] = useState<SongBuilderMergeConflict[]>([]);
   const revisionRef = useRef(0);
+  const baseLibraryRef = useRef<SongLibraryState | null>(null);
+  const syncIdentityRef = useRef("");
   const libraryRef = useRef(library);
   const onApplyRef = useRef(onApply);
   const lastRemoteSignature = useRef("");
@@ -49,6 +57,17 @@ export default function SongBuilderSync({ library, location, onApply, onMessage,
   libraryRef.current = library;
   onApplyRef.current = onApply;
   const currentSignature = stable(migrateSongLibraryState(library));
+  const syncIdentity = `${url.trim().replace(/\/$/, "")}:${libraryId.trim()}:${accountId.trim()}`;
+
+  useEffect(() => {
+    if (syncIdentityRef.current && syncIdentityRef.current !== syncIdentity) {
+      baseLibraryRef.current = null;
+      revisionRef.current = 0;
+      lastRemoteSignature.current = "";
+      setMergeConflicts([]);
+    }
+    syncIdentityRef.current = syncIdentity;
+  }, [syncIdentity]);
 
   useEffect(() => {
     try {
@@ -113,6 +132,7 @@ export default function SongBuilderSync({ library, location, onApply, onMessage,
           setPermissions(created.permissions ?? {});
           setAccessRole(created.accessRole ?? "owner");
           revisionRef.current = created.revision;
+          baseLibraryRef.current = migrateSongLibraryState(created.state);
           lastRemoteSignature.current = stable(migrateSongLibraryState(created.state));
           onApply(migrateSongLibraryState(created.state));
           setStatus(`Created the shared library and uploaded ${created.state.songs.length} songs.`);
@@ -120,12 +140,17 @@ export default function SongBuilderSync({ library, location, onApply, onMessage,
         }
         throw error;
       }
-      let merged = mergeLibraryStates(library, migrateSongLibraryState(remote.state));
+      const pulledState = migrateSongLibraryState(remote.state);
+      const reconciliation = mergeCollaborativeSongLibraries(baseLibraryRef.current, library, pulledState);
+      let merged = reconciliation.value;
+      setMergeConflicts(reconciliation.conflicts);
       setPermissions(remote.permissions ?? {});
       setAccessRole(remote.accessRole ?? "");
       if (remote.accessRole === "viewer") {
         const readOnlyState = migrateSongLibraryState(remote.state);
+        setMergeConflicts([]);
         onApplyRef.current(readOnlyState);
+        baseLibraryRef.current = readOnlyState;
         revisionRef.current = remote.revision;
         lastRemoteSignature.current = stable(readOnlyState);
         setStatus(`Loaded ${readOnlyState.songs.length} shared songs with view-only access · revision ${remote.revision}.`);
@@ -136,12 +161,15 @@ export default function SongBuilderSync({ library, location, onApply, onMessage,
         catch (error) {
           const conflict = (error as Error & { conflict?: SyncConflict }).conflict;
           if (!conflict) throw error;
-          merged = mergeLibraryStates(merged, migrateSongLibraryState(conflict.state));
+          const retry = mergeCollaborativeSongLibraries(baseLibraryRef.current, merged, migrateSongLibraryState(conflict.state));
+          merged = retry.value;
+          setMergeConflicts((current) => appendConflicts(current, retry.conflicts));
           remote = await client.push(merged, conflict.revision);
         }
         merged = migrateSongLibraryState(remote.state);
       } else merged = migrateSongLibraryState(remote.state);
       onApplyRef.current(merged);
+      baseLibraryRef.current = migrateSongLibraryState(remote.state);
       revisionRef.current = remote.revision;
       lastRemoteSignature.current = stable(merged);
       const direction = stable(migrateSongLibraryState(library)) === stable(merged) ? "Synced" : "Merged and synced";
@@ -247,7 +275,10 @@ export default function SongBuilderSync({ library, location, onApply, onMessage,
     const unsubscribe = client.subscribe((envelope) => {
       if (envelope.revision < revisionRef.current || envelope.revision === revisionRef.current && envelope.accessRole === accessRole) return;
       const remote = migrateSongLibraryState(envelope.state);
-      const merged = envelope.accessRole === "viewer" ? remote : mergeLibraryStates(libraryRef.current, remote);
+      const reconciliation = envelope.accessRole === "viewer" ? { value: remote, conflicts: [] as SongBuilderMergeConflict[] } : mergeCollaborativeSongLibraries(baseLibraryRef.current, libraryRef.current, remote);
+      const merged = reconciliation.value;
+      if (reconciliation.conflicts.length) setMergeConflicts((current) => appendConflicts(current, reconciliation.conflicts));
+      baseLibraryRef.current = remote;
       revisionRef.current = envelope.revision;
       lastRemoteSignature.current = stable(merged);
       setPermissions(envelope.permissions ?? {});
@@ -292,12 +323,15 @@ export default function SongBuilderSync({ library, location, onApply, onMessage,
         catch (error) {
           const conflict = (error as Error & { conflict?: SyncConflict }).conflict;
           if (!conflict) throw error;
-          const merged = mergeLibraryStates(libraryRef.current, migrateSongLibraryState(conflict.state));
-          result = await client.push(merged, conflict.revision);
+          const remoteState = migrateSongLibraryState(conflict.state);
+          const reconciliation = mergeCollaborativeSongLibraries(baseLibraryRef.current, libraryRef.current, remoteState);
+          setMergeConflicts((current) => appendConflicts(current, reconciliation.conflicts));
+          result = await client.push(reconciliation.value, conflict.revision);
         }
         revisionRef.current = result.revision;
         const state = migrateSongLibraryState(result.state);
         lastRemoteSignature.current = stable(state);
+        baseLibraryRef.current = state;
         onApplyRef.current(state);
         setStatus(`Live update sent · revision ${result.revision} · ${new Date(result.updatedAt).toLocaleTimeString()}.`);
       } catch (error) {
@@ -325,6 +359,13 @@ export default function SongBuilderSync({ library, location, onApply, onMessage,
     onApplyRef.current({ ...current, backingTracks: [...current.backingTracks.filter((item) => item.id !== track.id), track] });
   }
 
+  function chooseConflict(conflict: SongBuilderMergeConflict, choice: "local" | "remote") {
+    const resolved = applySongBuilderConflictChoice(libraryRef.current, conflict, choice);
+    onApplyRef.current(resolved);
+    setMergeConflicts((current) => current.filter((item) => item.id !== conflict.id));
+    setStatus(`${choice === "local" ? "Kept your" : "Kept the synced"} value for ${describeSongBuilderConflict(conflict)}. The choice will sync automatically.`);
+  }
+
   return <details className="builder-sync-panel">
     <summary>Optional cloud sync{accessRole ? ` · ${accessRole} access` : ""}</summary>
     <p>Sync sends the Song Library to your configured server. The server authenticates account IDs with access tokens from its private environment configuration. This token stays in memory on this page and is not saved to browser storage.</p>
@@ -342,6 +383,7 @@ export default function SongBuilderSync({ library, location, onApply, onMessage,
     <div className="builder-inline-actions"><button className={`btn ${live ? "primary" : ""}`} type="button" disabled={busy} aria-pressed={live} onClick={() => live ? setLive(false) : void startLive()}>{live ? "Stop live collaboration" : "Start live collaboration"}</button><span className="song-builder-muted">Live mode shares this library with the configured sync server until you stop it or leave the page.</span></div>
     {live && transport ? <section className="builder-shared-transport" aria-label="Shared Song Builder transport"><div><strong>Rehearse this song together</strong><small>{sharedClock?.songId === transport.songId ? `${sharedClock.songTitle} · ${sharedClock.status} · ${Math.floor(sharedClockElapsed(sharedClock, clockNow, clockCalibrationRef.current) / 1000)} sec` : `${transport.songTitle} · ${transport.bpm} BPM · ${transport.meter}`} · local audio plays on each device</small></div><div className="builder-inline-actions"><button className="btn primary" type="button" disabled={busy || accessRole === "viewer"} onClick={startSharedTransport}>{sharedClock?.songId === transport.songId && sharedClock.status === "paused" ? "Resume together" : "Start together"}</button><button className="btn" type="button" disabled={sharedClock?.songId !== transport.songId || sharedClock.status !== "running" || accessRole === "viewer"} onClick={pauseSharedTransport}>Pause together</button><button className="btn" type="button" disabled={sharedClock?.songId !== transport.songId || sharedClock.status === "stopped" || accessRole === "viewer"} onClick={stopSharedTransport}>Stop together</button></div><small className="song-builder-muted">{clockCalibrationMs ? `Server clock uncertainty ±${clockCalibrationMs} ms.` : "Clock calibration is unavailable; participants use their local clock estimates."} Each collaborator renders the score locally, so audio device latency may differ.</small></section> : null}
     {live ? <div className="builder-sync-presence" aria-label="Active collaborators"><strong>Working here now · {activeMembers.length}</strong>{activeMembers.length ? <ul>{activeMembers.map((person) => <li key={person.sessionId}><span>{person.accountId}</span><small>{person.songTitle || "Song Builder"} · {person.sectionTitle || "arranging"}{person.measure ? ` · bar ${person.measure}` : ""}{person.trackName ? ` · ${person.trackName}` : ""}{person.beat ? ` · beat ${person.beat}` : ""}{person.selection ? ` · ${person.selection}` : ""}</small></li>)}</ul> : <span className="song-builder-muted">You are the only active collaborator right now.</span>}</div> : null}
+    {mergeConflicts.length ? <section className="builder-sync-conflicts" aria-label="Concurrent edit review"><strong>Review simultaneous edits · {mergeConflicts.length}</strong><p>Independent changes were combined. These fields changed in both copies; the synced value is active until you choose which value to keep.</p><ul>{mergeConflicts.slice(0, 30).map((conflict) => <li key={conflict.id}><span><strong>{describeSongBuilderConflict(conflict)}</strong><small>Your value: {JSON.stringify(conflict.localValue) ?? "removed"} · Synced value: {JSON.stringify(conflict.remoteValue) ?? "removed"}</small></span><div className="builder-inline-actions"><button className="btn" type="button" onClick={() => chooseConflict(conflict, "local")}>Keep mine</button><button className="btn" type="button" onClick={() => chooseConflict(conflict, "remote")}>Keep synced</button></div></li>)}</ul>{mergeConflicts.length > 30 ? <p>Showing the first 30 conflicts. Resolve these before the next sync to review the rest.</p> : null}</section> : null}
     <p className="song-builder-muted" role="status" aria-live="polite">{status}</p>
     <SongBuilderMediaSync url={url} libraryId={libraryId} accountId={accountId} accessToken={accessToken} accessRole={accessRole} songId={location.songId} backingTracks={library.backingTracks} onRestoreBacking={restoreBackingTrack} onMessage={onMessage} />
   </details>;

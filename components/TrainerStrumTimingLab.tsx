@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { analyzeTrainerStrumTiming, type TrainerStrumTimingResult } from "../lib/trainerStrumTiming";
+import { analyzeTrainerSwingFeel, analyzeTrainerTempoDrift, type TrainerSwingResult, type TrainerTempoDrift } from "../lib/trainerSoundChecks";
 import styles from "./TrainerGeographyDrills.module.css";
 
 type Setup = { bpm?: unknown };
 type CaptureState = "idle" | "permission" | "countIn" | "recording";
-const BEAT_COUNT = 8;
+type TimingMode = "steady" | "drift" | "swing";
 
 function boundedBpm(value: unknown) {
   const bpm = Number(value);
@@ -21,6 +22,10 @@ export default function TrainerStrumTimingLab({ setup, roundStatus }: { setup: o
   const [countInBeat, setCountInBeat] = useState(2);
   const [activeBeat, setActiveBeat] = useState(1);
   const [result, setResult] = useState<TrainerStrumTimingResult | null>(null);
+  const [timingMode, setTimingMode] = useState<TimingMode>("steady");
+  const [driftResult, setDriftResult] = useState<TrainerTempoDrift | null>(null);
+  const [swingResult, setSwingResult] = useState<TrainerSwingResult | null>(null);
+  const [swingTarget, setSwingTarget] = useState(2);
   const [message, setMessage] = useState("");
   const contextRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -58,6 +63,8 @@ export default function TrainerStrumTimingLab({ setup, roundStatus }: { setup: o
     if (status !== "idle" || (roundStatus !== "idle" && roundStatus !== "complete")) return;
     const attempt = ++captureAttemptRef.current;
     setResult(null);
+    setDriftResult(null);
+    setSwingResult(null);
     setMessage("");
     setStatus("permission");
     try {
@@ -77,8 +84,9 @@ export default function TrainerStrumTimingLab({ setup, roundStatus }: { setup: o
       sourceRef.current = source;
       const samples = new Uint8Array(analyser.fftSize);
       const beatSeconds = 60 / bpm;
+      const beatCount = timingMode === "drift" ? 16 : 8;
       const startsAt = context.currentTime + beatSeconds * 2;
-      const endsAt = startsAt + beatSeconds * (BEAT_COUNT + 0.5);
+      const endsAt = startsAt + beatSeconds * (beatCount + 0.5);
       const onsets: number[] = [];
       let noiseFloor = 0.008;
       let lastOnset = -Infinity;
@@ -105,16 +113,25 @@ export default function TrainerStrumTimingLab({ setup, roundStatus }: { setup: o
           noiseFloor = noiseFloor * 0.92 + rms * 0.08;
         } else if (now < endsAt) {
           if (!recordingShown) { recordingShown = true; setStatus("recording"); }
-          const beat = Math.min(BEAT_COUNT, Math.floor((now - startsAt) / beatSeconds) + 1);
+          const beat = Math.min(beatCount, Math.floor((now - startsAt) / beatSeconds) + 1);
           if (beat !== shownBeat) { shownBeat = beat; setActiveBeat(beat); }
           const threshold = Math.max(sensitivity, noiseFloor * 2.6);
           if (rms > threshold && now - lastOnset >= 0.13) {
             const onsetMs = (now - startsAt) * 1000;
-            if (onsetMs < beatSeconds * BEAT_COUNT * 1000) onsets.push(onsetMs);
+            if (onsetMs < beatSeconds * beatCount * 1000) onsets.push(onsetMs);
             lastOnset = now;
           } else if (rms < threshold * 0.8) noiseFloor = noiseFloor * 0.96 + rms * 0.04;
         } else {
-          setResult(analyzeTrainerStrumTiming(onsets, bpm, BEAT_COUNT));
+          if (timingMode === "swing") {
+            setSwingResult(analyzeTrainerSwingFeel(onsets, bpm, beatCount, swingTarget));
+            setResult(null);
+            setDriftResult(null);
+          } else {
+            const timing = analyzeTrainerStrumTiming(onsets, bpm, beatCount);
+            setResult(timing);
+            setDriftResult(timingMode === "drift" ? analyzeTrainerTempoDrift(timing.offsetsMs) : null);
+            setSwingResult(null);
+          }
           setMessage("Timing was analyzed on this device. No audio was recorded, saved, or uploaded.");
           stopCapture();
           return;
@@ -135,8 +152,10 @@ export default function TrainerStrumTimingLab({ setup, roundStatus }: { setup: o
 
   return <section className={styles.root} aria-labelledby="trainer-strum-timing-title">
     <h3 id="trainer-strum-timing-title">Strum-onset timing check</h3>
-    <p>Play eight steady strums after the visual count-in. The microphone measures attack timing only—not chord quality—and audio is processed locally without being recorded.</p>
+    <p>Choose a short pulse check, a longer rush/drag check, or a swing-feel check. The microphone measures attack timing only—not chord quality—and audio is processed locally without being recorded.</p>
     <div className={styles.actions}>
+      <label>Check <select value={timingMode} onChange={(event) => { setTimingMode(event.target.value as TimingMode); setResult(null); setDriftResult(null); setSwingResult(null); }} disabled={status !== "idle"}><option value="steady">Steady pulse · 8 beats</option><option value="drift">Tempo drift · 16 beats</option><option value="swing">Swing feel · 8 offbeats</option></select></label>
+      {timingMode === "swing" && <label>Target feel <select value={swingTarget} onChange={(event) => setSwingTarget(Number(event.target.value))} disabled={status !== "idle"}><option value={1}>Straight · 1:1</option><option value={2}>Medium swing · 2:1</option><option value={3}>Triplet swing · 3:1</option></select></label>}
       <label>Tempo <input type="number" min={40} max={180} step={1} value={bpm} onChange={(event) => setBpm(boundedBpm(event.target.value))} disabled={status !== "idle"} /> BPM</label>
       <label>Mic sensitivity <select value={sensitivity} onChange={(event) => setSensitivity(Number(event.target.value))} disabled={status !== "idle"}><option value={0.025}>High</option><option value={0.035}>Normal</option><option value={0.055}>Low</option></select></label>
       {status === "idle" ? <button className="btn primary" type="button" onClick={() => void start()} disabled={roundStatus !== "idle" && roundStatus !== "complete"}>Start local check</button> : <button className="btn" type="button" onClick={() => { stopCapture(); setMessage("Timing check cancelled. No audio was saved."); }}>Cancel</button>}
@@ -144,8 +163,9 @@ export default function TrainerStrumTimingLab({ setup, roundStatus }: { setup: o
     {roundStatus !== "idle" && roundStatus !== "complete" && <small>Finish or pause the Trainer round before starting this optional microphone check.</small>}
     {status === "permission" && <p role="status">Requesting microphone access…</p>}
     {status === "countIn" && <p role="status" aria-live="polite">Settle your hand · count-in {countInBeat}</p>}
-    {status === "recording" && <p role="status" aria-live="polite">Strum now · beat {activeBeat} of {BEAT_COUNT}</p>}
-    {result && <article className={styles.question} aria-live="polite"><strong>{result.consistencyScore === null ? "No timing score yet" : `${result.consistencyScore}/100 timing consistency`}</strong><span>{offsetText} · {result.detectedBeats}/{result.expectedBeats} beats detected</span><small>{result.missedBeats.length ? `No onset matched beats ${result.missedBeats.join(", ")}. ` : "Every beat had a detected onset. "}{result.extraOnsets ? `${result.extraOnsets} extra onset${result.extraOnsets === 1 ? "" : "s"} detected.` : "No extra onsets detected."} Room sound and microphone placement can affect this estimate.</small></article>}
+    {status === "recording" && <p role="status" aria-live="polite">{timingMode === "swing" ? "Play even down-up eighth notes · beat" : "Strum now · beat"} {activeBeat} of {timingMode === "drift" ? 16 : 8}</p>}
+    {result && <article className={styles.question} aria-live="polite"><strong>{result.consistencyScore === null ? "No timing score yet" : `${result.consistencyScore}/100 timing consistency`}</strong><span>{offsetText} · {result.detectedBeats}/{result.expectedBeats} beats detected</span><small>{result.missedBeats.length ? `No onset matched beats ${result.missedBeats.join(", ")}. ` : "Every beat had a detected onset. "}{result.extraOnsets ? `${result.extraOnsets} extra onset${result.extraOnsets === 1 ? "" : "s"} detected.` : "No extra onsets detected."} Room sound and microphone placement can affect this estimate.</small>{driftResult && <small>Tempo trend: <strong>{driftResult.direction}</strong> · {driftResult.driftMsPerBeat > 0 ? "+" : ""}{driftResult.driftMsPerBeat} ms/beat from first-half to second-half offsets. Use this as a rough trend, not a tempo measurement.</small>}</article>}
+    {swingResult && <article className={styles.question} aria-live="polite"><strong>{swingResult.measuredRatio === null ? "Not enough offbeats detected" : `Estimated swing ${swingResult.measuredRatio}:1`}</strong><span>{swingResult.detectedOffbeats}/{swingResult.expectedOffbeats} offbeats · target ${swingResult.targetRatio}:1</span><small>{swingResult.meanOffsetMs === null ? "" : `${swingResult.meanOffsetMs > 0 ? "Late" : swingResult.meanOffsetMs < 0 ? "Early" : "On target"} by ${Math.abs(swingResult.meanOffsetMs)} ms on average. `}The microphone estimates offbeat timing only; it does not judge musical style or chord quality.</small></article>}
     {message && <small role="status">{message}</small>}
   </section>;
 }

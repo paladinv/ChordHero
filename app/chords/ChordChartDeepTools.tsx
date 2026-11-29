@@ -31,6 +31,7 @@ import {
   type VoicingRegister,
   type VoicingStringMode,
 } from "../../lib/chordChartDeepTools";
+import { optimizeVoicingSequence } from "../../lib/chordChartVoiceLeading";
 
 type InstrumentProfile = "guitar" | SupportedInstrument;
 type VersionLike = {
@@ -61,6 +62,39 @@ function GeneratedVoicingView({ voicing, instrument, tuningLabel }: { voicing: G
   </article>;
 }
 
+function ChordTransitionAnimator({ from, to }: { from: ChordLibraryItem; to: ChordLibraryItem }) {
+  const [progress, setProgress] = useState(0);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => () => { if (timerRef.current !== null) window.clearInterval(timerRef.current); }, []);
+  const stop = () => { if (timerRef.current !== null) window.clearInterval(timerRef.current); timerRef.current = null; };
+  const play = () => {
+    stop(); setProgress(0);
+    let next = 0;
+    timerRef.current = window.setInterval(() => {
+      next = Math.min(100, next + 5);
+      setProgress(next);
+      if (next >= 100) stop();
+    }, 90);
+  };
+  const count = Math.min(from.chord.frets.length, to.chord.frets.length);
+  const positionLabel = (fret: number, finger?: number | null) => fret < 0 ? "muted" : fret === 0 ? "open" : "fret " + fret + (finger ? ", finger " + finger : "");
+  return <div className="chart-transition-animation">
+    <div className="chart-action-row"><button className="btn" type="button" onClick={play}>Play slow transition</button><button className="btn ghost" type="button" onClick={() => { stop(); setProgress(0); }}>Reset</button><label>Transition step<input aria-label="Chord transition progress" type="range" min={0} max={100} value={progress} onChange={(event) => { stop(); setProgress(Number(event.target.value)); }} /></label><span>{progress}%</span></div>
+    <div className="chart-transition-board" role="img" aria-label={from.chord.name + " to " + to.chord.name + " finger-position transition. The marker moves between fret positions."}>
+      {Array.from({ length: count }, (_, string) => {
+        const fromFret = from.chord.frets[string];
+        const toFret = to.chord.frets[string];
+        const fromX = fromFret < 0 ? 0 : Math.max(0, Math.min(24, fromFret)) / 24 * 100;
+        const toX = toFret < 0 ? 0 : Math.max(0, Math.min(24, toFret)) / 24 * 100;
+        const x = fromX + (toX - fromX) * progress / 100;
+        const label = progress < 50 ? positionLabel(fromFret, from.chord.fingers?.[string]) : positionLabel(toFret, to.chord.fingers?.[string]);
+        return <div className="chart-transition-string" key={string}><strong>{stringLabel(count, string)}</strong><div className="chart-transition-track"><i /><span className="chart-transition-marker" style={{ left: x + "%" }}>{label === "muted" ? "×" : label === "open" ? "0" : progress < 50 ? from.chord.fingers?.[string] ?? "•" : to.chord.fingers?.[string] ?? "•"}</span></div><small>{positionLabel(fromFret, from.chord.fingers?.[string])}{fromFret === toFret ? " · hold" : " → " + positionLabel(toFret, to.chord.fingers?.[string])}</small></div>;
+      })}
+    </div>
+    <p className="muted">Fret positions are interpolated as a visual aid, not a biomechanical fingering simulation. Use the per-string labels to check holds, shifts, opens, and mutes.</p>
+  </div>;
+}
+
 export default function ChordChartDeepTools({ selectedEntries, library, instrument, tuningNotes, capo, bpm, progressionEntries, savedCharts, comparedSavedCharts, audioSettings, onAudioSettingsChange, spellingKey, spellingPreference }: {
   selectedEntries: ChordLibraryItem[];
   library: ChordLibraryItem[];
@@ -81,6 +115,7 @@ export default function ChordChartDeepTools({ selectedEntries, library, instrume
   const [neckVisible, setNeckVisible] = useState(false);
   const [generated, setGenerated] = useState<GeneratedVoicing[] | null>(null);
   const [instrumentPlan, setInstrumentPlan] = useState<Array<{ chord: string; instrument: SupportedInstrument; voicing: GeneratedVoicing | null }> | null>(null);
+  const [optimizedPath, setOptimizedPath] = useState<Array<{ entry: ChordLibraryItem; voicing: GeneratedVoicing; transitionCost: number }> | null>(null);
   const [generatorTuningText, setGeneratorTuningText] = useState(() => tuningNotes.join(" "));
   const [generatorGlobalCapo, setGeneratorGlobalCapo] = useState(capo);
   const [generatorCapoText, setGeneratorCapoText] = useState("");
@@ -120,7 +155,12 @@ export default function ChordChartDeepTools({ selectedEntries, library, instrume
   const coverage = useMemo(() => active ? analyzeVoicingCoverage(active.chord.frets, tuningNotes, active.root, active.quality, capo) : null, [active, tuningNotes, capo]);
   const identityMap = useMemo(() => active ? mapIdentityVoicings(library, active) : [], [library, active]);
   const neck = useMemo(() => neckVisible && active ? neckChordTones(active.root, active.quality, tuningNotes, 12, capo) : [], [neckVisible, active, tuningNotes, capo]);
-  const comparisonEntry = selectedEntries.find((entry) => entry.id === compareShapeId && entry.id !== active.id) ?? null;
+  const transitionCandidates = useMemo(() => {
+    const ids = new Set<string>(selectedEntries.filter((entry) => entry.id !== active?.id).map((entry) => entry.id));
+    identityMap.forEach((entry) => ids.add(entry.id));
+    return Array.from(ids).flatMap((id) => { const entry = library.find((candidate) => candidate.id === id); return entry ? [entry] : []; }).slice(0, 40);
+  }, [active, selectedEntries, identityMap, library]);
+  const comparisonEntry = [...selectedEntries, ...transitionCandidates].find((entry) => entry.id === compareShapeId && entry.id !== active?.id) ?? null;
   const activeContacts = useMemo(() => neckVisible && active ? mapShapeContacts(active.chord.frets, tuningNotes, active.root, capo, 12) : [], [neckVisible, active, tuningNotes, capo]);
   const comparisonContacts = useMemo(() => neckVisible && comparisonEntry ? mapShapeContacts(comparisonEntry.chord.frets, tuningNotes, comparisonEntry.root, capo, 12) : [], [neckVisible, comparisonEntry, tuningNotes, capo]);
   const family = useMemo(() => active && familyVisible ? chordFamilyDifferential(active.root, CHORD_FAMILY_QUALITIES, familyBaseline) : [], [active, familyVisible, familyBaseline]);
@@ -269,6 +309,18 @@ export default function ChordChartDeepTools({ selectedEntries, library, instrume
       return { chord: entry.chord.name, instrument: targetInstrument, voicing };
     })));
   };
+  const generateOptimizedPath = () => {
+    const source = (progressionEntries.length ? progressionEntries : selectedEntries).slice(0, 8);
+    const candidates = source.map((entry) => generateInstrumentVoicings(entry.root, entry.quality, instrument, 4, {
+      tuningNotes, globalCapo: capo, maxFretPosition: 12, maxFretSpan: 4, maxSearchLeaves: 1_800,
+    }));
+    const result = optimizeVoicingSequence(candidates.map((set) => set.map((voicing) => ({ frets: voicing.frets, effort: voicing.effort }))));
+    setOptimizedPath(result ? result.candidateIndexes.flatMap((candidateIndex, chordIndex) => {
+      const voicing = candidates[chordIndex]?.[candidateIndex];
+      const entry = source[chordIndex];
+      return voicing && entry ? [{ entry, voicing, transitionCost: result.transitionCosts[chordIndex] ?? 0 }] : [];
+    }) : []);
+  };
   const openVoicingCard = (id: string, name: string) => {
     const target = document.getElementById(`chart-card-${id}`);
     if (!target) { setNavigationStatus(`${name} is not currently rendered. Clear filters or expand that chord identity in Browse, then try again.`); return; }
@@ -283,8 +335,10 @@ export default function ChordChartDeepTools({ selectedEntries, library, instrume
     <div className="chart-control-heading"><div><h2>Map, hear, and compare the actual voicing</h2><p className="muted">All searches are local, capped, and run only after you open a view or request shapes.</p></div><label>Chord<select value={active.id} onChange={(event) => { setActiveId(event.target.value); setGenerated(null); }}>{selectedEntries.map((entry) => <option key={entry.id} value={entry.id}>{entry.chord.name} · {entry.position}</option>)}</select></label></div>
 
     <div className="chart-deep-grid">
+      <article className="chart-transition-coach"><h3>Animated finger path</h3><p className="muted">Scrub or play the move between the active voicing and a selected next shape. The marker shows approximate fret travel and finger labels.</p><label>Destination shape<select aria-label="Destination chord shape for transition animation" value={comparisonEntry?.id ?? ""} onChange={(event) => setCompareShapeId(event.target.value)}><option value="">Choose a destination…</option>{transitionCandidates.map((entry) => <option key={entry.id} value={entry.id}>{spellChordName(entry.chord.name, spellingKey, spellingPreference)} · {entry.position}</option>)}</select></label>{comparisonEntry ? <ChordTransitionAnimator from={active} to={comparisonEntry} /> : <p className="muted">Select a destination shape, such as the next chord in the chart.</p>}</article>
       <article><h3>Melody and comfort constraints</h3><p className="muted">Narrow voicing search to the top melody pitch and avoid shapes that likely require a barre. Barre detection is a visible heuristic, not a fingering verdict.</p><label>Desired top note<select aria-label="Voicing generator top melody note" value={generatorTopNote} onChange={(event) => { setGeneratorTopNote(event.target.value); setGenerated(null); }}><option value="">Any melody note</option>{NOTE_NAMES.map((note) => <option key={note}>{note}</option>)}</select></label><label className="chart-checkbox"><input type="checkbox" checked={avoidLikelyBarre} onChange={(event) => { setAvoidLikelyBarre(event.target.checked); setGenerated(null); }} />Exclude likely barre shapes</label><button className="btn" type="button" onClick={generate}>Apply constraints and generate</button></article>
       <article><h3>Cross-instrument arrangement preview</h3><p className="muted">Generate one bounded local voicing per chord for guitar, ukulele, baritone guitar, and seven-string. This previews alternatives; it does not overwrite the chart or claim an instrument part was recorded.</p><button className="btn" type="button" onClick={generateInstrumentPlan} disabled={!progressionEntries.length && !selectedEntries.length}>Build instrument comparison</button>{instrumentPlan ? <div className="chart-cross-instrument-plan" aria-live="polite">{instrumentPlan.map((item, index) => <div key={`${item.chord}-${item.instrument}-${index}`}><strong>{item.chord} · {INSTRUMENT_TUNINGS[item.instrument].label}</strong>{item.voicing ? <GeneratedVoicingView voicing={item.voicing} instrument={item.instrument} /> : <p className="muted">No complete voicing found inside the conservative fret/span limits.</p>}</div>)}</div> : null}</article>
+      <article><h3>Progression-wide voicing path</h3><p className="muted">Searches up to 8 chord positions and 4 shapes per position after an explicit request, then ranks a complete path by estimated fret movement, held notes, and shape effort. This is a practice suggestion, not guaranteed fingering.</p><button className="btn" type="button" onClick={generateOptimizedPath} disabled={!progressionEntries.length && !selectedEntries.length}>Find an easier shape sequence</button>{optimizedPath ? optimizedPath.length ? <ol className="chart-optimized-path" aria-live="polite">{optimizedPath.map((item, index) => <li key={`${item.entry.id}-${index}`}><strong>{index + 1}. {spellChordName(item.entry.chord.name, spellingKey, spellingPreference)} · transition estimate {Math.round(item.transitionCost)}</strong><GeneratedVoicingView voicing={item.voicing} instrument={instrument} /></li>)}</ol> : <p className="chart-health-warn" role="status">No complete voicing path was found inside the bounded search; try a wider fret/span range for an individual chord.</p> : null}</article>
       <article><h3>Chord formula composer</h3><p className="muted">Explore a custom pitch formula without implying that a playable guitar shape exists. Reusable formulas stay in a separate device-local shelf and are not inserted into chart exports.</p><div className="chart-settings-grid"><label>Root note<input aria-label="Formula root note" maxLength={3} value={formulaRoot} onChange={(event) => setFormulaRoot(event.target.value)} /></label><label>Interval tokens<input aria-label="Formula interval tokens" maxLength={48} value={formulaTokens} onChange={(event) => setFormulaTokens(event.target.value)} /></label><label>Formula name<input aria-label="Formula name" maxLength={60} value={formulaNameDraft} onChange={(event) => setFormulaNameDraft(event.target.value)} placeholder="e.g. altered dominant" /></label></div><p className="chart-evidence" role="status" aria-live="polite">{formula.valid ? `${formula.tokens.join(" · ")} → ${formula.notes.join(" · ")}` : formula.errors.join(" ")}</p><button className="btn" type="button" disabled={!formula.valid} onClick={() => { const name = formulaNameDraft.trim() || `${formulaRoot} ${formulaTokens}`; setSavedFormulas((current) => upsertCustomChordFormula(current, { id: `formula-${Date.now()}`, name, root: formulaRoot, tokens: formulaTokens })); setFormulaNameDraft(""); }}>Save reusable formula</button>{savedFormulas.length ? <ul className="chart-health-list" aria-label="Saved custom chord formulas">{savedFormulas.map((item) => <li key={item.id}><strong>{item.name}</strong><span>{item.root} · {item.tokens}</span><div className="chart-action-row"><button className="btn ghost" type="button" onClick={() => { setFormulaRoot(item.root); setFormulaTokens(item.tokens); setFormulaNameDraft(item.name); }}>Load</button><button className="btn ghost" type="button" onClick={() => setSavedFormulas((current) => removeCustomChordFormula(current, item.id))}>Remove</button></div></li>)}</ul> : null}</article>
       <article><h3>Synthetic pluck timbre</h3><label>Playback timbre<select aria-label="Synthetic playback timbre" value={audioSettings.tone} onChange={(event) => onAudioSettingsChange({ ...audioSettings, tone: event.target.value as AudioPreviewSettings["tone"] })}><option value="triangle">Triangle synthetic</option><option value="sine">Sine synthetic</option><option value="sawtooth">Bright saw synthetic</option><option value="pluck">Procedural synthetic pluck</option></select></label><p className="muted">Procedural pluck uses a short filtered triangle oscillator and bounded envelope; it is not sampled guitar audio. Playback remains explicit and capped.</p></article>
       <article><h3>Local questionable-entry queue</h3><p className="muted">Stored on this device with entry and library-version context. Nothing is sent automatically.</p><label>Correction or review note<textarea aria-label="Local chord review correction note" maxLength={500} value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder="What should be checked or corrected?" /></label><button className="btn" type="button" disabled={!reviewNote.trim()} onClick={() => { setReviewQueue((current) => updateLocalReviewQueue(current, { entryId: active.id, source: "Bundled chord library", libraryVersion: "current", note: reviewNote.trim(), updatedAt: new Date().toISOString() })); setReviewNote(""); }}>Save local review note</button><button className="btn ghost" type="button" disabled={!reviewQueue.length} onClick={() => void copyReviewQueue()}>Copy/export queue</button><p role="status" aria-live="polite">{reviewCopyStatus}</p>{reviewQueue.length ? <ul>{reviewQueue.slice(-8).map((item) => <li key={item.entryId}><strong>{item.entryId}</strong> · {item.source} · library {item.libraryVersion}<p>{item.note}</p></li>)}</ul> : <p>No flagged entries are queued.</p>}</article>

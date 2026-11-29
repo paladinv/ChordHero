@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RIGHT_HAND_EXERCISES, type RightHandExercise } from "../lib/rightHandExercises";
 import { describeRightHandStep, type ExerciseProgress } from "../lib/rightHandPracticeRuntime";
 import type { RecordingAnalysis } from "../lib/songRecordingAnalysis";
-import { rightHandStringMidiHit } from "../lib/rightHandStringMidi";
+import { rightHandStringMidiHit, summarizeRightHandStringMidiHits } from "../lib/rightHandStringMidi";
 import RightHandQuickStart from "./RightHandQuickStart";
 
 export type CoachingFocus = "rhythm" | "strings" | "muting";
@@ -108,6 +108,9 @@ export default function RightHandCoachingStudio(props: Props) {
   const [observed, setObserved] = useState<RecordingAnalysis | null>(null);
   const [stringChannels, setStringChannels] = useState<Record<number, number>>({});
   const [midiStringHits, setMidiStringHits] = useState<Array<{ channel: number; note: number; string: number | null; matchesTarget: boolean | null }>>([]);
+  const [mappingString, setMappingString] = useState(6);
+  const [midiCalibrationString, setMidiCalibrationString] = useState<number | null>(null);
+  const [midiCalibrationMessage, setMidiCalibrationMessage] = useState("");
   const [rehearsal, setRehearsal] = useState<{ ids: string[]; index: number } | null>(null);
   const [restRemaining, setRestRemaining] = useState(0);
   const [restSeconds, setRestSeconds] = useState(10);
@@ -130,8 +133,10 @@ export default function RightHandCoachingStudio(props: Props) {
   const routes = useMemo(() => alternateRoutes(props.exercise, current?.strings ?? []), [current?.strings, props.exercise]);
   const route = routes[Math.min(routeIndex, routes.length - 1)] ?? [];
   const possibleObserved = likelyStrings(observed, route);
+  const midiSummary = summarizeRightHandStringMidiHits(midiStringHits);
   const midiTargetRef = useRef({ strings: current?.strings ?? [], running: props.status === "running" });
   const stringChannelsRef = useRef(stringChannels);
+  const midiCalibrationStringRef = useRef<number | null>(null);
   midiTargetRef.current = { strings: current?.strings ?? [], running: props.status === "running" };
   stringChannelsRef.current = stringChannels;
   const exerciseProgress = props.progress[props.exercise.id];
@@ -162,9 +167,24 @@ export default function RightHandCoachingStudio(props: Props) {
     const receiveMidiNote = (event: Event) => {
       const detail = (event as CustomEvent<{ channel?: number; note?: number }>).detail;
       if (!Number.isInteger(detail?.channel) || !Number.isInteger(detail?.note)) return;
+      const channel = detail.channel!;
+      const note = detail.note!;
+      const calibrationString = midiCalibrationStringRef.current;
+      if (calibrationString !== null) {
+        const next = { ...stringChannelsRef.current };
+        Object.entries(next).forEach(([otherString, assigned]) => { if (assigned === channel) delete next[Number(otherString)]; });
+        next[calibrationString] = channel;
+        stringChannelsRef.current = next;
+        setStringChannels(next);
+        try { localStorage.setItem(STRING_MIDI_CHANNELS_KEY, JSON.stringify(next)); } catch { /* Optional local MIDI mapping. */ }
+        midiCalibrationStringRef.current = null;
+        setMidiCalibrationString(null);
+        setMidiCalibrationMessage(`String ${calibrationString} detected on MIDI channel ${channel}. Repeat for other strings; this profile is local to this device.`);
+        return;
+      }
       const target = midiTargetRef.current;
-      const hit = rightHandStringMidiHit(detail.channel!, detail.note!, stringChannelsRef.current, target.strings, target.running);
-      if (hit) setMidiStringHits((previous) => [hit, ...previous].slice(0, 8));
+      const hit = rightHandStringMidiHit(channel, note, stringChannelsRef.current, target.strings, target.running);
+      if (hit) setMidiStringHits((previous) => [hit, ...previous].slice(0, 64));
     };
     window.addEventListener("chord-hero:right-hand-midi-note", receiveMidiNote);
     return () => window.removeEventListener("chord-hero:right-hand-midi-note", receiveMidiNote);
@@ -225,8 +245,10 @@ export default function RightHandCoachingStudio(props: Props) {
   }, [startWith]);
 
   useEffect(() => {
+    const started = props.status === "running" && previousStatusRef.current !== "running";
     const completed = props.status === "complete" && previousStatusRef.current !== "complete";
     previousStatusRef.current = props.status;
+    if (started) setMidiStringHits([]);
     if (completed && rehearsal) {
       const next = RIGHT_HAND_EXERCISES.find((item) => item.id === rehearsal.ids[rehearsal.index + 1]);
       if (next) setRestRemaining(restSeconds); else setRehearsal(null);
@@ -324,7 +346,14 @@ export default function RightHandCoachingStudio(props: Props) {
     <details hidden={props.section !== "learn"}><summary>Alternate string routes & hit feedback</summary><div className="three-d-coach-intro"><div><strong>{props.exercise.technique === "fingerpicking" ? "Finger assignment at the soundhole" : props.exercise.technique === "plectrum" ? "Pick path across the strings" : "Strum path across the strings"}</strong><p>Choose an alternate route here. The primary player&apos;s clearly labelled 3D right-hand display follows the selected exercise step.</p></div></div>
       <div className="route-picker" aria-label="Alternate string routes">{routes.map((strings, index) => <button type="button" key={strings.join("-")} className={routeIndex === index ? "active" : ""} aria-pressed={routeIndex === index} onClick={() => setRouteIndex(index)}>Route {index + 1}: {strings.join("–")}</button>)}</div>
       <div className="string-hit-feedback"><div><span className="label">Target strings</span><div className="string-lanes">{[1, 2, 3, 4, 5, 6].map((string) => <i key={string} className={current?.strings.includes(string) ? "target" : ""}><b>{string}</b></i>)}</div></div><div><span className="label">Possible route from latest mic pitch</span><div className="string-lanes">{[1, 2, 3, 4, 5, 6].map((string) => <i key={string} className={possibleObserved.includes(string) ? "observed" : ""}><b>{string}</b></i>)}</div></div><p>{observed?.detectedPitch ? `Estimated possible string route from ${observed.detectedPitch.note} pitch evidence (${Math.min(60, observed.detectedPitch.confidence)}% display confidence). Fretted notes are ambiguous across strings.` : "No pitch evidence yet. A microphone onset cannot identify an individual string."}</p>
-      <details className="string-midi-feedback"><summary>Optional per-string MIDI feedback · compatible hardware</summary><p>For guitar-to-MIDI devices that send each string on a distinct MIDI channel, assign the device&apos;s channels here. If every string shares one channel, the app cannot distinguish the strings. MIDI note/channel events are used only in this open local view.</p><div className="advanced-practice-grid">{[1, 2, 3, 4, 5, 6].map((string) => <label key={string}>String {string} channel<select aria-label={`MIDI channel for string ${string}`} value={stringChannels[string] ?? 0} onChange={(event) => setStringChannel(string, Number(event.target.value))}><option value={0}>Unmapped</option>{Array.from({ length: 16 }, (_, index) => <option key={index + 1} value={index + 1}>Channel {index + 1}</option>)}</select></label>)}</div>{midiStringHits.length ? <ol aria-label="Recent per-string MIDI events">{midiStringHits.map((hit, index) => <li key={`${hit.channel}-${hit.note}-${index}`}>{hit.string ? `String ${hit.string}` : `Unmapped channel ${hit.channel}`} · MIDI note {hit.note}{hit.matchesTarget === null ? " · not compared outside an active round" : hit.matchesTarget ? " · matches active target" : " · differs from active target"}</li>)}</ol> : <p>No MIDI notes received. Enable MIDI in Advanced controls and play a short phrase.</p>}<small>Channel-to-string mapping is supplied by you. This feedback does not infer strings from microphone audio and is only meaningful for devices that preserve per-string channels.</small></details></div>
+      <details className="string-midi-feedback"><summary>Optional per-string MIDI feedback · compatible hardware</summary>
+        <p>For guitar-to-MIDI devices that send each string on a distinct MIDI channel, channels can be learned one string at a time. If every string shares one channel, the app cannot distinguish the strings. MIDI note/channel events are used only in this open local view.</p>
+        <div className="advanced-practice-grid">{[1, 2, 3, 4, 5, 6].map((string) => <label key={string}>String {string} channel<select aria-label={`MIDI channel for string ${string}`} value={stringChannels[string] ?? 0} onChange={(event) => setStringChannel(string, Number(event.target.value))}><option value={0}>Unmapped</option>{Array.from({ length: 16 }, (_, index) => <option key={index + 1} value={index + 1}>Channel {index + 1}</option>)}</select></label>)}</div>
+        <div className="midi-string-calibration"><label>String to identify<select value={mappingString} onChange={(event) => setMappingString(Number(event.target.value))}>{[1, 2, 3, 4, 5, 6].map((string) => <option key={string} value={string}>String {string}</option>)}</select></label><button type="button" onClick={() => { const next = midiCalibrationString === null ? mappingString : null; midiCalibrationStringRef.current = next; setMidiCalibrationString(next); setMidiCalibrationMessage(next === null ? "Channel learning cancelled." : `Pluck string ${next} once on the MIDI guitar.`); }}>{midiCalibrationString === null ? "Learn channel from one pluck" : `Waiting for string ${midiCalibrationString}… · Cancel`}</button>{midiCalibrationMessage ? <small role="status">{midiCalibrationMessage}</small> : null}</div>
+        {midiSummary.usable ? <p role="status">Mapped events in the current round (up to the latest 64): {midiSummary.matched} matched · {midiSummary.unexpected} off-target{midiSummary.accuracyPercent === null ? "" : ` · ${midiSummary.accuracyPercent}% of observed mapped events hit the target`}. This excludes missed strokes and is not a full accuracy score.</p> : null}
+        {midiStringHits.length ? <ol aria-label="Recent per-string MIDI events">{midiStringHits.slice(0, 8).map((hit, index) => <li key={`${hit.channel}-${hit.note}-${index}`}>{hit.string ? `String ${hit.string}` : `Unmapped channel ${hit.channel}`} · MIDI note {hit.note}{hit.matchesTarget === null ? " · not compared outside an active round" : hit.matchesTarget ? " · matches active target" : " · differs from active target"}</li>)}</ol> : <p>No MIDI notes received. Enable MIDI in Advanced controls and play a short phrase.</p>}
+        {midiSummary.unmapped ? <small>{midiSummary.unmapped} unmapped MIDI event{midiSummary.unmapped === 1 ? "" : "s"} excluded from the estimate.</small> : null}<small>Mapped-event hit rate covers only observed, mapped strokes during this page session. It cannot count missed notes or replace the microphone/human review.</small>
+      </details></div>
     </details>
 
     <details open hidden={props.section !== "practise"}><summary>Dynamics, one-problem coaching & ghost strokes</summary><div className="coaching-constraint-grid">

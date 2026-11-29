@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { ChangeEvent, RefObject } from "react";
 import type { Chord } from "./ChordDiagram";
+import type { TrainerVoicingTrialContext, TrainerVoicingTrialRound } from "../lib/trainerVoicingTrial";
 import dynamic from "next/dynamic";
 import LocalizedCopy from "./LocalizedCopy";
 import DeferredDetails from "./DeferredDetails";
@@ -12,9 +13,10 @@ const LazyGeographyDrills = dynamic(() => import("./TrainerGeographyDrills"), { 
 const LazyStrumTimingLab = dynamic(() => import("./TrainerStrumTimingLab"), { ssr: false });
 const LazyTriadNavigator = dynamic(() => import("./TrainerTriadNavigator"), { ssr: false });
 const LazyTuningVoicingCatalog = dynamic(() => import("./TrainerTuningVoicingCatalog"), { ssr: false });
+const LazySoundQualityLab = dynamic(() => import("./TrainerSoundQualityLab"), { ssr: false });
 const LazyChallengeShare = dynamic(() => import("./TrainerChallengeSharePanel"), { ssr: false });
 
-type Take = { id: string; kind: "audio" | "video"; url: string; durationSeconds: number; bytes: number };
+type Take = { id: string; kind: "audio" | "video"; url: string; blob: Blob; durationSeconds: number; bytes: number };
 type Pattern = "late" | "muted" | "barreFatigue" | "tension";
 type ReadinessKey = "chords" | "transitions" | "rhythm" | "runThrough";
 type Round = { ratings: { clean: number }; ratedCoverage?: number; sequence: string[]; pace: number | "manual" };
@@ -27,7 +29,7 @@ type Props = {
     discomfort: "none" | "mild" | "moderate" | "strong"; discomfortGuidance: string; settingsLocked: boolean;
     coachNotes: string; shareCode: string; shareOmittedCount: number; tuningLabel: string; shareMessage: string;
     skillTree: Array<{ label: string; ready: boolean }>; weakTransitionCount: number;
-    comparison: SessionComparison; sessionTension: string; status: string; sessionSaved: boolean; songId: string; songTitle: string; setup: object; catalogRoute: Chord[]; adaptivePreference: "comfort" | "challenge";
+    comparison: SessionComparison; sessionTension: string; status: string; sessionSaved: boolean; songId: string; songTitle: string; setup: object; catalogRoute: Chord[]; adaptivePreference: "comfort" | "challenge"; completedRounds: TrainerVoicingTrialRound[]; bpm: number; trialContext: TrainerVoicingTrialContext;
   };
   actions: {
     setCaptureKind: (kind: "audio" | "video") => void; startCapture: () => void; stopCapture: () => void; clearTakes: () => void;
@@ -38,6 +40,7 @@ type Props = {
     setCoachNotes: (value: string) => void; exportTeacherChallenge: () => void; prepareShareCode: () => void; importShareCode: (code: string) => boolean;
     downloadOfflinePack: () => void; importOfflinePack: (file?: File) => void; saveSessionComparison: () => void; setSessionTension: (value: string) => void;
     offlinePackFileRef: RefObject<HTMLInputElement>; setAdaptivePreference: (value: "comfort" | "challenge") => void; applySetup: (value: object) => boolean;
+    startVoicingTrial: (route: Chord[], label: string) => void;
   };
 };
 
@@ -60,9 +63,10 @@ export default function TrainerCompanionPanel({ state: s, actions: a }: Props) {
       <article><span className="label">Session comparison</span>{s.comparison.first && s.comparison.last ? <div className="trainer-session-compare"><span><small>First comparable</small><strong>{s.comparison.first.ratings.clean}/{rate(s.comparison.first)} clean</strong></span><span><small>Latest comparable</small><strong>{s.comparison.last.ratings.clean}/{rate(s.comparison.last)} clean</strong></span><span><small>Planned pace</small><strong>{s.comparison.last.pace === "manual" ? "Manual" : `${s.comparison.last.pace}s`}</strong></span><p>These rounds match route shapes and practice conditions (pace, tuning, capo, challenge, diagram, preview, assistance, and rhythm). Effort is self-report, not performance evidence.</p></div> : <p>No comparable pair yet. Complete two rounds with at least 80% rated coverage and the same exact route and practice conditions: pace, tuning, capo, challenge, diagram, preview, assistance, and rhythm.</p>}{s.comparison.excluded > 0 && <small>{s.comparison.excluded} other rounds not selected; only the earliest and latest genuinely comparable rounds are shown.</small>}<label>Today&apos;s tension note<input maxLength={120} value={s.sessionTension} onChange={(event) => a.setSessionTension(event.target.value)} placeholder="Relaxed after the second transition" /></label><button className="btn" type="button" onClick={a.saveSessionComparison} disabled={s.status !== "complete" || s.sessionSaved}>{s.sessionSaved ? "Session saved" : "Save completed session"}</button></article>
     </div>
     <DeferredDetails className="trainer-advanced-tools" summary={<>My shapes &amp; setup <span>Local ChordLab practice, route estimate, song snapshots, adaptive preference</span></>}><LazyLocalPractice songId={s.songId} songTitle={s.songTitle} setup={s.setup} settingsLocked={s.settingsLocked} preference={s.adaptivePreference} onApply={a.applySetup} onPreference={a.setAdaptivePreference} catalogRoute={s.catalogRoute} /></DeferredDetails>
-    <DeferredDetails className="trainer-advanced-tools" summary={<>Transition lab <span>Effort estimates, voicing fit, landing holds, grooves, and ear practice</span></>}><LazyFurtherPractice route={s.catalogRoute} setup={s.setup} /></DeferredDetails>
+    <DeferredDetails className="trainer-advanced-tools" summary={<>Transition lab <span>Effort estimates, physical-voicing A/B, landing holds, grooves, and ear practice</span></>}><LazyFurtherPractice route={s.catalogRoute} setup={s.setup} rounds={s.completedRounds} trialContext={s.trialContext} onStartVoicingTrial={a.startVoicingTrial} /></DeferredDetails>
     <DeferredDetails className="trainer-advanced-tools" summary={<>Fretboard &amp; interval lab <span>Note locations, melodic interval recognition, and same-string maps</span></>}><LazyGeographyDrills route={s.catalogRoute} setup={s.setup} /></DeferredDetails>
     <DeferredDetails className="trainer-advanced-tools" summary={<>Strum timing check <span>Optional local microphone onset analysis</span></>}><LazyStrumTimingLab setup={s.setup} roundStatus={s.status} /></DeferredDetails>
+    <DeferredDetails className="trainer-advanced-tools" summary={<>Acoustic quality checks <span>Sequential string balance and clean damping · optional mic</span></>}><LazySoundQualityLab roundStatus={s.status} /></DeferredDetails>
     <DeferredDetails className="trainer-advanced-tools" summary={<>Triad &amp; neck-position lab <span>Movable inversions across five fretboard regions</span></>}><LazyTriadNavigator setup={s.setup} /></DeferredDetails>
     <DeferredDetails className="trainer-advanced-tools" summary={<>Tuning-specific voicing catalog <span>Compare calculated shape pitch against alternate tunings</span></>}><LazyTuningVoicingCatalog route={s.catalogRoute} setup={s.setup} /></DeferredDetails>
   </section>;

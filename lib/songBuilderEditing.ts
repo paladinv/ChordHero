@@ -1,5 +1,6 @@
 import type { SongComposition, SongCompositionEvent, SongCompositionMeasure, SongCompositionSection, SongCompositionTrack } from "./songLibrary";
 import { addCompositionTrack, chordIntervals, createSongComposition, eventMidiPitches, measureCount, measureQuarterBeats } from "./songBuilder";
+import { songTrackMidiChannel } from "./songBuilderMidi";
 
 const uid = () => crypto.randomUUID();
 export const TECHNIQUES = ["hammer-on", "pull-off", "slide", "bend", "vibrato", "palm-mute", "strum-up", "strum-down"] as const;
@@ -11,7 +12,7 @@ export function resolveSection(composition: SongComposition, section: SongCompos
   if (!source) return section;
   const mixByTrack = { ...(source.mixByTrack ?? {}) };
   Object.entries(section.mixByTrack ?? {}).forEach(([trackId, mix]) => { mixByTrack[trackId] = { ...mixByTrack[trackId], ...mix }; });
-  return { ...source, id: section.id, title: section.title, repeats: section.repeats, linkedTo: source.id, pageBreak: section.pageBreak, mixByTrack: Object.keys(mixByTrack).length ? mixByTrack : undefined, reviewThreads: section.reviewThreads ?? source.reviewThreads };
+  return { ...source, id: section.id, title: section.title, repeats: section.repeats, key: section.key ?? source.key, linkedTo: source.id, pageBreak: section.pageBreak, mixByTrack: Object.keys(mixByTrack).length ? mixByTrack : undefined, reviewThreads: section.reviewThreads ?? source.reviewThreads };
 }
 
 export function syncLinkedSections(composition: SongComposition): SongComposition {
@@ -151,6 +152,25 @@ export function transposeComposition(composition: SongComposition, semitones: nu
   return { ...composition, key, sections };
 }
 
+/** Transpose one section into a new key, detaching linked repeats so the original stays intact. */
+export function transposeSectionToKey(composition: SongComposition, sectionId: string, targetKey: string): SongComposition {
+  const section = composition.sections.find((item) => item.id === sectionId);
+  if (!section) return composition;
+  const source = resolveSection(composition, section);
+  const keyPitch = (key: string) => {
+    const root = key.match(/^([A-G](?:#|b)?)/)?.[1];
+    if (!root) return undefined;
+    return ({ C: 0, "B#": 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, Fb: 4, "E#": 5, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11, Cb: 11 } as Record<string, number>)[root];
+  };
+  const from = keyPitch(section.key ?? composition.key);
+  const to = keyPitch(targetKey);
+  if (from === undefined || to === undefined) return composition;
+  const shifted = transposeComposition({ ...composition, key: section.key ?? composition.key, sections: [{ ...source, linkedTo: undefined }] }, (to - from + 12) % 12 > 6 ? (to - from + 12) % 12 - 12 : (to - from + 12) % 12).sections[0];
+  if (!shifted) return composition;
+  const nextSection = { ...shifted, id: section.id, title: section.title, repeats: section.repeats, key: targetKey, linkedTo: undefined, pageBreak: section.pageBreak };
+  return { ...composition, sections: composition.sections.map((item) => item.id === sectionId ? nextSection : item) };
+}
+
 export type HarmonicClash = { sectionId: string; sectionTitle: string; trackId: string; measureIndex: number; eventId: string; chord: string; pitch: number; suggestedPitch: number };
 
 /** Find strong-beat melody notes a semitone or tone away from an active chord tone. */
@@ -264,11 +284,47 @@ export function alignSectionLyrics(composition: SongComposition, sectionId: stri
 export type CompositionIssue = { sectionId: string; trackId: string; measureIndex: number; message: string };
 export function checkComposition(composition: SongComposition): CompositionIssue[] {
   const issues: CompositionIssue[] = [];
-  const keyRoot = CHORD_ROOTS[composition.key.replace(/m$/, "")];
-  const minorKey = /m$/.test(composition.key);
-  const keyScale = keyRoot === undefined ? [] : (minorKey ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]).map((step) => (keyRoot + step) % 12);
   const ranges: Record<SongCompositionTrack["instrument"], [number, number]> = { guitar: [40, 88], ukulele: [60, 88], bass: [28, 67], piano: [21, 108], vocals: [36, 84], percussion: [35, 81] };
+  const firstSection = composition.sections[0];
+  const segnoCount = composition.sections.filter((section) => section.navigationMark === "segno").length;
+  const codaCount = composition.sections.filter((section) => section.navigationMark === "coda").length;
+  if (segnoCount > 1) issues.push({ sectionId: firstSection?.id ?? "", trackId: composition.tracks[0]?.id ?? "", measureIndex: 0, message: "More than one Segno mark is set; D.S. jumps use the first one in the song." });
+  if (codaCount > 1) issues.push({ sectionId: firstSection?.id ?? "", trackId: composition.tracks[0]?.id ?? "", measureIndex: 0, message: "More than one Coda mark is set; To Coda jumps use the first one in the song." });
   for (const section of composition.sections) {
+    if (section.navigationJump === "dal-segno" && !segnoCount) issues.push({ sectionId: section.id, trackId: composition.tracks[0]?.id ?? "", measureIndex: 0, message: `${section.title}: D.S. has no Segno target.` });
+    if (section.navigationJump === "to-coda" && !codaCount) issues.push({ sectionId: section.id, trackId: composition.tracks[0]?.id ?? "", measureIndex: 0, message: `${section.title}: To Coda has no Coda target.` });
+    if (section.navigationJump === "fine" && !composition.sections.some((item) => item.navigationJump === "da-capo" || item.navigationJump === "dal-segno")) issues.push({ sectionId: section.id, trackId: composition.tracks[0]?.id ?? "", measureIndex: 0, message: `${section.title}: Fine is only reached after a D.C. or D.S. jump.` });
+    let repeatDepth = 0;
+    let repeatDepthWarned = false;
+    const count = Math.max(0, ...composition.tracks.map((track) => section.measuresByTrack[track.id]?.length ?? 0));
+    for (let measureIndex = 0; measureIndex < count; measureIndex += 1) {
+      const markers = Object.values(section.measuresByTrack).map((measures) => measures[measureIndex]).find((measure) => measure?.repeatStart || measure?.repeatEnd);
+      if (markers?.repeatStart) {
+        repeatDepth += 1;
+        if (repeatDepth > 8 && !repeatDepthWarned) {
+          issues.push({ sectionId: section.id, trackId: composition.tracks[0]?.id ?? "", measureIndex, message: `${section.title}, bar ${measureIndex + 1}: nested repeats support at most eight levels.` });
+          repeatDepthWarned = true;
+        }
+      }
+      if (markers?.repeatEnd) {
+        if (repeatDepth === 0) issues.push({ sectionId: section.id, trackId: composition.tracks[0]?.id ?? "", measureIndex, message: `${section.title}, bar ${measureIndex + 1}: end repeat has no earlier start repeat; playback will repeat from the section start.` });
+        else repeatDepth -= 1;
+      }
+    }
+    if (repeatDepth) issues.push({ sectionId: section.id, trackId: composition.tracks[0]?.id ?? "", measureIndex: Math.max(0, count - 1), message: `${section.title}: ${repeatDepth} start repeat mark${repeatDepth === 1 ? " is" : "s are"} missing an end repeat.` });
+  }
+  const routedTracks = new Map<number, SongCompositionTrack>();
+  for (const track of composition.tracks) {
+    const channel = songTrackMidiChannel(track, composition.tracks);
+    const previous = routedTracks.get(channel);
+    if (previous) issues.push({ sectionId: firstSection?.id ?? "", trackId: track.id, measureIndex: 0, message: `${track.name} and ${previous.name} share MIDI channel ${channel + 1}; devices use one sound and controller stream per channel, so assign separate channels for independent parts.` });
+    else routedTracks.set(channel, track);
+  }
+  for (const section of composition.sections) {
+    const activeKey = section.key ?? composition.key;
+    const keyRoot = CHORD_ROOTS[activeKey.replace(/m$/, "")];
+    const minorKey = /m$/.test(activeKey);
+    const keyScale = keyRoot === undefined ? [] : (minorKey ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]).map((step) => (keyRoot + step) % 12);
     const measureTotal = Math.max(0, ...composition.tracks.map((track) => section.measuresByTrack[track.id]?.length ?? 0));
     for (let measureIndex = 0; measureIndex < measureTotal; measureIndex += 1) {
       const endingPasses = composition.tracks.map((track) => section.measuresByTrack[track.id]?.[measureIndex]?.endingPasses).find((passes) => passes?.length);
@@ -308,7 +364,7 @@ export function checkComposition(composition: SongComposition): CompositionIssue
         if (event.kind === "chord" && keyScale.length) {
           const root = event.chord?.match(/^([A-G](?:#|b)?)/)?.[1];
           const pitchClass = root ? CHORD_ROOTS[root] : undefined;
-          if (pitchClass !== undefined && !keyScale.includes(pitchClass)) report(`review ${event.chord}: its root is outside the selected ${composition.key} scale.`);
+          if (pitchClass !== undefined && !keyScale.includes(pitchClass)) report(`review ${event.chord}: its root is outside the selected ${activeKey} scale.`);
         }
         const frets = event.voicing?.filter((fret): fret is number => fret !== null) ?? (event.fret === undefined ? [] : [event.fret]);
         if (["guitar", "ukulele", "bass"].includes(track.instrument) && frets.some((fret) => fret < 0 || fret > 24)) report("fret is outside the playable range (0–24).");

@@ -221,9 +221,9 @@ export function generateStepGroove(composition: SongComposition, sectionId: stri
 }
 
 export function portableSong(song: LibrarySong) {
-  return { format: "chord-hero-composition", version: 1, savedAt: new Date().toISOString(), song: { title: song.title, artist: song.artist, composition: song.composition, builderPhrases: song.builderPhrases ?? [], builderArrangements: song.builderArrangements ?? [] } };
+  return { format: "chord-hero-composition", version: 1, savedAt: new Date().toISOString(), song: { title: song.title, artist: song.artist, composition: song.composition, builderPhrases: song.builderPhrases ?? [], builderArrangements: song.builderArrangements ?? [], builderPartVariations: song.builderPartVariations ?? [] } };
 }
-export function readPortableSong(text: string): Pick<LibrarySong, "title" | "artist" | "composition" | "builderPhrases" | "builderArrangements"> {
+export function readPortableSong(text: string): Pick<LibrarySong, "title" | "artist" | "composition" | "builderPhrases" | "builderArrangements" | "builderPartVariations"> {
   const file = JSON.parse(text);
   if (file?.format !== "chord-hero-composition" || file.version !== 1)
     throw new Error("Choose a Chord Hero composition file.");
@@ -233,6 +233,6 @@ export function readPortableSong(text: string): Pick<LibrarySong, "title" | "art
   const title = String(file.song.title || "Imported composition").slice(0, 160);
   const artist = String(file.song.artist || "Unknown artist").slice(0, 160);
   const base = createManualSong({ title, artist, key: composition.key, bpm: composition.bpm, timeSignature: composition.timeSignature, chords: [] });
-  const normalized = migrateSongLibraryState({ ...emptySongLibraryState(), songs: [{ ...base, composition, builderPhrases: Array.isArray(file.song.builderPhrases) ? file.song.builderPhrases : [], builderArrangements: Array.isArray(file.song.builderArrangements) ? file.song.builderArrangements : [] }] }).songs[0];
-  return { title, artist, composition: normalized.composition, builderPhrases: normalized.builderPhrases, builderArrangements: normalized.builderArrangements };
+  const normalized = migrateSongLibraryState({ ...emptySongLibraryState(), songs: [{ ...base, composition, builderPhrases: Array.isArray(file.song.builderPhrases) ? file.song.builderPhrases : [], builderArrangements: Array.isArray(file.song.builderArrangements) ? file.song.builderArrangements : [], builderPartVariations: Array.isArray(file.song.builderPartVariations) ? file.song.builderPartVariations : [] }] }).songs[0];
+  return { title, artist, composition: normalized.composition, builderPhrases: normalized.builderPhrases, builderArrangements: normalized.builderArrangements, builderPartVariations: normalized.builderPartVariations };
 }

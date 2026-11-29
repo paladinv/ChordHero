@@ -236,7 +236,8 @@ export async function analyzePracticeRecording(blob: Blob, options: AnalysisOpti
       : null;
     const hasProgression = harmonicEvidence.length > 0;
     const accentPattern = options.expectedAccents ?? (options.expectedPattern?.some((token) => token.includes("!")) ? options.expectedPattern.map((token) => token.includes("!") ? 1 : 0) : undefined);
-    const audioEvidence = measureAudioEvidence(channel, buffer.sampleRate, beatTimings.flatMap((beat) => beat.observedMs === null ? [] : [{ ms: beat.observedMs - windowStartMs + latencyOffsetMs, step: beat.step }]), noiseFloor, accentPattern);
+    const expectedMutedSteps = (options.expectedPattern ?? []).flatMap((token, index) => /^(?:x|×|mute|dead)!?$/i.test(token.trim()) ? [index] : []);
+    const audioEvidence = measureAudioEvidence(channel, buffer.sampleRate, beatTimings.flatMap((beat) => beat.observedMs === null ? [] : [{ ms: beat.observedMs - windowStartMs + latencyOffsetMs, step: beat.step }]), noiseFloor, accentPattern, expectedMutedSteps);
 
     return {
       peaks, durationMs: Math.round(buffer.duration * 1000), sampleRate: buffer.sampleRate, tempoDriftPercent,

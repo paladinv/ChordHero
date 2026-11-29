@@ -3,15 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import type { RightHandTechnique } from "../lib/rightHandExercises";
 import type { RecordingAnalysis } from "../lib/songRecordingAnalysis";
+import { measureRightHandFrameMotion, summarizeRightHandMotion, type RightHandMotionPoint } from "../lib/rightHandMotionAnalysis";
 import LicensedDemo from "./LicensedDemo";
 
 const MAX_TAKE_MS = 12_000;
 const MAX_TAKE_BYTES = 24 * 1024 * 1024;
+const MOTION_WIDTH = 80;
+const MOTION_HEIGHT = 60;
 
 type Props = { technique: RightHandTechnique; bpm: number; subdivisionsPerBeat: number; pattern: string[]; exerciseId: string; progression: string[]; onBeforeCapture?: () => void | Promise<void> };
 
 export default function RightHandCameraReview({ technique, bpm, subdivisionsPerBeat, pattern, exerciseId, progression, onBeforeCapture }: Props) {
   const previewRef = useRef<HTMLVideoElement>(null);
+  const motionCanvasRef = useRef<HTMLCanvasElement>(null);
   const takeRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -22,11 +26,14 @@ export default function RightHandCameraReview({ technique, bpm, subdivisionsPerB
   const overflowRef = useRef(false);
   const mountedRef = useRef(true);
   const urlRef = useRef("");
+  const motionPointsRef = useRef<RightHandMotionPoint[]>([]);
   const [cameraOn, setCameraOn] = useState(false);
   const [recording, setRecording] = useState(false);
   const [takeURL, setTakeURL] = useState("");
   const [playbackRate, setPlaybackRate] = useState(1);
   const [captureAudio, setCaptureAudio] = useState(false);
+  const [motionTraceEnabled, setMotionTraceEnabled] = useState(false);
+  const [motionPoints, setMotionPoints] = useState<RightHandMotionPoint[]>([]);
   const [analysis, setAnalysis] = useState<RecordingAnalysis | null>(null);
   const [message, setMessage] = useState("Camera is off. Preview and short takes stay on this device only.");
   const countInMs = 4 * 60_000 / bpm;
@@ -36,6 +43,42 @@ export default function RightHandCameraReview({ technique, bpm, subdivisionsPerB
     previewRef.current.srcObject = streamRef.current;
     void previewRef.current.play().catch(() => undefined);
   }, [cameraOn]);
+
+  useEffect(() => {
+    if (!cameraOn || !motionTraceEnabled || !previewRef.current || !motionCanvasRef.current) return;
+    const video = previewRef.current;
+    const canvas = motionCanvasRef.current;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) return;
+    canvas.width = MOTION_WIDTH; canvas.height = MOTION_HEIGHT;
+    let previous: Uint8ClampedArray | null = null;
+    let frame = 0;
+    let lastSampleAt = 0;
+    let lastPaintAt = 0;
+    let live = true;
+    const sample = (now: number) => {
+      if (!live) return;
+      if (now - lastSampleAt >= 200 && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0) {
+        lastSampleAt = now;
+        try {
+          context.drawImage(video, 0, 0, MOTION_WIDTH, MOTION_HEIGHT);
+          const current = context.getImageData(0, 0, MOTION_WIDTH, MOTION_HEIGHT).data;
+          if (previous) {
+            const point = measureRightHandFrameMotion(previous, current, MOTION_WIDTH, MOTION_HEIGHT, Math.round(video.currentTime * 1000));
+            if (point) {
+              const next = [...motionPointsRef.current, point].slice(-120);
+              motionPointsRef.current = next;
+              if (now - lastPaintAt >= 600) { lastPaintAt = now; setMotionPoints(next); }
+            }
+          }
+          previous = new Uint8ClampedArray(current);
+        } catch { /* Camera pixels can be unavailable on some browsers; tracing is optional. */ }
+      }
+      frame = requestAnimationFrame(sample);
+    };
+    frame = requestAnimationFrame(sample);
+    return () => { live = false; cancelAnimationFrame(frame); };
+  }, [cameraOn, motionTraceEnabled]);
 
   const releaseCamera = () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
@@ -55,7 +98,6 @@ export default function RightHandCameraReview({ technique, bpm, subdivisionsPerB
       mountedRef.current = false;
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       countInTimersRef.current.forEach((timer) => window.clearTimeout(timer)); countInTimersRef.current = [];
-      analysisGenerationRef.current++;
       const recorder = recorderRef.current;
       if (recorder?.state === "recording") { recorder.onstop = null; recorder.stop(); }
       streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -81,6 +123,7 @@ export default function RightHandCameraReview({ technique, bpm, subdivisionsPerB
     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     countInTimersRef.current.forEach((timer) => window.clearTimeout(timer)); countInTimersRef.current = [];
     urlRef.current = ""; setTakeURL(""); setAnalysis(null); chunksRef.current = []; overflowRef.current = false;
+    motionPointsRef.current = []; setMotionPoints([]);
     const analysisToken = ++analysisGenerationRef.current;
     try {
       const mimeType = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/mp4"].find((type) => MediaRecorder.isTypeSupported?.(type));
@@ -138,14 +181,19 @@ export default function RightHandCameraReview({ technique, bpm, subdivisionsPerB
     void takeRef.current.play().catch(() => undefined);
   };
 
+  const motionSummary = summarizeRightHandMotion(motionPoints);
+  const motionPolyline = motionPoints.map((point) => `${Math.round(point.x * 100)},${Math.round(point.y * 100)}`).join(" ");
+
   return <section className="right-hand-camera-review" aria-label="Private hand-camera review" data-exercise-id={exerciseId}>
     <p>Optional local camera check. Video-only is the default. If you opt in to microphone capture, a shared visual count-in aligns the take&apos;s timing chart with the exact video frames. Neither is uploaded; both are discarded when this tool closes.</p>
     <label className="check-card"><input type="checkbox" checked={captureAudio} disabled={cameraOn || recording} onChange={(event) => setCaptureAudio(event.target.checked)} /> Include microphone for synchronized timing review<small>Requires separate mic permission when you start the preview. Headphones help prevent the backing click from entering the mic.</small></label>
+    <label className="check-card"><input type="checkbox" checked={motionTraceEnabled} disabled={cameraOn || recording} onChange={(event) => { setMotionTraceEnabled(event.target.checked); motionPointsRef.current = []; setMotionPoints([]); }} /> Experimental local movement trace<small>When enabled, samples a tiny, low-resolution preview and plots changed-pixel centroids. This is not hand-pose recognition and cannot assess wrist, grip, pick angle, or technique quality.</small></label>
     <div className="right-hand-camera-actions"><button type="button" onClick={() => cameraOn ? releaseCamera() : void startCamera()}>{cameraOn ? "Turn camera off" : "Start camera preview"}</button><button type="button" onClick={recording ? () => recorderRef.current?.stop() : startRecording} disabled={!cameraOn && !recording}>{recording ? "Stop & review" : "Record hand movement"}</button></div>
     <p role="status" aria-live="polite">{message}</p>
     <div className="right-hand-camera-compare">
       <section><h4>Your take</h4>{cameraOn ? <video ref={previewRef} autoPlay muted playsInline aria-label="Live camera preview of your picking hand" /> : takeURL ? <><video ref={takeRef} key={takeURL} src={takeURL} controls playsInline preload="metadata" aria-label="Scrubbable local synchronized audio and video of your picking hand" onLoadedMetadata={(event) => { event.currentTarget.playbackRate = playbackRate; }} /><label>Playback speed<select value={playbackRate} onChange={(event) => changeRate(Number(event.target.value))}><option value={0.5}>50%</option><option value={0.75}>75%</option><option value={1}>100%</option></select></label>{analysis ? <div className="synced-video-timing"><strong>Beat-linked timing · {analysis.timingScore}% · {analysis.scoreReliability ?? "limited"} signal</strong><p>Recorded after a {bpm} BPM four-beat visual count-in. The timing chart and frames use the same local AV file; a frame jump is a review aid, not a motion diagnosis.</p><div className="timing-table-wrap"><table><caption>Choose a beat to inspect the matching hand frame</caption><thead><tr><th>Step</th><th>Timing</th><th>Offset</th><th>Frame</th></tr></thead><tbody>{analysis.beatTimings.slice(0, pattern.length).map((beat) => <tr key={beat.step}><td>{beat.step + 1} · {pattern[beat.step % pattern.length]}</td><td>{beat.status}</td><td>{beat.offsetMs === null ? "—" : `${beat.offsetMs} ms`}</td><td><button type="button" onClick={() => seekToTiming(beat.observedMs ?? beat.expectedMs)}>View</button></td></tr>)}</tbody></table></div></div> : null}<button type="button" onClick={clearTake}>Discard local take</button></> : <div className="right-hand-camera-placeholder">Camera preview and local playback appear here.</div>}</section>
       <section><h4>Technique reference</h4><details><summary>Open a licensed {technique} demo</summary><LicensedDemo technique={technique} /></details><small>Choose only references you are authorized to stream. The demo source remains separate from your local take.</small></section>
     </div>
+    {motionTraceEnabled ? <section className="right-hand-motion-trace" aria-label="Experimental local pixel movement trace"><h4>Movement trace · experimental</h4>{motionPolyline ? <svg viewBox="0 0 100 100" role="img" aria-label="Local frame-difference movement centroid trace"><polyline points={motionPolyline} /></svg> : <p>Start the preview and move the guitar hand through a relaxed stroke to collect a trace.</p>}<p>{motionSummary.sampledFrames} sampled points · {motionSummary.horizontalRange}% horizontal span · {motionSummary.verticalRange}% vertical span · {motionSummary.directionChanges} horizontal direction changes.</p><small>These are image-change measurements only. Camera movement, lighting, background objects, and occlusion can affect the trace; it is not a technique score.</small><canvas ref={motionCanvasRef} hidden /></section> : null}
   </section>;
 }

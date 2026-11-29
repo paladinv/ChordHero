@@ -1,7 +1,8 @@
-import type { LibrarySong, SongSetlist } from "./songLibrary";
+import type { LibrarySong, SongBackingTrack, SongSetlist } from "./songLibrary";
 import { barBeatSeconds, buildSongTimeline, measureClickCount, meterParts, resolveSongMixAt } from "./songBuilder";
 import { createSongBuilderAudio } from "./songBuilderAudio";
 import { loadSongBuilderSoundFont } from "./songBuilderSoundfont";
+import { loadRecording } from "./songRecording";
 export function encodeWav(buffer: AudioBuffer) {
   const channels = buffer.numberOfChannels;
   const frames = buffer.length;
@@ -25,7 +26,7 @@ function writeWavHeader(view: DataView, frames: number, channels: number, sample
   view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * channels * 2, true);
   view.setUint16(32, channels * 2, true); view.setUint16(34, 16, true); text(36, "data"); view.setUint32(40, dataBytes, true);
 }
-export async function renderSongWav(song: LibrarySong, trackId?: string, tempoScale = 1) {
+export async function renderSongBuffer(song: LibrarySong, trackId?: string, tempoScale = 1) {
   const timeline = buildSongTimeline(song, undefined, tempoScale);
   if (!song.composition || !timeline.duration)
     throw new Error("Add music before exporting audio.");
@@ -54,7 +55,87 @@ export async function renderSongWav(song: LibrarySong, trackId?: string, tempoSc
     const pitches = cue.event.technique === "strum-up" ? [...cue.pitches].reverse() : cue.pitches;
     pitches.forEach((pitch, i) => player.play(pitch, Math.max(0, cue.at) + (cue.event.kind === "chord" ? i * (cue.event.strumSeconds ?? .012) : 0), cue.duration, track.instrument, cue.event.accent, track, cue.event.technique, { ...cue.event, targetMidi: cue.event.connectedTo ? timeline.events.find((next) => next.track.id === track.id && next.event.id === cue.event.connectedTo)?.pitches[0] : undefined }));
   }
-  return encodeWav(await context.startRendering());
+  return context.startRendering();
+}
+
+export async function renderSongWav(song: LibrarySong, trackId?: string, tempoScale = 1) {
+  return encodeWav(await renderSongBuffer(song, trackId, tempoScale));
+}
+
+/** Render the composed tracks with opted-in local audio clips, preserving each clip's trim and fades. */
+export async function renderSongMixBufferWithBackingTracks(song: LibrarySong, backingTracks: SongBackingTrack[], tempoScale = 1) {
+  const base = await renderSongBuffer(song, undefined, tempoScale);
+  const selected = backingTracks.filter((track) => track.songId === song.id && track.includeInExport);
+  if (!selected.length || !song.composition) return base;
+  const timeline = buildSongTimeline(song, undefined, tempoScale);
+  const output = new OfflineAudioContext(2, Math.ceil((timeline.duration + 0.5) * base.sampleRate), base.sampleRate);
+  const baseSource = output.createBufferSource();
+  baseSource.buffer = base;
+  baseSource.connect(output.destination);
+  baseSource.start(0);
+  const decoder = new AudioContext();
+  try {
+    for (const track of selected) {
+      const blob = await loadRecording(`backing-track:${track.id}`);
+      if (!blob) throw new Error(`${track.name} is not available on this device. Relink it before exporting the full mix.`);
+      const media = await decoder.decodeAudioData(await blob.arrayBuffer());
+      const anchorIndex = timeline.bars.findIndex((bar) => (!track.sectionId || bar.sectionId === track.sectionId) && (!track.measure || bar.measureIndex + 1 === track.measure));
+      if (anchorIndex < 0) continue;
+      const anchor = timeline.bars[anchorIndex];
+      const anchorAt = anchor.startsAt + barBeatSeconds(anchor, Math.max(0, Math.min(anchor.measureBeats, (track.beat ?? 1) - 1)));
+      const trimStart = Math.max(0, Math.min(media.duration, track.trimStartSeconds ?? 0));
+      const trimEnd = Math.max(trimStart, Math.min(media.duration, track.trimEndSeconds ?? media.duration));
+      const offset = track.offsetMs / 1000;
+      const referenceBpm = (measure: number) => [...(track.tempoMap ?? [])].filter((point) => point.measure <= measure).sort((left, right) => left.measure - right.measure).at(-1)?.bpm ?? track.alignmentBpm ?? song.composition!.bpm;
+      const rateAt = (barIndex: number) => {
+        const bar = timeline.bars[barIndex];
+        return Math.max(0.5, Math.min(2, bar.bpm / referenceBpm(bar.measureIndex + 1)));
+      };
+      const startAt = anchorAt + (offset < 0 ? -offset / rateAt(anchorIndex) : 0);
+      const mediaStart = trimStart + Math.max(0, offset);
+      if (startAt >= timeline.duration || mediaStart >= trimEnd) continue;
+      const source = output.createBufferSource();
+      source.buffer = media;
+      const gain = output.createGain();
+      const peak = Math.min(4, Math.pow(10, (track.gainDb ?? 0) / 20));
+      gain.gain.setValueAtTime(0, startAt);
+      const fadeIn = Math.max(0, track.fadeInSeconds ?? 0);
+      if (fadeIn) gain.gain.linearRampToValueAtTime(peak, Math.min(timeline.duration, startAt + fadeIn));
+      else gain.gain.setValueAtTime(peak, startAt);
+      source.connect(gain);
+      gain.connect(output.destination);
+      for (let index = anchorIndex; index < timeline.bars.length; index += 1) {
+        const bar = timeline.bars[index];
+        const at = Math.max(startAt, bar.startsAt);
+        if (at >= timeline.duration) break;
+        source.playbackRate.setValueAtTime(rateAt(index), at);
+      }
+      let remainingMedia = Math.max(0, trimEnd - mediaStart);
+      let stopAt = timeline.duration;
+      for (let index = anchorIndex; index < timeline.bars.length; index += 1) {
+        const bar = timeline.bars[index];
+        const from = Math.max(startAt, bar.startsAt);
+        const to = Math.min(timeline.duration, bar.startsAt + bar.duration);
+        if (to <= from) continue;
+        const speed = rateAt(index);
+        const capacity = (to - from) * speed;
+        if (remainingMedia <= capacity) { stopAt = from + remainingMedia / speed; break; }
+        remainingMedia -= capacity;
+      }
+      const fadeOut = Math.max(0, track.fadeOutSeconds ?? 0);
+      if (fadeOut && stopAt > startAt) {
+        gain.gain.setValueAtTime(peak, Math.max(startAt, stopAt - fadeOut));
+        gain.gain.linearRampToValueAtTime(0, stopAt);
+      }
+      source.start(startAt, mediaStart);
+      source.stop(Math.max(startAt + 0.01, stopAt));
+    }
+    return output.startRendering();
+  } finally { await decoder.close().catch(() => undefined); }
+}
+
+export async function renderSongWavWithBackingTracks(song: LibrarySong, backingTracks: SongBackingTrack[], tempoScale = 1) {
+  return encodeWav(await renderSongMixBufferWithBackingTracks(song, backingTracks, tempoScale));
 }
 
 /** Render an arrangement-length count-in/click reference for recording and DAW sessions. */
@@ -76,7 +157,7 @@ export async function renderClickTrackWav(song: LibrarySong) {
 }
 
 /** Render a complete builder setlist as one stereo PCM file, with each song's tempo override and break. */
-export async function renderSetlistWav(setlist: SongSetlist, songs: LibrarySong[]) {
+export async function renderSetlistWav(setlist: SongSetlist, songs: LibrarySong[], backingTracks: SongBackingTrack[] = []) {
   const entries = setlist.entries.flatMap((entry) => {
     const song = songs.find((item) => item.id === entry.songId);
     if (!song?.composition) return [];
@@ -91,7 +172,7 @@ export async function renderSetlistWav(setlist: SongSetlist, songs: LibrarySong[
   writeWavHeader(new DataView(output.buffer), totalFrames, 2, 44100);
   let offset = 44;
   for (const entry of entries) {
-    const clip = new Uint8Array(await (await renderSongWav(entry.song, undefined, entry.scale)).arrayBuffer());
+    const clip = new Uint8Array(await (await renderSongWavWithBackingTracks(entry.song, backingTracks, entry.scale)).arrayBuffer());
     const data = clip.subarray(44);
     output.set(data.subarray(0, entry.frames * 4), offset);
     offset += entry.frames * 4 + Math.round(entry.breakSeconds * 44100) * 4;

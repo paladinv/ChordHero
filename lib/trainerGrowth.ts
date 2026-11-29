@@ -9,7 +9,7 @@ export type GrowthRound = {
   predictedCleanRate?: number | null;
   criteria?: GrowthCriteria[];
   criteriaChecks?: Record<number, GrowthCheck>;
-  transitionResults?: Array<{ key: string; rating: GrowthRating }>;
+  transitionResults?: Array<{ key: string; rating: GrowthRating; shapeKey?: string }>;
 };
 export type GrowthCriteria = "buzzFree" | "stringsClear" | "onBeat";
 export type GrowthCheck = Partial<Record<GrowthCriteria, boolean>>;

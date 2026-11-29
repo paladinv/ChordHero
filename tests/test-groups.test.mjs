@@ -77,6 +77,7 @@ test("tracked and untracked paths can be passed through the same selector", () =
   assert.deepEqual(selectGroupsForPaths(["tests/web/trainer-enhancements.test.mjs"]), ["web:trainer-enhancements"]);
   assert.deepEqual(selectGroupsForPaths(["tests/web/trainer-tuning-catalog.test.mjs"]), ["web:trainer-enhancements"]);
   assert.deepEqual(selectGroupsForPaths(["tests/web/trainer-feedback-quality.test.mjs"]), ["web:trainer-enhancements"]);
+  assert.deepEqual(selectGroupsForPaths(["tests/web/trainer-new-tools.test.mjs"]), ["web:trainer-adaptive"]);
   assert.deepEqual(selectGroupsForPaths(["tests/web/chord-library-insights.test.mjs"]), ["web:chord-library"]);
   assert.deepEqual(selectGroupsForPaths(["tests/web/chord-library-workflow.test.mjs"]), ["web:chord-library"]);
   assert.deepEqual(selectGroupsForPaths(["tests/web/chord-library-regression.test.mjs"]), ["web:content"]);
@@ -109,6 +110,21 @@ test("Trainer's optional timing, triad, and spaced-review tools select focused c
     assert.deepEqual(selectGroupsForPaths([file]), ["web:trainer-enhancements", "web:types"]);
   }
   assert.deepEqual(selectGroupsForPaths(["components/TrainerCompanionPanel.tsx"]), ["web:trainer-adaptive", "web:trainer-enhancements", "web:types"]);
+});
+
+test("Trainer sound, voice-leading, and notation tools select focused checks", () => {
+  for (const file of ["lib/trainerSoundChecks.ts", "lib/trainerVoiceLeading.ts", "lib/trainerNotation.ts", "lib/trainerEvidence.ts", "lib/trainerGrowth.ts", "components/TrainerSoundQualityLab.tsx", "components/TrainerEvidenceComparisons.tsx"]) {
+    assert.deepEqual(selectGroupsForPaths([file]), ["web:trainer-adaptive", "web:types"]);
+  }
+});
+
+test("Trainer context mastery, playlist, waveform, and voicing tools select focused checks", () => {
+  for (const file of ["lib/trainerContextMastery.ts", "lib/trainerPracticePath.ts", "lib/trainerPlaylistTemplates.ts", "lib/trainerPlaylistSession.ts", "lib/trainerTakeWaveform.ts", "lib/trainerVoicingTrial.ts", "components/TrainerPlaylistBuilder.tsx", "components/TrainerTakeWaveform.tsx"]) {
+    assert.deepEqual(selectGroupsForPaths([file]), ["web:trainer-adaptive", "web:types"]);
+  }
+  for (const file of ["components/TrainerPlaylistBuilder.module.css", "components/TrainerTakeWaveform.module.css"]) {
+    assert.deepEqual(selectGroupsForPaths([file]), ["web:trainer-adaptive", "web:types", "web:build-performance"]);
+  }
 });
 
 

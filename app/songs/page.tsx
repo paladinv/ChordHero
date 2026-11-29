@@ -236,6 +236,7 @@ export default function SongsPage() {
   const [voiceStatus, setVoiceStatus] = useState("");
   const [midiStatus, setMidiStatus] = useState("MIDI pedal not connected");
   const [loopSectionId, setLoopSectionId] = useState<string | null>(null);
+  const [customLoopRange, setCustomLoopRange] = useState<{ sectionId: string; start: number; end: number } | null>(null);
   const [setlistSongIds, setSetlistSongIds] = useState<string[]>([]);
   const [resolvedCapo, setResolvedCapo] = useState<number | null>(null);
   const [resolvedTuning, setResolvedTuning] = useState<string | null>(null);
@@ -255,8 +256,11 @@ export default function SongsPage() {
     let cursor = 0;
     return (activeSong.sections ?? []).map((section) => { const length = section.blocks.flatMap((block) => block.type === "chords" ? block.chords ?? [] : []).length; const range = { ...section, start: cursor, end: Math.max(cursor, cursor + length - 1) }; cursor += length; return range; });
   }, [activeSong]);
-  const loopRange = sectionRanges.find((section) => section.id === loopSectionId);
-  const activePracticeSection = loopRange ?? sectionRanges.find((section) => songStep >= section.start && songStep <= section.end) ?? sectionRanges[0];
+  const selectedLoopRange = sectionRanges.find((section) => section.id === loopSectionId);
+  const loopRange = selectedLoopRange && customLoopRange?.sectionId === selectedLoopRange.id
+    ? { ...selectedLoopRange, start: Math.max(selectedLoopRange.start, customLoopRange.start), end: Math.min(selectedLoopRange.end, customLoopRange.end) }
+    : selectedLoopRange;
+  const activePracticeSection = sectionRanges.find((section) => section.id === customLoopRange?.sectionId) ?? loopRange ?? sectionRanges.find((section) => songStep >= section.start && songStep <= section.end) ?? sectionRanges[0];
   const resumeSnapshotRef = useRef<{ songId: string; variationId?: string; sectionId?: string; tempoBpm: number; stepIndex: number } | null>(null);
   resumeSnapshotRef.current = activeSong.id ? { songId: activeSong.id, variationId: activeVariation?.id, sectionId: activePracticeSection?.id, tempoBpm: songTempoBpm, stepIndex: songStep } : null;
   const loopStart = loopRange?.start;
@@ -272,10 +276,11 @@ export default function SongsPage() {
     if (activeSong.id) url.searchParams.set("songId", activeSong.id);
     if (activeVariation?.id) url.searchParams.set("variationId", activeVariation.id);
     if (activePracticeSection?.id) url.searchParams.set("sectionId", activePracticeSection.id);
+    if (customLoopRange && activePracticeSection?.id === customLoopRange.sectionId) { url.searchParams.set("loopStartStep", String(customLoopRange.start)); url.searchParams.set("loopEndStep", String(customLoopRange.end)); }
     url.searchParams.set("tempo", String(songTempoBpm));
     url.searchParams.set("step", String(songStep));
     return `${url.pathname}${url.search}${url.hash}`;
-  }, [returnTo, activeSong.id, activeVariation?.id, activePracticeSection?.id, songTempoBpm, songStep]);
+  }, [returnTo, activeSong.id, activeVariation?.id, activePracticeSection?.id, customLoopRange, songTempoBpm, songStep]);
 
   const resetSong = useCallback(() => {
     setSongStep(loopStart ?? 0); setSongBeat(0); setSongCountIn(4); setSongStatus("idle");
@@ -294,6 +299,8 @@ export default function SongsPage() {
     const requestedVariationId = params.get("variationId");
     const requestedSetlistId = params.get("setlistId");
     const requestedSectionId = params.get("sectionId") ?? params.get("loopSection");
+    const requestedLoopStart = params.has("loopStartStep") ? Number(params.get("loopStartStep")) : undefined;
+    const requestedLoopEnd = params.has("loopEndStep") ? Number(params.get("loopEndStep")) : undefined;
     const requestedReturnTo = params.get("returnTo");
     let safeReturnTo = "";
     if (requestedReturnTo) {
@@ -336,7 +343,14 @@ export default function SongsPage() {
         let chordCursor = 0;
         for (const section of sections) {
           const sectionLength = section.blocks.flatMap((block) => block.type === "chords" ? block.chords ?? [] : []).length;
-          if (section.id === requestedSectionId) { setLoopSectionId(section.id); setSongStep(requestedStep ? Math.max(chordCursor, Math.min(chordCursor + Math.max(0, sectionLength - 1), Math.round(Number(requestedStep) || chordCursor))) : chordCursor); break; }
+          if (section.id === requestedSectionId) {
+            setLoopSectionId(section.id);
+            const sectionEnd = Math.max(chordCursor, chordCursor + sectionLength - 1);
+            if (requestedLoopStart !== undefined && requestedLoopEnd !== undefined && Number.isInteger(requestedLoopStart) && Number.isInteger(requestedLoopEnd) && requestedLoopStart >= chordCursor && requestedLoopEnd >= requestedLoopStart && requestedLoopEnd <= sectionEnd) {
+              setCustomLoopRange({ sectionId: section.id, start: requestedLoopStart, end: requestedLoopEnd }); setSongStep(requestedLoopStart);
+            } else setSongStep(requestedStep ? Math.max(chordCursor, Math.min(sectionEnd, Math.round(Number(requestedStep) || chordCursor))) : chordCursor);
+            break;
+          }
           chordCursor += sectionLength;
         }
       } else if (requestedStep) {
@@ -588,7 +602,7 @@ export default function SongsPage() {
             </div>
             <div className="beats-control">
               <span className="label">Section loop</span>
-              <div className="chip-row"><button type="button" className={`chip ${loopSectionId === null ? "active" : ""}`} onClick={() => setLoopSectionId(null)}>Full song</button>{sectionRanges.map((section) => <button key={section.id} type="button" className={`chip ${loopSectionId === section.id ? "active" : ""}`} onClick={() => { setLoopSectionId(section.id); setSongStep(section.start); setSongStatus("idle"); }}>{section.title}</button>)}</div>
+              <div className="chip-row"><button type="button" className={`chip ${loopSectionId === null ? "active" : ""}`} onClick={() => { setLoopSectionId(null); setCustomLoopRange(null); }}>Full song</button>{sectionRanges.map((section) => <button key={section.id} type="button" className={`chip ${loopSectionId === section.id ? "active" : ""}`} onClick={() => { setLoopSectionId(section.id); setCustomLoopRange(null); setSongStep(section.start); setSongStatus("idle"); }}>{section.title}</button>)}{customLoopRange && <button type="button" className="chip active" onClick={() => { setCustomLoopRange(null); setSongStep(selectedLoopRange?.start ?? 0); setSongStatus("idle"); }}>Clear exact bar loop</button>}</div>
             </div>
             <div className="song-controls">
               <button className="btn primary" onClick={handleSongStart}>

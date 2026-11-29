@@ -16,7 +16,8 @@ import {
   type ChordLibraryItem,
   type DifficultyTag,
   type HarmonicRole,
-  type ProgressionPack
+  type ProgressionPack,
+  type ProgressionTimeline
 } from "../lib/chords";
 import {
   analyzeChordFunction,
@@ -60,6 +61,8 @@ import { classifyFingerMovements, findCatalogChordMatches, provenanceConfidence,
 import { analyzeFingeringFeasibility, chordInversionLabel, chordInversionOptions, findNearEquivalentVoicings, inversionLabelForBass, normalizeEarEvidence, recordEarEvidence, skillEvidenceForChord, type EarEvidence } from "../lib/chordLibraryExperience";
 import { createProgressionPackExport, importProgressionPacks, type PortableProgressionPack, type UnresolvedChordReference } from "../lib/progressionPackExchange";
 import { chordChartTextDescription } from "../lib/chordAccessibility";
+import { normalizePartialCapoOffsets, tuningWithPartialCapo } from "../lib/chordLibrarySetup";
+import type { ChordAudioEstimate } from "../lib/chordChartAudioAnalysis";
 import {
   addChartFeedback,
   addChartIssueReport,
@@ -93,6 +96,8 @@ const ChordLabPanel = dynamic(() => import("./ChordLabPanel"), { ssr: false, loa
 const ChordSearchFallback = dynamic(() => import("./ChordSearchFallback"), { ssr: false, loading: () => <div role="status">Loading local voicing generator...</div> });
 const ChordCatalogWorkbench = dynamic(() => import("./ChordCatalogWorkbench"), { ssr: false, loading: () => <section className="catalog-tool-card" aria-label="Loading catalog workbench">Loading local chord tools...</section> });
 const ChordMicCheck = dynamic(() => import("./ChordMicCheck"), { ssr: false, loading: () => <p role="status">Loading microphone pitch check...</p> });
+const ChordLibraryAudioPackImport = dynamic(() => import("./ChordLibraryAudioPackImport"), { ssr: false, loading: () => <p role="status">Loading local audio analysis...</p> });
+const ChordProgressionArranger = dynamic(() => import("./ChordProgressionArranger"), { ssr: false, loading: () => <p role="status">Loading progression timeline...</p> });
 
 const RECENTS_STORAGE_KEY = "chord-hero-library-recents";
 const FAVORITES_STORAGE_KEY = "chord-hero-library-favorites";
@@ -114,10 +119,13 @@ const SAVED_SEARCHES_KEY = "chord-hero-library-saved-searches-v1";
 const CHART_FEEDBACK_STORAGE_KEY = "chord-hero-library-chart-feedback-v1";
 const CHART_ISSUE_REPORTS_STORAGE_KEY = "chord-hero-library-chart-issue-reports-v1";
 const PERSONAL_SHAPE_RATINGS_STORAGE_KEY = "chord-hero-library-personal-shape-ratings-v1";
+const PARTIAL_CAPO_STORAGE_KEY = "chord-hero-library-partial-capo-v1";
 const SAMPLE_BASE_PATH = "/samples/guitar";
 const RECORDED_GUITAR_ROOTS = [37, 40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84, 86];
-const OPEN_STRING_FREQUENCIES = [82.41, 110, 146.83, 196, 246.94, 329.63];
 const STANDARD_STRING_NOTES = ["E", "A", "D", "G", "B", "E"];
+const STANDARD_OPEN_MIDI = [40, 45, 50, 55, 59, 64];
+const SEVEN_STRING_OPEN_MIDI = [35, 40, 45, 50, 55, 59, 64];
+type TuningProfile = { id: string; label: string; strings: readonly string[]; semitoneOffsets: readonly number[]; openMidi?: readonly number[] };
 const DEFAULT_LIBRARY_ITEM = CHORD_LIBRARY[0] ?? null;
 const MAX_VISIBLE_VOICINGS = 80;
 const CHORD_LIBRARY_ID_SET = new Set(CHORD_LIBRARY.map((entry) => entry.id));
@@ -132,7 +140,7 @@ const RIGHT_HAND_PATTERNS = [
   "Alternating bass with pinch"
 ];
 const SAMPLE_VOICES = ["steel", "nylon", "muted", "picked"] as const;
-const TUNINGS = [
+const TUNINGS: TuningProfile[] = [
   {
     id: "standard",
     label: "Standard",
@@ -159,11 +167,12 @@ const TUNINGS = [
   },
   {
     id: "standard-7",
-    label: "7-string Standard (six-string adapted)",
+    label: "7-string Standard",
     strings: ["B", "E", "A", "D", "G", "B", "E"],
-    semitoneOffsets: [-5, 0, 0, 0, 0, 0, 0]
+    semitoneOffsets: [0, 0, 0, 0, 0, 0, 0],
+    openMidi: SEVEN_STRING_OPEN_MIDI
   }
-] as const;
+];
 const SONG_EXAMPLES = [
   {
     family: "open-position",
@@ -234,23 +243,31 @@ const chartToneLabel = (role: string) => {
   return { label: "?", emphasis: "color" as const };
 };
 
-const getVoicingFrequencies = (chord: Chord, capoFret: number, tuningOffsets: readonly number[]) =>
-  chord.frets.flatMap((fret, index) => {
-    if (fret < 0) return [];
-    return OPEN_STRING_FREQUENCIES[index] * Math.pow(2, (fret + capoFret + tuningOffsets[index]) / 12);
+const getVoicingFrequencies = (chord: Chord, capoFret: number, tuning: TuningProfile) => {
+  const count = chord.frets.length;
+  const offsets = tuning.semitoneOffsets.slice(-count);
+  const openMidi = tuning.openMidi?.slice(-count) ?? (count === 6 ? STANDARD_OPEN_MIDI : count === 7 ? SEVEN_STRING_OPEN_MIDI : STANDARD_OPEN_MIDI.slice(-count));
+  return chord.frets.flatMap((fret, index) => {
+    if (fret < 0 || index >= openMidi.length || index >= offsets.length) return [];
+    return 440 * Math.pow(2, (openMidi[index] + offsets[index] + fret + capoFret - 69) / 12);
   });
+};
 
 const PITCH_CLASS_BY_NOTE: Record<string, number> = { C:0,"C#":1,Db:1,D:2,"D#":3,Eb:3,E:4,F:5,"F#":6,Gb:6,G:7,"G#":8,Ab:8,A:9,"A#":10,Bb:10,B:11 };
-const getChordPitchClasses = (chord: Chord, tuning: (typeof TUNINGS)[number], capo = 0) =>
-  chord.frets.flatMap((fret, index) => {
+const getChordPitchClasses = (chord: Chord, tuning: TuningProfile, capo = 0) => {
+  const count = chord.frets.length;
+  const offsets = tuning.semitoneOffsets.slice(-count);
+  const openMidi = tuning.openMidi?.slice(-count) ?? (count === 7 ? SEVEN_STRING_OPEN_MIDI : STANDARD_OPEN_MIDI.slice(-count));
+  return chord.frets.flatMap((fret, index) => {
     if (fret < 0) return [];
-    const openPitch = PITCH_CLASS_BY_NOTE[STANDARD_STRING_NOTES[index]];
-    const offset = tuning.semitoneOffsets[index] ?? 0;
-    return Number.isFinite(openPitch) && Number.isFinite(offset) && Number.isFinite(fret) ? [((openPitch + offset + fret + capo) % 12 + 12) % 12] : [];
+    return index < openMidi.length && Number.isFinite(offsets[index]) && Number.isFinite(fret) ? [((openMidi[index] + offsets[index] + fret + capo) % 12 + 12) % 12] : [];
   });
-const getBassDegree = (entry: ChordLibraryItem, tuning: (typeof TUNINGS)[number], capo: number, spelling: DisplaySettings["spelling"], keyContext?: KeySpellingContext) => {
-  const openMidi = [40,45,50,55,59,64];
-  const notes = entry.chord.frets.flatMap((fret,index)=>fret<0?[]:[{midi:openMidi[index]+(tuning.semitoneOffsets[index]??0)+fret+capo,pc:((openMidi[index]+(tuning.semitoneOffsets[index]??0)+fret+capo)%12+12)%12}]);
+}
+const getBassDegree = (entry: ChordLibraryItem, tuning: TuningProfile, capo: number, spelling: DisplaySettings["spelling"], keyContext?: KeySpellingContext) => {
+  const count = entry.chord.frets.length;
+  const openMidi = tuning.openMidi?.slice(-count) ?? (count === 7 ? SEVEN_STRING_OPEN_MIDI : STANDARD_OPEN_MIDI.slice(-count));
+  const offsets = tuning.semitoneOffsets.slice(-count);
+  const notes = entry.chord.frets.flatMap((fret,index)=>fret<0||index>=openMidi.length?[]:[{midi:openMidi[index]+(offsets[index]??0)+fret+capo,pc:((openMidi[index]+(offsets[index]??0)+fret+capo)%12+12)%12}]);
   if (!notes.length) return "no sounding bass";
   const bass = notes.sort((a,b)=>a.midi-b.midi)[0];
   const root = PITCH_CLASS_BY_NOTE[entry.root];
@@ -417,10 +434,12 @@ export default function ChordLibraryExplorer() {
   const [customPacks, setCustomPacks] = useState<CustomPack[]>([]);
   const [customPackName, setCustomPackName] = useState("My practice pack");
   const [customPackPattern, setCustomPackPattern] = useState(RIGHT_HAND_PATTERNS[0]);
+  const [audioPackMounted, setAudioPackMounted] = useState(false);
   const [practiceStats, setPracticeStats] = useState<PracticeStats>({});
   const [activeTimerId, setActiveTimerId] = useState<string | null>(null);
   const [userNotes, setUserNotes] = useState<Record<string, string>>({});
   const [capoFret, setCapoFret] = useState(0);
+  const [partialCapoOffsets, setPartialCapoOffsets] = useState<number[]>(Array(7).fill(0));
   const [sampleVoice, setSampleVoice] = useState<SampleVoice>("steel");
   const [sampleVelocity, setSampleVelocity] = useState(0.72);
   const [previewRegister, setPreviewRegister] = useState<PreviewRegister>(0);
@@ -467,6 +486,7 @@ export default function ChordLibraryExplorer() {
   const [pitchInspectorOpen, setPitchInspectorOpen] = useState(false);
   const [chartFeedback, setChartFeedback] = useState<ChartFeedback>({});
   const [chartIssueReports, setChartIssueReports] = useState<ChartIssueReport[]>([]);
+  const [submittedIssueIds, setSubmittedIssueIds] = useState<string[]>([]);
   const [chartIssueCategory, setChartIssueCategory] = useState<ChartFeedbackCategory>("soundsWrong");
   const [chartIssueNote, setChartIssueNote] = useState("");
   const [chartIssueStatus, setChartIssueStatus] = useState("");
@@ -485,6 +505,8 @@ export default function ChordLibraryExplorer() {
   const deferredLibrarySearch = useDeferredValue(librarySearch.trim().toLowerCase());
   const restorePendingRef = useRef(false);
   const audioContextRef = useRef<AudioContext | null>(null);
+  const audioSourcesRef = useRef<Set<AudioScheduledSourceNode>>(new Set());
+  const audioPlaybackGenerationRef = useRef(0);
   const sampleManifestRef = useRef<GuitarSampleManifest | null>(null);
   const profileSyncClientRef = useRef<ReturnType<typeof createStudentProfileSyncClient> | null>(null);
   const profileSyncRevisionRef = useRef(0);
@@ -503,7 +525,15 @@ export default function ChordLibraryExplorer() {
     [customPacks]
   );
   const selectedPack = allProgressionPacks.find((pack) => pack.id === activePackId) ?? null;
-  const selectedTuning = TUNINGS.find((tuning) => tuning.id === tuningId) ?? TUNINGS[0];
+  const baseSelectedTuning = TUNINGS.find((tuning) => tuning.id === tuningId) ?? TUNINGS[0];
+  const displayPartialCapoOffsets = normalizePartialCapoOffsets(partialCapoOffsets, baseSelectedTuning.strings.length);
+  const selectedTuning = useMemo(() => tuningWithPartialCapo(baseSelectedTuning, partialCapoOffsets), [baseSelectedTuning, partialCapoOffsets]);
+  useEffect(() => {
+    const stringCount = baseSelectedTuning.strings.length;
+    setCustomFrets((current) => current.length === stringCount ? current : current.length < stringCount
+      ? [...Array(stringCount - current.length).fill(-1), ...current]
+      : current.slice(current.length - stringCount));
+  }, [baseSelectedTuning]);
   const displaySpelling = normalizeNoteSpelling(displaySettings.spelling);
   const displayKeyContext = useMemo<KeySpellingContext>(() => ({
     tonic: libraryFunctionKey === "any" ? "G" : libraryFunctionKey,
@@ -690,15 +720,15 @@ export default function ChordLibraryExplorer() {
     if (!selectedLibraryEntry) return null;
     const stats = practiceStats[selectedLibraryEntry.id];
     const practice = stats?.trackedAttempts ? { reps: stats.trackedAttempts, clean: stats.cleanReps ?? 0, misses: Math.max(0, stats.trackedAttempts - (stats.cleanReps ?? 0)) } : undefined;
-    return scoreVoicing(selectedLibraryEntry, learningState.handPreference.handSpanCm, instrumentProfile.scaleLengthInches, instrumentProfile.action, undefined, selectedTuning.semitoneOffsets, capoFret, practice);
-  }, [capoFret, instrumentProfile.action, instrumentProfile.scaleLengthInches, learningState.handPreference.handSpanCm, practiceStats, selectedLibraryEntry, selectedTuning]);
+    return scoreVoicing(selectedLibraryEntry, learningState.handPreference.handSpanCm, instrumentProfile.scaleLengthInches, instrumentProfile.action, undefined, selectedTuning.semitoneOffsets.slice(-selectedLibraryEntry.chord.frets.length), capoFret, practice, instrumentProfile);
+  }, [capoFret, instrumentProfile, learningState.handPreference.handSpanCm, practiceStats, selectedLibraryEntry, selectedTuning]);
   const selectedSourceSummary = useMemo(() => selectedLibraryEntry && selectedCoverage
     ? provenanceConfidence(selectedLibraryEntry, selectedOverride ? "local override" : "unknown", selectedCoverage.validation)
     : null, [selectedCoverage, selectedLibraryEntry, selectedOverride]);
   const selectedPitchRows = useMemo(() => selectedLibraryEntry && pitchInspectorOpen ? perStringPitchRows(selectedLibraryEntry, selectedTuning, capoFret, displaySpelling, displayKeyContext) : null, [capoFret, displayKeyContext, displaySpelling, pitchInspectorOpen, selectedLibraryEntry, selectedTuning]);
   const selectedChartPitchRows = useMemo(() => selectedLibraryEntry && workspace === "browse" && !sightReadingMode ? perStringPitchRows(selectedLibraryEntry, selectedTuning, capoFret, displaySpelling, displayKeyContext) : null, [capoFret, displayKeyContext, displaySpelling, selectedLibraryEntry, selectedTuning, sightReadingMode, workspace]);
-  const selectedChartContacts = useMemo(() => selectedChartPitchRows?.supported ? selectedChartPitchRows.rows.filter((row) => row.midi !== null).map((row) => ({ string: 6 - row.string, fret: row.fret, ...chartToneLabel(row.role), ariaLabel: `${row.note}, ${row.role}` })) : [], [selectedChartPitchRows]);
-  const selectedChartNote = selectedChartContact && selectedChartPitchRows?.supported ? selectedChartPitchRows.rows.find((row) => row.string === 6 - selectedChartContact.string && row.fret === selectedChartContact.fret) ?? null : null;
+  const selectedChartContacts = useMemo(() => selectedChartPitchRows?.supported && selectedLibraryEntry ? selectedChartPitchRows.rows.filter((row) => row.midi !== null).map((row) => ({ string: selectedLibraryEntry.chord.frets.length - row.string, fret: row.fret, ...chartToneLabel(row.role), ariaLabel: `${row.note}, ${row.role}` })) : [], [selectedChartPitchRows, selectedLibraryEntry]);
+  const selectedChartNote = selectedChartContact && selectedChartPitchRows?.supported && selectedLibraryEntry ? selectedChartPitchRows.rows.find((row) => row.string === selectedLibraryEntry.chord.frets.length - selectedChartContact.string && row.fret === selectedChartContact.fret) ?? null : null;
   const coverageReport = useMemo(() => coverageRoadmapOpen ? chordLibraryCoverage(CHORD_LIBRARY, selectedTuning, capoFret, { favoriteIds, recentIds, practiceStats, chartFeedback }) : null, [capoFret, chartFeedback, coverageRoadmapOpen, favoriteIds, practiceStats, recentIds, selectedTuning]);
   const roadmapRows = useMemo(() => coverageReport ? coverageRoadmap(coverageReport.cells, CHORD_LIBRARY, favoriteIds, recentIds, 12) : [], [coverageReport, favoriteIds, recentIds]);
   const coverageQualityRows = useMemo(() => coverageReport ? coverageReport.cells.filter((cell) => cell.quality === coverageQuality) : [], [coverageQuality, coverageReport]);
@@ -773,10 +803,12 @@ export default function ChordLibraryExplorer() {
       action: instrumentProfile.action,
       tuningOffsets: selectedTuning.semitoneOffsets,
       capo: capoFret,
+      stringGauge: instrumentProfile.stringGauge,
+      courseLayout: instrumentProfile.courseLayout,
       selected: CHORD_ITEM_LOOKUP.get(selectedLibraryId) ?? undefined,
       personalRatings: personalShapeRatings
     }).slice(0, 3);
-  }, [activeHarmonyKey, capoFret, filteredLibraryEntries.length, instrumentProfile.action, instrumentProfile.scaleLengthInches, learningState.handPreference.handSpanCm, libraryFunctionKey, libraryFunctionRole, libraryHarmonicEvent, libraryMode, libraryQuality, libraryRoot, personalShapeRatings, selectedLibraryId, selectedTuning, showRecoveryAlternatives]);
+  }, [activeHarmonyKey, capoFret, filteredLibraryEntries.length, instrumentProfile, learningState.handPreference.handSpanCm, libraryFunctionKey, libraryFunctionRole, libraryHarmonicEvent, libraryMode, libraryQuality, libraryRoot, personalShapeRatings, selectedLibraryId, selectedTuning, showRecoveryAlternatives]);
   const functionalGroups = useMemo(() => {
     const groups = new Map<string, { identity: string; function: HarmonicFunction | null; entries: ChordLibraryItem[] }>();
     const orderedEntries = rankVoicings(filteredLibraryEntries, voicingRanking, {
@@ -785,6 +817,8 @@ export default function ChordLibraryExplorer() {
       action: instrumentProfile.action,
       tuningOffsets: selectedTuning.semitoneOffsets,
       capo: capoFret,
+      stringGauge: instrumentProfile.stringGauge,
+      courseLayout: instrumentProfile.courseLayout,
       selected: selectedLibraryEntry,
       personalRatings: personalShapeRatings
     });
@@ -800,7 +834,7 @@ export default function ChordLibraryExplorer() {
       ...group,
       entries: voicingRanking === "default" ? group.entries.sort((left, right) => getDifficultyScore(left) - getDifficultyScore(right) || left.id.localeCompare(right.id)) : group.entries
     }));
-  }, [activeHarmonyKey, capoFret, filteredLibraryEntries, instrumentProfile.action, instrumentProfile.scaleLengthInches, learningState.handPreference.handSpanCm, libraryFunctionRole, libraryHarmonicEvent, libraryMode, personalShapeRatings, selectedLibraryEntry, selectedTuning, voicingRanking]);
+  }, [activeHarmonyKey, capoFret, filteredLibraryEntries, instrumentProfile, learningState.handPreference.handSpanCm, libraryFunctionRole, libraryHarmonicEvent, libraryMode, personalShapeRatings, selectedLibraryEntry, selectedTuning, voicingRanking]);
   const transitionRecommendations = useMemo(() => {
     if (!selectedLibraryEntry) return [];
     return filteredLibraryEntries
@@ -844,8 +878,10 @@ export default function ChordLibraryExplorer() {
   };
   const customCatalogMatches = useMemo(() => {
     if (!customEditorOpen || workspace !== "tools") return [];
-    const openMidi = [40, 45, 50, 55, 59, 64];
-    const pitches = customFrets.flatMap((fret, index) => fret < 0 ? [] : [((openMidi[index] + selectedTuning.semitoneOffsets[index] + capoFret + fret) % 12 + 12) % 12]);
+    const count = customFrets.length;
+    const openMidi = selectedTuning.openMidi?.slice(-count) ?? (count === 7 ? SEVEN_STRING_OPEN_MIDI : STANDARD_OPEN_MIDI.slice(-count));
+    const offsets = selectedTuning.semitoneOffsets.slice(-count);
+    const pitches = customFrets.flatMap((fret, index) => fret < 0 ? [] : [((openMidi[index] + offsets[index] + capoFret + fret) % 12 + 12) % 12]);
     return findCatalogChordMatches(pitches, CHORD_LIBRARY, selectedTuning, capoFret, 5);
   }, [capoFret, customEditorOpen, customFrets, selectedTuning, workspace]);
   const selectedPracticeStats = selectedLibraryEntry
@@ -940,7 +976,7 @@ export default function ChordLibraryExplorer() {
     [favoriteIds]
   );
 
-  const ensureAudioContext = async () => {
+  const ensureAudioContext = async (): Promise<AudioContext> => {
     if (!audioContextRef.current) {
       audioContextRef.current = new AudioContext();
     }
@@ -948,6 +984,23 @@ export default function ChordLibraryExplorer() {
       await audioContextRef.current.resume();
     }
     return audioContextRef.current;
+  };
+
+  const trackAudioSource = (source: AudioScheduledSourceNode, onEnded?: () => void) => {
+    audioSourcesRef.current.add(source);
+    source.addEventListener("ended", () => {
+      audioSourcesRef.current.delete(source);
+      source.disconnect();
+      onEnded?.();
+    }, { once: true });
+  };
+
+  const stopChordPlayback = () => {
+    audioPlaybackGenerationRef.current += 1;
+    for (const source of audioSourcesRef.current) {
+      try { source.stop(); } catch { /* A source may have ended between the set snapshot and stop call. */ }
+    }
+    audioSourcesRef.current.clear();
   };
 
   const playChordTone = async (midi: number) => {
@@ -961,16 +1014,19 @@ export default function ChordLibraryExplorer() {
     gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.7);
     oscillator.connect(gain); gain.connect(ctx.destination);
     oscillator.start(); oscillator.stop(ctx.currentTime + 0.72);
-    oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
+    trackAudioSource(oscillator, () => gain.disconnect());
   };
 
-  const playChordPreview = async (chord: Chord, mode: "strum" | "arpeggio", voicingId = selectedLibraryId) => {
+  const playChordPreview = async (chord: Chord, mode: "strum" | "arpeggio", voicingId = selectedLibraryId, targetPerformanceTime?: number) => {
+    const generation = audioPlaybackGenerationRef.current;
     const ctx = await ensureAudioContext();
+    if (generation !== audioPlaybackGenerationRef.current || (ctx.state as string) === "closed") return;
     const registerRatio = Math.pow(2, previewRegister / 12);
-    const frequencies = getVoicingFrequencies(chord, capoFret, selectedTuning.semitoneOffsets).map(frequency => frequency * registerRatio);
+    const frequencies = getVoicingFrequencies(chord, capoFret, selectedTuning).map(frequency => frequency * registerRatio);
     if (!frequencies.length) return;
 
     if (!sampleManifestRef.current) sampleManifestRef.current = await loadGuitarSampleManifest();
+    if (generation !== audioPlaybackGenerationRef.current || (ctx.state as string) === "closed") return;
 
     const midiNotes = frequencies.map((frequency) => Math.round(69 + 12 * Math.log2(frequency / 440)));
     const recordedRoots = midiNotes.map((midiNote) =>
@@ -990,6 +1046,7 @@ export default function ChordLibraryExplorer() {
         : [sampleVoice === "muted" ? `${SAMPLE_BASE_PATH}/muted.mp3` : `${SAMPLE_BASE_PATH}/clean/${recordedRoots[index]}.mp3`];
       return loadFirstRecordedSample(ctx, paths);
     }));
+    if (generation !== audioPlaybackGenerationRef.current || (ctx.state as string) === "closed") return;
     const sampleBuffers = sampleResults.map((result) => result?.buffer ?? null);
 
     if (sampleBuffers.every((buffer): buffer is AudioBuffer => Boolean(buffer))) {
@@ -1002,9 +1059,10 @@ export default function ChordLibraryExplorer() {
       level.gain.value = Math.max(0.42, Math.min(0.82, 1.35 / Math.sqrt(sampleBuffers.length)));
       output.connect(level); level.connect(ctx.destination);
 
-      const now = ctx.currentTime;
+      const now = targetPerformanceTime === undefined ? ctx.currentTime : Math.max(ctx.currentTime + 0.02, ctx.currentTime + (targetPerformanceTime - performance.now()) / 1000);
       const step = mode === "strum" ? 0.034 : sampleVoice === "picked" ? 0.19 : 0.145;
       const sustain = sampleVoice === "muted" ? 0.28 : mode === "strum" ? 1.35 : 1.8;
+      let remaining = sampleBuffers.length;
 
       sampleBuffers.forEach((buffer, index) => {
         const source = ctx.createBufferSource();
@@ -1020,6 +1078,11 @@ export default function ChordLibraryExplorer() {
         noteGain.gain.exponentialRampToValueAtTime(0.0001, startAt + sustain);
         source.connect(noteGain);
         noteGain.connect(output);
+        trackAudioSource(source, () => {
+          noteGain.disconnect();
+          remaining -= 1;
+          if (remaining === 0) { output.disconnect(); level.disconnect(); }
+        });
         source.start(startAt);
         source.stop(startAt + sustain + 0.05);
       });
@@ -1039,7 +1102,7 @@ export default function ChordLibraryExplorer() {
     masterGain.connect(filter);
     masterGain.gain.value = 0.0001;
 
-    const now = ctx.currentTime;
+    const now = targetPerformanceTime === undefined ? ctx.currentTime : Math.max(ctx.currentTime + 0.02, ctx.currentTime + (targetPerformanceTime - performance.now()) / 1000);
     const step = mode === "strum" ? 0.035 : sampleVoice === "picked" ? 0.18 : 0.14;
     const sustain = sampleVoice === "muted" ? 0.38 : mode === "strum" ? 1.15 : 1.75;
 
@@ -1050,6 +1113,7 @@ export default function ChordLibraryExplorer() {
       now + sustain + step * frequencies.length
     );
 
+    let remaining = frequencies.length;
     frequencies.forEach((frequency, index) => {
       const osc = ctx.createOscillator();
       const noteGain = ctx.createGain();
@@ -1061,6 +1125,11 @@ export default function ChordLibraryExplorer() {
       noteGain.connect(masterGain);
       noteGain.gain.exponentialRampToValueAtTime(0.9, startAt + 0.03);
       noteGain.gain.exponentialRampToValueAtTime(0.0001, startAt + sustain);
+      trackAudioSource(osc, () => {
+        noteGain.disconnect();
+        remaining -= 1;
+        if (remaining === 0) { masterGain.disconnect(); filter.disconnect(); }
+      });
       osc.start(startAt);
       osc.stop(startAt + sustain + 0.05);
     });
@@ -1160,6 +1229,39 @@ export default function ChordLibraryExplorer() {
       },
       ...previous
     ]);
+  };
+
+  const saveArrangedTimeline = (pack: ProgressionPack, timeline: ProgressionTimeline) => {
+    const alreadyCustom = customPacks.some((item) => item.id === pack.id);
+    const id = alreadyCustom ? pack.id : `custom-${Date.now()}`;
+    const arrangedPack: CustomPack = { ...pack, id, custom: true, timeline };
+    setCustomPacks((previous) => {
+      const next = alreadyCustom ? previous.map((item) => item.id === id ? arrangedPack : item) : [arrangedPack, ...previous];
+      return next.slice(0, 50);
+    });
+    setActivePackId(id);
+    setPackImportStatus(`Saved timeline for "${pack.title}" to your practice packs.`);
+  };
+
+  const saveAudioDraftPack = (title: string, estimates: ChordAudioEstimate[]) => {
+    const qualityIds: Record<string, string> = { major: "major", minor: "minor", diminished: "diminished", "dominant 7": "dominant7", "major 7": "major7", "minor 7": "minor7", "sus 2": "sus2", "sus 4": "sus4" };
+    const entries = estimates.map((estimate) => CHORD_LIBRARY.find((entry) => entry.root === estimate.root && entry.quality === qualityIds[estimate.quality]));
+    const id = `audio-pack-${Date.now()}`;
+    const pack: CustomPack = {
+      id,
+      title: title.slice(0, 80),
+      description: "Created from local spectrum estimates; the source recording was not stored.",
+      keyCenter: libraryFunctionKey === "any" ? "Unspecified" : libraryFunctionKey,
+      focus: "Review each tentative chord by ear before relying on the progression.",
+      chordIds: entries.map((entry) => entry?.id ?? "").slice(0, 40),
+      progression: estimates.map((estimate) => estimate.symbol).slice(0, 40),
+      rightHandPattern: customPackPattern,
+      custom: true
+    };
+    setCustomPacks((current) => [pack, ...current].slice(0, 50));
+    setActivePackId(id);
+    setWorkspace("browse");
+    setPackImportStatus(`Saved "${pack.title}" with ${pack.progression.length} tentative chord steps. Unmatched steps remain in the pack for review.`);
   };
 
   const snapshotStudent = (id: string, name: string): StudentProfile => snapshotProfile(id, name, {
@@ -1412,7 +1514,23 @@ export default function ChordLibraryExplorer() {
     setChartIssueReports((previous) => addChartIssueReport(previous, report, CHORD_LIBRARY_ID_SET));
     recordChartFeedback(chartIssueCategory);
     setChartIssueNote("");
-    setChartIssueStatus("Added to the local chart-review queue. Download the report packet to share it; the catalog was not changed.");
+    setChartIssueStatus("Added locally. Use Send to reviewers if you want to submit this note to the authenticated shared review queue.");
+  };
+
+  const sendChartIssueReport = async (report: ChartIssueReport) => {
+    if (!profileSyncConfig.baseURL || !profileSyncConfig.accountID || !profileSyncToken) { setChartIssueStatus("Connect the configured sync account before sending. The report remains local."); return; }
+    try {
+      const response = await fetch(`${profileSyncConfig.baseURL.replace(/\/+$/, "")}/community/chords/reports`, {
+        method: "POST",
+        headers: { "x-account-id": profileSyncConfig.accountID, authorization: `Bearer ${profileSyncToken}`, "content-type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ chordId: report.chordId, category: report.category, note: report.note, tuning: report.tuning, capo: report.capo, partialCapo: partialCapoOffsets })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof result.error === "string" ? result.error : `Review service returned ${response.status}.`);
+      setSubmittedIssueIds((current) => [...new Set([...current, report.id])].slice(-250));
+      setChartIssueStatus("Report sent to the authenticated reviewer queue. The shared chart itself was not modified.");
+    } catch (error) { setChartIssueStatus(error instanceof Error ? error.message : "Could not send the report. It remains stored locally."); }
   };
 
   const downloadChartIssueReports = () => {
@@ -1524,6 +1642,7 @@ export default function ChordLibraryExplorer() {
       const storedChartFeedback = window.localStorage.getItem(CHART_FEEDBACK_STORAGE_KEY);
       const storedChartIssueReports = window.localStorage.getItem(CHART_ISSUE_REPORTS_STORAGE_KEY);
       const storedPersonalShapeRatings = window.localStorage.getItem(PERSONAL_SHAPE_RATINGS_STORAGE_KEY);
+      const storedPartialCapo = window.localStorage.getItem(PARTIAL_CAPO_STORAGE_KEY);
       if (storedFavorites) {
         setFavoriteIds(JSON.parse(storedFavorites));
       }
@@ -1564,6 +1683,7 @@ export default function ChordLibraryExplorer() {
       if (storedChartFeedback) setChartFeedback(normalizeChartFeedback(JSON.parse(storedChartFeedback), CHORD_LIBRARY_ID_SET));
       if (storedChartIssueReports) setChartIssueReports(normalizeChartIssueReports(JSON.parse(storedChartIssueReports), CHORD_LIBRARY_ID_SET));
       if (storedPersonalShapeRatings) setPersonalShapeRatings(normalizePersonalShapeRatings(JSON.parse(storedPersonalShapeRatings), CHORD_LIBRARY_ID_SET));
+      if (storedPartialCapo) setPartialCapoOffsets(normalizePartialCapoOffsets(JSON.parse(storedPartialCapo), 7));
     } catch {
       // Ignore storage failures and keep the UI usable.
     } finally {
@@ -1598,6 +1718,11 @@ export default function ChordLibraryExplorer() {
     if (!storageHydrated) return;
     try { window.localStorage.setItem(PERSONAL_SHAPE_RATINGS_STORAGE_KEY, JSON.stringify(normalizePersonalShapeRatings(personalShapeRatings, CHORD_LIBRARY_ID_SET))); } catch { /* Keep personal fit ratings available for this session when storage is full. */ }
   }, [personalShapeRatings, storageHydrated]);
+
+  useEffect(() => {
+    if (!storageHydrated) return;
+    try { window.localStorage.setItem(PARTIAL_CAPO_STORAGE_KEY, JSON.stringify(normalizePartialCapoOffsets(partialCapoOffsets, 7))); } catch { /* Keep capo offsets available for this session. */ }
+  }, [baseSelectedTuning.strings.length, partialCapoOffsets, storageHydrated]);
 
   useEffect(() => {
     if (!storageHydrated) return;
@@ -1702,7 +1827,11 @@ export default function ChordLibraryExplorer() {
     earTargetRef.current = earTarget;
   }, [earTarget]);
 
-  useEffect(() => () => midiCleanupRef.current?.(), []);
+  useEffect(() => () => {
+    midiCleanupRef.current?.();
+    stopChordPlayback();
+    if (audioContextRef.current && audioContextRef.current.state !== "closed") void audioContextRef.current.close();
+  }, []);
 
   const applyCloudState = (state: StudentCloudState) => {
     const profiles = state.profiles.map((profile) => normalizeStudentProfile(profile));
@@ -2296,9 +2425,10 @@ export default function ChordLibraryExplorer() {
               {workspace === "browse" ? (
                 <div className="library-browse-view">
                   <div className="library-primary-diagram">
-                    {sightReadingMode ? <div className="library-chart-hidden" role="status">Chart hidden until you answer in sight-reading mode.</div> : <ChordDiagram chord={selectedLibraryEntry.chord} orientation={displaySettings.handedness} highContrast={displaySettings.highContrast} largeChart={displaySettings.largeCharts} simplifiedChart={displaySettings.simplifiedCharts} selectedContact={selectedChartContact} contactLabels={selectedChartContacts} onContactSelect={(contact) => { setSelectedChartContact(contact); const row = selectedChartPitchRows?.supported ? selectedChartPitchRows.rows.find((item) => item.string === 6 - contact.string && item.fret === contact.fret) : null; if (row?.midi !== null && row?.midi !== undefined) void playChordTone(row.midi); }} />}
+                    {sightReadingMode ? <div className="library-chart-hidden" role="status">Chart hidden until you answer in sight-reading mode.</div> : <ChordDiagram chord={selectedLibraryEntry.chord} orientation={displaySettings.handedness} highContrast={displaySettings.highContrast} largeChart={displaySettings.largeCharts} simplifiedChart={displaySettings.simplifiedCharts} selectedContact={selectedChartContact} contactLabels={selectedChartContacts} onContactSelect={(contact) => { setSelectedChartContact(contact); const row = selectedChartPitchRows?.supported ? selectedChartPitchRows.rows.find((item) => item.string === selectedLibraryEntry.chord.frets.length - contact.string && item.fret === contact.fret) : null; if (row?.midi !== null && row?.midi !== undefined) void playChordTone(row.midi); }} />}
+                    {displayPartialCapoOffsets.some(Boolean) ? <p className="library-chart-note-feedback">Partial capo active: {displayPartialCapoOffsets.map((fret, index) => fret ? `string ${selectedTuning.strings.length - index} +${fret}` : "").filter(Boolean).join(", ")}. Sounding-note calculations include these offsets.</p> : null}
                     {!sightReadingMode ? <p className="library-chart-note-feedback" role="status" aria-live="polite">{selectedChartNote ? `String ${selectedChartNote.string} · ${selectedChartNote.note} · ${selectedChartNote.role}. Playing isolated note.` : "Tap or focus a fretboard note to hear it and inspect its chord role."}</p> : null}
-                    {!sightReadingMode ? <details className="chord-text-description"><summary>Read chart as text</summary><p>{chordChartTextDescription(selectedLibraryEntry.chord, selectedTuning.strings.slice(-selectedLibraryEntry.chord.frets.length), capoFret)}</p></details> : null}
+                    {!sightReadingMode ? <details className="chord-text-description"><summary>Read chart as text</summary><p>{chordChartTextDescription(selectedLibraryEntry.chord, selectedTuning.strings.slice(-selectedLibraryEntry.chord.frets.length), capoFret, selectedTuning.semitoneOffsets.slice(-selectedLibraryEntry.chord.frets.length))}</p>{displayPartialCapoOffsets.some(Boolean) ? <small>Partial capo offsets: {displayPartialCapoOffsets.map((fret, index) => fret ? `string ${selectedTuning.strings.length - index} +${fret}` : "").filter(Boolean).join(", ")}.</small> : null}</details> : null}
                   </div>
                   <div className="library-primary-copy">
                     <div className="library-tag-row">
@@ -2314,7 +2444,7 @@ export default function ChordLibraryExplorer() {
                       <div><span className="label">Practice focus</span><p>{selectedLibraryEntry.practiceFocus}</p></div>
                       <div><span className="label">Frets</span><p>{selectedLibraryEntry.chord.frets.map((fret) => fret < 0 ? "X" : fret === 0 ? "O" : fret).join(" ")}</p></div>
                     </div>
-                    {!sightReadingMode ? <details className="chord-acoustic-disclosure" onToggle={(event) => setMicCheckOpen(event.currentTarget.open)}><summary>Check this chord with your microphone</summary>{micCheckOpen ? <ChordMicCheck key={`${selectedLibraryEntry.id}-${tuningId}-${capoFret}`} entry={selectedLibraryEntry} tuning={selectedTuning.strings.slice(-selectedLibraryEntry.chord.frets.length)} capo={capoFret}/> : <p>Microphone access is requested only when you start the check.</p>}</details> : null}
+                    {!sightReadingMode ? <details className="chord-acoustic-disclosure" onToggle={(event) => setMicCheckOpen(event.currentTarget.open)}><summary>Check this chord with your microphone</summary>{micCheckOpen ? <ChordMicCheck key={`${selectedLibraryEntry.id}-${tuningId}-${capoFret}-${displayPartialCapoOffsets.join("-")}`} entry={selectedLibraryEntry} tuning={selectedTuning.strings.slice(-selectedLibraryEntry.chord.frets.length)} tuningOffsets={selectedTuning.semitoneOffsets.slice(-selectedLibraryEntry.chord.frets.length)} capo={capoFret}/> : <p>Microphone access is requested only when you start the check.</p>}</details> : null}
                     {selectedFeasibility ? <section className={`library-feasibility feasibility-${selectedFeasibility.status}`} aria-label="Conservative fingering feasibility review">
                       <span className="label">Chart feasibility · {selectedFeasibility.status}</span>
                       <p>{selectedFeasibility.status === "clear" ? "No definite chart-data conflict or broad reach flag was found." : "This is a conservative chart-data review, not a claim about exact hand biomechanics."}</p>
@@ -2377,14 +2507,14 @@ export default function ChordLibraryExplorer() {
                       </div>
                       <details className="library-chart-issue-report">
                         <summary>Describe a chart issue · {chartIssueReports.length} queued</summary>
-                        <p className="muted">A report includes this chord, {selectedTuning.label}, capo {capoFret}, and your note. It stays local until you download and share it; it never edits the shared catalog.</p>
+                        <p className="muted">Reports stay on this device unless you explicitly send one to the authenticated reviewer queue. Sending includes this chart, tuning, global and partial capo, issue type, and note; it never edits the chart.</p>
                         <label htmlFor="library-chart-issue-category">Issue type</label>
                         <select id="library-chart-issue-category" value={chartIssueCategory} onChange={(event) => setChartIssueCategory(event.target.value as ChartFeedbackCategory)}><option value="soundsWrong">Sounds wrong</option><option value="unclearChart">Chart is unclear</option><option value="hardToFret">Hard to fret</option></select>
                         <label htmlFor="library-chart-issue-note">What should be reviewed?</label>
                         <textarea id="library-chart-issue-note" value={chartIssueNote} maxLength={500} onChange={(event) => setChartIssueNote(event.target.value)} placeholder="For example: the second string buzzes at this fret; check the suggested finger placement." />
                         <div className="chip-row"><button className="btn" type="button" onClick={submitChartIssueReport}>Add report</button><button className="btn ghost" type="button" onClick={downloadChartIssueReports}>Download review packet</button></div>
                         <p role="status" aria-live="polite">{chartIssueStatus}</p>
-                        {selectedIssueReports.length ? <ul aria-label="Recent reports for this chart">{selectedIssueReports.map((report) => <li key={report.id}><strong>{report.category}</strong> · {report.note} <small>({report.tuning}, capo {report.capo})</small></li>)}</ul> : null}
+                        {selectedIssueReports.length ? <ul aria-label="Recent reports for this chart">{selectedIssueReports.map((report) => <li key={report.id}><strong>{report.category}</strong> · {report.note} <small>({report.tuning}, capo {report.capo})</small>{submittedIssueIds.includes(report.id) ? <small> · sent to reviewers</small> : <button className="btn ghost" type="button" onClick={() => void sendChartIssueReport(report)}>Send to reviewers</button>}</li>)}</ul> : null}
                       </details>
                     </section> : null}
                     <div className="library-function-card">
@@ -2556,7 +2686,7 @@ export default function ChordLibraryExplorer() {
                         <ul>{fingerMovementRows.map((movement, index) => {
                           const fromFinger = movement.fromFinger;
                           const toFinger = movement.toFinger;
-                          const stringName = selectedTuning.strings[6 - movement.string] ?? "";
+                          const stringName = selectedTuning.strings[selectedTuning.strings.length - movement.string] ?? "";
                           const fromPosition = movement.fromFret < 0 ? "muted" : movement.fromFret === 0 ? "open" : `fret ${movement.fromFret}`;
                           const toPosition = movement.toFret < 0 ? "muted" : movement.toFret === 0 ? "open" : `fret ${movement.toFret}`;
                           let action: string;
@@ -2592,13 +2722,14 @@ export default function ChordLibraryExplorer() {
                       <div><label htmlFor="library-tuning">Tuning</label><select id="library-tuning" value={tuningId} onChange={(event) => setTuningId(event.target.value as TuningId)}>{TUNINGS.map((tuning) => <option key={tuning.id} value={tuning.id}>{tuning.label}</option>)}</select><p>{getChordNoteNames(selectedLibraryEntry, selectedTuning, displaySpelling, capoFret, displayKeyContext).join(" ")}</p></div>
                       <div><span>Sample voice</span><div className="chip-row">{SAMPLE_VOICES.map((voice) => <button key={voice} type="button" className={`chip ${sampleVoice === voice ? "active" : ""}`} onClick={() => setSampleVoice(voice)}>{voice}</button>)}</div><label htmlFor="sample-velocity">Velocity {Math.round(sampleVelocity * 100)}%</label><input id="sample-velocity" type="range" min="0" max="1" step="0.01" value={sampleVelocity} onChange={(event) => setSampleVelocity(Number(event.target.value))} /><p>{sampleStatus}</p><small>Register and tone controls apply equally to recorded layers and the generated fallback. Output gain is bounded and normalized by sounding-string count for fairer A/B checks.</small></div>
                     </div>
+                    <fieldset className="library-partial-capo"><legend>Partial capo · extra fret per string</legend><p className="muted">Offsets combine with the selected tuning and global capo for pitch checks, audio, and voicing ranking. 0 leaves a string uncovered.</p><div className="library-compact-controls">{displayPartialCapoOffsets.map((fret, index) => <label key={index}>String {selectedTuning.strings.length - index} · {selectedTuning.strings[index]}<input type="number" min={0} max={12} value={fret} onChange={(event) => setPartialCapoOffsets((current) => { const next = normalizePartialCapoOffsets(current, 7); const physicalIndex = 7 - selectedTuning.strings.length + index; next[physicalIndex] = Math.max(0, Math.min(12, Number(event.target.value) || 0)); return next; })}/></label>)}</div></fieldset>
                     <div className="custom-fretboard-editor">
-                      <div className="library-section-heading"><div><span className="label">Voicing builder</span><h4>Make a custom shape</h4></div><button className="btn ghost" type="button" onClick={() => setCustomFrets([-1, -1, -1, -1, -1, -1])}><LocalizedCopy id="clear" /></button></div>
+                      <div className="library-section-heading"><div><span className="label">Voicing builder</span><h4>Make a custom shape</h4></div><button className="btn ghost" type="button" onClick={() => setCustomFrets(Array(selectedTuning.strings.length).fill(-1))}><LocalizedCopy id="clear" /></button></div>
                       <p className="muted">Click a string to cycle mute, open, and frets 1–5. The chart updates immediately.</p>
                       <div className="custom-fretboard-grid" aria-label="Custom fretboard editor">
                         {customFrets.map((fret, index) => (
-                          <button key={index} type="button" className="custom-fret-cell" aria-label={`String ${index + 1}, fret ${fret < 0 ? "muted" : fret}`} onClick={() => setCustomFrets((previous) => previous.map((current, currentIndex) => currentIndex === index ? (current >= 5 ? -1 : current + 1) : current))}>
-                            <strong>{STANDARD_STRING_NOTES[index]}</strong><span>{fret < 0 ? "X" : fret === 0 ? "O" : fret}</span>
+                          <button key={index} type="button" className="custom-fret-cell" aria-label={`String ${customFrets.length - index}, fret ${fret < 0 ? "muted" : fret}`} onClick={() => setCustomFrets((previous) => previous.map((current, currentIndex) => currentIndex === index ? (current >= 5 ? -1 : current + 1) : current))}>
+                            <strong>{selectedTuning.strings.slice(-customFrets.length)[index]}</strong><span>{fret < 0 ? "X" : fret === 0 ? "O" : fret}</span>
                           </button>
                         ))}
                       </div>
@@ -2618,6 +2749,11 @@ export default function ChordLibraryExplorer() {
                       <div><span className="label">Progression packs</span><h4>Practice in context</h4></div>
                       <button className="btn ghost" type="button" onClick={() => setActivePackId("all")}>Clear pack</button>
                     </div>
+                    <details className="library-disclosure" onToggle={(event) => { if (event.currentTarget.open) setAudioPackMounted(true); }}>
+                      <summary>Draft a progression pack from local audio</summary>
+                      {audioPackMounted ? <ChordLibraryAudioPackImport onSave={saveAudioDraftPack} /> : <p className="muted">Open to analyze a short recording locally. No audio is uploaded or retained.</p>}
+                    </details>
+                    {packImportStatus ? <p role="status" aria-live="polite">{packImportStatus}</p> : null}
                     <div className="library-pack-list">
                       {allProgressionPacks.map((pack) => {
                         const unresolvedReferences = Array.isArray((pack as { unresolvedChordReferences?: unknown }).unresolvedChordReferences)
@@ -2628,6 +2764,13 @@ export default function ChordLibraryExplorer() {
                         </button>{unresolvedReferences.length ? <details><summary>{unresolvedReferences.length} preserved reference{unresolvedReferences.length === 1 ? " needs" : "s need"} review</summary><ul>{unresolvedReferences.map((reference, index) => <li key={`${reference.id}-${index}`}><strong>{reference.name || reference.id || "Unnamed chord"}</strong>: {reference.reason}</li>)}</ul></details> : null}</div>;
                       })}
                     </div>
+                    {selectedPack ? <ChordProgressionArranger
+                      pack={selectedPack}
+                      entries={CHORD_LIBRARY}
+                      onSave={(timeline) => saveArrangedTimeline(selectedPack, timeline)}
+                      onPlayChord={(chord, targetTime, voicingId) => { void playChordPreview(chord, "strum", voicingId, targetTime); }}
+                      onStop={stopChordPlayback}
+                    /> : <p className="muted">Choose a progression pack above to arrange its sections, set chord durations, and practice with a count-in.</p>}
                     <details className="library-disclosure"><summary>Create a custom pack</summary><div className="custom-pack-builder"><div><label htmlFor="custom-pack-name">Name</label><input id="custom-pack-name" value={customPackName} onChange={(event) => setCustomPackName(event.target.value)}/></div><div><label htmlFor="custom-pack-pattern">Right-hand pattern</label><select id="custom-pack-pattern" value={customPackPattern} onChange={(event) => setCustomPackPattern(event.target.value)}>{RIGHT_HAND_PATTERNS.map((pattern) => <option key={pattern} value={pattern}>{pattern}</option>)}</select></div><button className="btn primary" type="button" onClick={saveCurrentCustomPack}>Save current set</button></div></details>
                   </section>
                   <details className="library-tool-disclosure">
@@ -2642,6 +2785,8 @@ export default function ChordLibraryExplorer() {
                     <div className="instrument-profile-grid">
                       <label>Scale length (in)<input type="number" min="20" max="30" step="0.1" value={instrumentProfile.scaleLengthInches} onChange={(event) => updateInstrumentProfile({ scaleLengthInches: Math.max(20, Math.min(30, Number(event.target.value) || 25.5)) })} /></label>
                       <label>Action<select value={instrumentProfile.action} onChange={(event) => updateInstrumentProfile({ action: event.target.value as InstrumentProfile["action"] })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+                      <label>String gauge<select value={instrumentProfile.stringGauge} onChange={(event) => updateInstrumentProfile({ stringGauge: event.target.value as InstrumentProfile["stringGauge"] })}><option value="extra-light">Extra light</option><option value="light">Light</option><option value="medium">Medium</option><option value="heavy">Heavy</option></select></label>
+                      <label>Course layout<select value={instrumentProfile.courseLayout} onChange={(event) => updateInstrumentProfile({ courseLayout: event.target.value as InstrumentProfile["courseLayout"] })}><option value="single">Single strings</option><option value="paired-unison">Paired courses · unison</option><option value="paired-octave">Paired courses · octave</option></select></label>
                       <label>Preferred tuning<select value={instrumentProfile.tuningId} onChange={(event) => updateInstrumentProfile({ tuningId: event.target.value })}>{TUNINGS.map((tuning) => <option key={tuning.id} value={tuning.id}>{tuning.label}</option>)}</select></label>
                       <label>Hand span<select value={learningState.handPreference.handSpanCm} onChange={(event) => setLearningState(state => ({ ...state, handPreference: { ...state.handPreference, handSpanCm: Number(event.target.value) } }))}><option value={15}>Small · 15 cm</option><option value={19}>Medium · 19 cm</option><option value={23}>Large · 23 cm</option></select></label>
                     </div>

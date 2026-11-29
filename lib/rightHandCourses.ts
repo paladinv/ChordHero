@@ -1,6 +1,9 @@
 import type { ExerciseProgress } from "./rightHandPracticeRuntime";
 import type { PracticeResult } from "./practicePlatform";
 import { isValidRightHandTrendEvidence } from "./rightHandTrends";
+import { RIGHT_HAND_EXERCISES } from "./rightHandExercises";
+import { recommendRightHandCourseBranch as recommendBranch, type RightHandCourseBranch } from "./rightHandCourseBranches";
+export type { RightHandCourseBranch } from "./rightHandCourseBranches";
 
 export type RightHandCourse = { id: string; title: string; description: string; exercises: readonly string[] };
 export type RightHandCourseResume = { courseId: string; nextIndex: number; updatedAt: string };
@@ -27,4 +30,8 @@ export function rightHandCourseProgress(course: RightHandCourse, progress: Recor
   const unfinished = lessons.findIndex((lesson) => !lesson.practised);
   const unchecked = lessons.findIndex((lesson) => !lesson.recorded);
   return { lessons, practised: lessons.filter((lesson) => lesson.practised).length, recorded: lessons.filter((lesson) => lesson.recorded).length, nextIndex: unfinished >= 0 ? unfinished : unchecked >= 0 ? unchecked : 0, nextKind: unfinished >= 0 ? "practice" as const : unchecked >= 0 ? "recorded-check" as const : "review" as const };
+}
+
+export function recommendRightHandCourseBranch(course: RightHandCourse, events: readonly PracticeResult[], now = Date.now()): RightHandCourseBranch | null {
+  return recommendBranch(course, events, RIGHT_HAND_EXERCISES, now);
 }

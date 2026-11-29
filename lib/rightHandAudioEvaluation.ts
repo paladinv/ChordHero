@@ -31,6 +31,56 @@ export function aggregateEvaluationCohorts(results: CohortResult[]) {
   return { overall: summarize(results), cohorts: (["device", "browser", "instrument", "pickup", "noise"] as const).flatMap((dimension) => [...new Set(results.map((item) => item[dimension] ?? "not supplied"))].map((label) => ({ dimension, label, ...summarize(results.filter((item) => (item[dimension] ?? "not supplied") === label)) }))) };
 }
 
+export type EvaluationBenchmarkSnapshot = {
+  version: 1;
+  overall: ReturnType<typeof aggregateEvaluationCohorts>["overall"];
+  cohorts: ReturnType<typeof aggregateEvaluationCohorts>["cohorts"];
+};
+
+/** Validate a previously exported report before using it as a local baseline. */
+export function parseEvaluationBenchmarkSnapshot(value: unknown): EvaluationBenchmarkSnapshot {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Choose an exported Right-hand evaluation report.");
+  const source = value as Partial<EvaluationBenchmarkSnapshot>;
+  const metric = (entry: unknown) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+    const row = entry as Record<string, unknown>;
+    const countsValid = ["samples", "matched", "expected", "observed"].every((key) => Number.isInteger(row[key]) && (row[key] as number) >= 0);
+    const valuesValid = ["coveragePercent", "precisionPercent", "meanAbsoluteErrorMs", "signedBiasMs", "chordEvidenceCount", "retainedChordAgreementPercent"].every((key) => {
+      const value = row[key];
+      if (value === null) return true;
+      if (typeof value !== "number" || !Number.isFinite(value)) return false;
+      if (key.endsWith("Percent")) return value >= 0 && value <= 100;
+      return key === "signedBiasMs" || value >= 0;
+    });
+    return countsValid && valuesValid;
+  };
+  if (source.version !== 1 || !metric(source.overall) || !Array.isArray(source.cohorts) || source.cohorts.length > 300) throw new Error("Evaluation baseline must be a version 1 report with bounded cohort metrics.");
+  const cohorts = source.cohorts.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("Evaluation baseline contains a malformed cohort.");
+    const row = entry as Record<string, unknown>;
+    if (!["device", "browser", "instrument", "pickup", "noise"].includes(String(row.dimension)) || typeof row.label !== "string" || !row.label || row.label.length > 120 || !metric(row)) throw new Error("Evaluation baseline contains an invalid cohort label or metric.");
+    return row as EvaluationBenchmarkSnapshot["cohorts"][number];
+  });
+  return { version: 1, overall: source.overall!, cohorts };
+}
+
+export function compareEvaluationBenchmark(currentValue: unknown, baseline: EvaluationBenchmarkSnapshot) {
+  const current = parseEvaluationBenchmarkSnapshot(currentValue);
+  const difference = (now: number | null, before: number | null) => now === null || before === null ? null : Math.round((now - before) * 10) / 10;
+  const compare = (now: EvaluationBenchmarkSnapshot["overall"], before: EvaluationBenchmarkSnapshot["overall"]) => ({
+    coverageDelta: difference(now.coveragePercent, before.coveragePercent),
+    precisionDelta: difference(now.precisionPercent, before.precisionPercent),
+    meanAbsoluteErrorDeltaMs: difference(now.meanAbsoluteErrorMs, before.meanAbsoluteErrorMs),
+    chordAgreementDelta: difference(now.retainedChordAgreementPercent, before.retainedChordAgreementPercent)
+  });
+  const baselineCohorts = new Map(baseline.cohorts.map((cohort) => [`${cohort.dimension}:${cohort.label}`, cohort]));
+  const cohorts = current.cohorts.flatMap((cohort) => {
+    const previous = baselineCohorts.get(`${cohort.dimension}:${cohort.label}`);
+    return previous ? [{ dimension: cohort.dimension, label: cohort.label, currentSamples: cohort.samples, baselineSamples: previous.samples, ...compare(cohort, previous) }] : [];
+  });
+  return { overall: compare(current.overall, baseline.overall), matchedCohorts: cohorts.length, cohorts };
+}
+
 export type ReliabilityCalibrationSample = {
   scoreReliability?: "reliable" | "limited" | "insufficient";
   onsetMetrics: ReturnType<typeof compareReferenceOnsets>;

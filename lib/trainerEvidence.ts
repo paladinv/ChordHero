@@ -1,13 +1,53 @@
 export type EvidenceRound = {
   id: string;
+  song?: string;
   sequence: string[];
   shapeIds?: string[];
   pace: number | "manual";
   ratings: { clean: number; missed: number; needsWork: number };
-  transitionResults?: Array<{ key: string; rating: "clean" | "missed" | "needsWork" }>;
+  transitionResults?: Array<{ key: string; rating: "clean" | "missed" | "needsWork"; shapeKey?: string }>;
   ratedCoverage?: number;
   clarity?: { tuning?: string; capo?: number; challenge?: string; rhythm?: boolean; bpm?: number | null; instrumentProfile?: string; position?: string; setupKnown?: boolean };
 };
+
+export function trainerSongContextForRound(drillLabel: string, songTitle: string) {
+  const title = songTitle.trim();
+  const label = drillLabel.trim();
+  if (!title) return "";
+  return label === title || label.startsWith(`${title} ·`) || label === `Cold transfer · ${title}` || label.startsWith(`Cold transfer · ${title} ·`) ? title : "";
+}
+
+export function compareTrainerContextTransfer(rounds: EvidenceRound[], key: string) {
+  type Sample = { isolated: number[]; song: number[] };
+  const groups = new Map<string, Sample>();
+  for (const round of rounds.slice(0, 100)) {
+    const clarity = round.clarity;
+    if (round.pace === "manual" || !round.transitionResults?.length || !clarity?.setupKnown || !clarity.tuning || typeof clarity.capo !== "number" || !clarity.challenge || typeof clarity.rhythm !== "boolean" || clarity.instrumentProfile === undefined || clarity.position === undefined) continue;
+    const context = [round.pace, clarity.tuning, clarity.capo, clarity.challenge, clarity.rhythm, clarity.rhythm ? clarity.bpm : "off", clarity.instrumentProfile, clarity.position].join("|");
+    for (const result of round.transitionResults) {
+      if (result.key !== key || !result.shapeKey || result.shapeKey.length > 240) continue;
+      const id = context + "|" + result.shapeKey;
+      const sample = groups.get(id) ?? { isolated: [], song: [] };
+      const score = result.rating === "clean" ? 1 : 0;
+      (round.song?.trim() ? sample.song : sample.isolated).push(score);
+      groups.set(id, sample);
+    }
+  }
+  const best = [...groups.values()].filter((sample) => sample.isolated.length && sample.song.length)
+    .sort((left, right) => Math.min(right.isolated.length, right.song.length) - Math.min(left.isolated.length, left.song.length))[0];
+  if (!best) return null;
+  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+  const isolatedRate = mean(best.isolated);
+  const songRate = mean(best.song);
+  return {
+    isolatedRate,
+    songRate,
+    isolatedAttempts: best.isolated.length,
+    songAttempts: best.song.length,
+    differencePoints: Math.round((songRate - isolatedRate) * 100),
+    provisional: Math.min(best.isolated.length, best.song.length) < 5,
+  };
+}
 
 export function wilsonInterval(successes: number, attempts: number, z = 1.96) {
   const n = Math.max(0, Math.floor(attempts));

@@ -4,6 +4,7 @@ import { validateSoundingHarmony } from "./chordLibraryWorkflow";
 import type { ChordLabTuning } from "./chordLab";
 import { analyzeChordFunction, getFunctionOptions, scoreTransition, type HarmonyMode, type HarmonicRole } from "./harmony";
 import type { PersonalShapeRatings } from "./chordLibraryInsights";
+import { instrumentSetupAdjustment, type CourseLayout, type StringGauge } from "./chordLibrarySetup";
 const LIBRARY_ID_SET = new Set(CHORD_LIBRARY.map(entry => entry.id));
 export type ChordCollection = { id: string; name: string; chordIds: string[]; updatedAt: string };
 
@@ -21,12 +22,13 @@ export function validateChordCollections(value: unknown): ChordCollection[] {
 }
 
 
-export function scoreVoicing(entry: ChordLibraryItem, handSpanCm: number, scaleLengthInches: number, action: "low" | "medium" | "high", transitionScore?: number, tuningOffsets: readonly number[] = [0,0,0,0,0,0], capo = 0, practice?: { reps: number; clean: number; misses: number }) {
+export function scoreVoicing(entry: ChordLibraryItem, handSpanCm: number, scaleLengthInches: number, action: "low" | "medium" | "high", transitionScore?: number, tuningOffsets: readonly number[] = [0,0,0,0,0,0], capo = 0, practice?: { reps: number; clean: number; misses: number }, setup: { stringGauge?: StringGauge; courseLayout?: CourseLayout } = {}) {
   const bounded = (value: number, fallback: number, min: number, max: number) => Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
   const handSpan = bounded(handSpanCm, 19, 7, 24);
   const scaleLength = bounded(scaleLengthInches, 25.5, 20, 30);
   const capoFret = Math.round(bounded(capo, 0, 0, 24));
-  const frets = Array.from({ length: 6 }, (_, index) => {
+  const stringCount = Math.max(4, Math.min(7, entry.chord?.frets?.length ?? 6));
+  const frets = Array.from({ length: stringCount }, (_, index) => {
     const fret = entry.chord?.frets?.[index];
     return Number.isInteger(fret) && fret! >= -1 && fret! <= 24 ? fret! : -1;
   });
@@ -36,9 +38,10 @@ export function scoreVoicing(entry: ChordLibraryItem, handSpanCm: number, scaleL
   const pitchIndex:Record<string,number>={C:0,"C#":1,Db:1,D:2,"D#":3,Eb:3,E:4,F:5,"F#":6,Gb:6,G:7,"G#":8,Ab:8,A:9,"A#":10,Bb:10,B:11};
   const definition = chordQuality(entry.quality);
   const root = pitchIndex[entry.root];
-  const validOffsets = Array.isArray(tuningOffsets) && tuningOffsets.length === 6 && tuningOffsets.every(value => Number.isInteger(value) && value >= -24 && value <= 24);
-  const offsets = validOffsets ? tuningOffsets : [0,0,0,0,0,0];
-  const actualTones=new Set(frets.flatMap((fret,index)=>fret<0?[]:[((([40,45,50,55,59,64][index]+offsets[index]+fret+capoFret)%12)+12)%12]));
+  const validOffsets = Array.isArray(tuningOffsets) && tuningOffsets.length >= stringCount && tuningOffsets.slice(-stringCount).every(value => Number.isInteger(value) && value >= -24 && value <= 24);
+  const offsets = validOffsets ? tuningOffsets.slice(-stringCount) : Array(stringCount).fill(0);
+  const openMidi = stringCount === 7 ? [35,40,45,50,55,59,64] : [40,45,50,55,59,64].slice(-stringCount);
+  const actualTones=new Set(frets.flatMap((fret,index)=>fret<0?[]:[(((openMidi[index]+offsets[index]+fret+capoFret)%12)+12)%12]));
   const fingers = Array.isArray(entry.chord?.fingers) ? entry.chord.fingers : [];
   const uniqueFingers = new Set(fingers.filter((finger): finger is 1 | 2 | 3 | 4 => finger === 1 || finger === 2 || finger === 3 || finger === 4)).size;
   const completeness = definition && root !== undefined ? Math.round(definition.essential.filter(interval=>actualTones.has((root+interval+capoFret)%12)).length/definition.essential.length*100) : null;
@@ -48,21 +51,22 @@ export function scoreVoicing(entry: ChordLibraryItem, handSpanCm: number, scaleL
   const transition = bounded(transitionScore ?? 70, 70, 0, 100);
   const reachLimit = handSpan * (25.5 / scaleLength);
   const actionPenalty = action === "high" ? 12 : action === "medium" ? 5 : action === "low" ? 0 : 5;
-  const setup = bounded(Math.round(100 - Math.max(0, span + 2 - reachLimit) * 15 - actionPenalty), 50, 15, 100);
-  const components: Array<[number, number]> = [[fingering,.2],[fretSpan,.18],[100-muting*8,.08],[transition,.1],[setup,.16]];
+  const fitSetup = instrumentSetupAdjustment(setup.stringGauge ?? "light", setup.courseLayout ?? "single");
+  const setupScore = bounded(Math.round(100 - Math.max(0, span + 2 - reachLimit) * 15 - actionPenalty - fitSetup.penalty), 50, 15, 100);
+  const components: Array<[number, number]> = [[fingering,.2],[fretSpan,.18],[100-muting*8,.08],[transition,.1],[setupScore,.16]];
   if (completeness !== null) components.push([completeness,.28]);
   const weight = components.reduce((sum,[,partWeight])=>sum+partWeight,0);
   const baseScore = Math.round(components.reduce((sum,[value,partWeight])=>sum+value*partWeight,0)/weight);
   const validPractice = practice && Number.isFinite(practice.reps) && Number.isFinite(practice.clean) && Number.isFinite(practice.misses) && practice.reps > 0;
   const practiceAdjustment = validPractice ? Math.max(-6, Math.min(4, Math.round((practice.clean / Math.max(1, practice.reps) - practice.misses / Math.max(1, practice.reps)) * 6))) : 0;
   const score = bounded(baseScore + practiceAdjustment,50,0,100);
-  const reasons = [completeness === null ? `Tone coverage unavailable for unsupported quality: ${entry.quality || "unknown"}.` : `${completeness}% tone coverage estimate`, `${fingering}% fingering simplicity estimate`, `${span}-fret hand span`, `${muting} muted strings`, `${transition}% transition fit`, `${setup}% setup fit estimate`];
+  const reasons = [completeness === null ? `Tone coverage unavailable for unsupported quality: ${entry.quality || "unknown"}.` : `${completeness}% tone coverage estimate`, `${fingering}% fingering simplicity estimate`, `${span}-fret hand span`, `${muting} muted strings`, `${transition}% transition fit`, `${setupScore}% setup fit estimate`, `${setup.stringGauge ?? "light"} strings · ${setup.courseLayout ?? "single"} course layout adjustment (${fitSetup.penalty} points)`];
   if (!validOffsets) reasons.push("Invalid tuning offsets; standard tuning used for this estimate.");
   if (validPractice) reasons.push(`Practice signal ${practiceAdjustment >= 0 ? "+" : ""}${practiceAdjustment} points from ${Math.max(0, Math.round(practice.reps))} reps (${Math.max(0, Math.round(practice.clean))} clean, ${Math.max(0, Math.round(practice.misses))} misses).`);
   else reasons.push("No practice penalty: this voicing has no recorded attempts.");
   const invalidNumeric = !Number.isFinite(handSpanCm) || handSpanCm < 7 || handSpanCm > 24 || !Number.isFinite(scaleLengthInches) || scaleLengthInches < 20 || scaleLengthInches > 30 || !Number.isInteger(capo) || capo < 0 || capo > 24 || (transitionScore !== undefined && (!Number.isFinite(transitionScore) || transitionScore < 0 || transitionScore > 100));
   if (invalidNumeric) reasons.push("Invalid numeric preference normalized to a safe value.");
-  return { score, completeness, fingering, fretSpan, muting, transition, setup, span, reasons };
+  return { score, completeness, fingering, fretSpan, muting, transition, setup: setupScore, span, reasons };
 }
 
 export type VoicingRankingPreference = "default" | "easier" | "coverage" | "lower" | "transition" | "personal";
@@ -74,6 +78,8 @@ export type VoicingRankingContext = {
   capo: number;
   selected?: ChordLibraryItem | null;
   personalRatings?: PersonalShapeRatings;
+  stringGauge?: StringGauge;
+  courseLayout?: CourseLayout;
 };
 
 /** The default path intentionally returns the original array to preserve catalog order and avoid work. */
@@ -82,7 +88,7 @@ export function rankVoicings(entries: readonly ChordLibraryItem[], preference: V
   const bounded = entries.slice(0, 1000).map((entry, index) => {
     const transitionCost = context.selected && context.selected.id !== entry.id ? scoreTransition(context.selected.chord, entry.chord).score : 0;
     const score = preference === "easier" || preference === "coverage"
-      ? scoreVoicing(entry, context.handSpanCm, context.scaleLengthInches, context.action, undefined, context.tuningOffsets, context.capo)
+      ? scoreVoicing(entry, context.handSpanCm, context.scaleLengthInches, context.action, undefined, context.tuningOffsets, context.capo, undefined, context)
       : null;
     const positiveFrets = entry.chord.frets.filter(fret => fret > 0);
     const lowerFret = positiveFrets.length ? Math.max(...positiveFrets) : 0;

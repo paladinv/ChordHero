@@ -18,7 +18,8 @@ const pure = async (file, replacements = []) => {
 };
 const trend = await pure("rightHandTrends", [["import { RIGHT_HAND_EXERCISES, type RightHandTechnique } from \"./rightHandExercises\";", `const RIGHT_HAND_EXERCISES = ${JSON.stringify(exercises)};`]]);
 const trendFunction = trend.isValidRightHandTrendEvidence.toString();
-const courses = await pure("rightHandCourses", [["import { RIGHT_HAND_EXERCISES, type RightHandExercise } from \"./rightHandExercises\";", `const RIGHT_HAND_EXERCISES = ${JSON.stringify(exercises)};`], ["import { isValidRightHandTrendEvidence } from \"./rightHandTrends\";", `const isValidRightHandTrendEvidence = ${trendFunction};`]]);
+const courseBranchImplementation = compile(source("rightHandCourseBranches")).replace(/^export /gm, "").replace("function recommendRightHandCourseBranch", "function recommendBranchImplementation");
+const courses = await pure("rightHandCourses", [["import { RIGHT_HAND_EXERCISES } from \"./rightHandExercises\";", `const RIGHT_HAND_EXERCISES = ${JSON.stringify(exercises)};`], ["import { isValidRightHandTrendEvidence } from \"./rightHandTrends\";", `const isValidRightHandTrendEvidence = ${trendFunction};`], ["import { recommendRightHandCourseBranch as recommendBranch, type RightHandCourseBranch } from \"./rightHandCourseBranches\";", `${courseBranchImplementation}\nconst recommendBranch = recommendBranchImplementation;`]]);
 const learning = await pure("rightHandLearning", [["import { RIGHT_HAND_EXERCISES, type RightHandExercise } from \"./rightHandExercises\";", `const RIGHT_HAND_EXERCISES = ${JSON.stringify(exercises)};`]]);
 const teacher = await pure("rightHandTeacher");
 const participants = await pure("rightHandParticipantValidation");
@@ -36,6 +37,9 @@ assert.equal(courseStatus.practised, 1, "course counts completed practice separa
 assert.equal(courseStatus.recorded, 1, "course counts only accepted reliable timing evidence");
 assert.equal(courseStatus.nextIndex, 1);
 assert.equal(courseStatus.nextKind, "practice");
+const branchCourse = { id: "branch-test", title: "Branch test", description: "", exercises: [exercise.id] };
+const branchEvents = [recorded({ itemId: exercise.id, recordingId: "weak-a", score: 60 }), recorded({ itemId: exercise.id, recordingId: "weak-b", score: 65 })];
+assert.equal(courses.recommendRightHandCourseBranch(branchCourse, branchEvents, Date.parse("2026-10-21T00:00:00.000Z")).kind, "remedial", "repeated low accepted takes add an optional bridge lesson");
 const limitedCourse = courses.rightHandCourseProgress(course, { [exercise.id]: { ...progress[exercise.id], sessions: 2 }, [exercises[1].id]: { ...progress[exercise.id], sessions: 1 } }, [recorded({ itemId: exercise.id, scoreReliability: "limited" })]);
 assert.equal(limitedCourse.recorded, 0, "limited takes do not complete a recorded checkpoint");
 assert.equal(limitedCourse.nextKind, "recorded-check");

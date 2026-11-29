@@ -33,9 +33,9 @@ export default function SongBuilderAccessibleScore({ bars, onLocate }: Props) {
         <thead><tr><th scope="col">Location</th><th scope="col">Beat</th><th scope="col">Duration</th><th scope="col">Part</th><th scope="col">Event</th></tr></thead>
         <tbody>{bars.flatMap((bar) => {
           const cues = bar.events.slice().sort((left, right) => left.at - right.at);
-          if (!cues.length) return [<tr key={"empty-" + bar.index}><th scope="row">{bar.sectionTitle}, repeat {bar.repeat}, bar {bar.measureIndex + 1}</th><td>—</td><td>{bar.measureBeats} beats</td><td>All tracks</td><td>Empty measure</td></tr>];
+          if (!cues.length) return [<tr key={"empty-" + bar.index}><th scope="row">{bar.sectionTitle}, repeat {bar.repeat}{bar.measurePass && bar.measurePass > 1 ? `, inner pass ${bar.measurePass}` : ""}, bar {bar.measureIndex + 1}</th><td>—</td><td>{bar.measureBeats} beats</td><td>All tracks</td><td>Empty measure</td></tr>];
           return cues.map((cue, index) => <tr key={bar.index + "-" + cue.track.id + "-" + cue.event.id + "-" + index}>
-            {index === 0 ? <th scope="rowgroup" rowSpan={cues.length}>{bar.sectionTitle}, repeat {bar.repeat}, bar {bar.measureIndex + 1}</th> : null}
+            {index === 0 ? <th scope="rowgroup" rowSpan={cues.length}>{bar.sectionTitle}, repeat {bar.repeat}{bar.measurePass && bar.measurePass > 1 ? `, inner pass ${bar.measurePass}` : ""}, bar {bar.measureIndex + 1}</th> : null}
             <td>{(cue.event.startBeat + 1).toFixed(2)}</td><td>{cue.event.durationBeats.toFixed(2)} beats</td>
             <td>{cue.track.name} · {cue.track.instrument}</td>
             <td><button className="text-button" type="button" onClick={() => onLocate(bar.sectionId, cue.track.id, bar.measureIndex, cue.event.id)}>{eventDescription(cue)}</button></td>

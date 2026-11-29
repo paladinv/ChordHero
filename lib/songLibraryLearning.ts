@@ -206,6 +206,24 @@ export function auditSongArrangement(song: LibrarySong, variation?: LibrarySong[
     const counts = Object.values(section.measuresByTrack).map((measures) => measures.length);
     if (counts.length > 1 && counts.some((count) => count !== counts[0])) issues.push(`${section.title}: tracks have different measure counts.`);
     if (!sections.some((item) => item.id === section.id)) issues.push(`${section.title}: composition section is not linked to a song section.`);
+    const meter = section.timeSignature || composition.timeSignature;
+    const [meterTop, meterBottom] = meter.split("/").map(Number);
+    if (!Number.isInteger(meterTop) || ![2, 4, 8, 16].includes(meterBottom)) issues.push(`${section.title}: review the score meter before rehearsal.`);
+    const expectedBeats = Number.isFinite(meterTop) && Number.isFinite(meterBottom) && meterBottom > 0 ? meterTop * 4 / meterBottom : 4;
+    for (const [trackId, measures] of Object.entries(section.measuresByTrack)) {
+      let repeatDepth = 0;
+      measures.forEach((measure, index) => {
+        if (measure.repeatStart) repeatDepth += 1;
+        if (measure.repeatEnd && repeatDepth > 0) repeatDepth -= 1;
+        const measureBeats = Math.max(0.25, Math.min(64, measure.beats ?? expectedBeats));
+        for (const event of measure.events) if (event.startBeat < 0 || event.durationBeats <= 0 || event.startBeat + event.durationBeats > measureBeats + 0.001) {
+          issues.push(`${section.title}: ${trackId} measure ${index + 1} has an event outside its ${Number(measureBeats.toFixed(2))}-beat bar.`);
+          break;
+        }
+      });
+      if (repeatDepth > 0) issues.push(`${section.title}: ${trackId} has a repeat start with no matching repeat end.`);
+    }
+    if (!counts.some((count) => count > 0)) issues.push(`${section.title}: add score measures or mark this section as text-only before shared playback.`);
   });
   if (!song.variations.length) issues.push("Add at least one practice variation.");
   const variationIds = song.variations.map((variation) => variation.id);

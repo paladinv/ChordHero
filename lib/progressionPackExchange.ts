@@ -1,4 +1,5 @@
 import type { ChordLibraryItem, ProgressionPack } from "./chords";
+import { normalizeProgressionTimeline } from "./progressionArrangement";
 
 export const PROGRESSION_PACK_SCHEMA_VERSION = 2;
 export const CHORD_CATALOG_VERSION = 1;
@@ -6,12 +7,13 @@ const MAX_PACKS = 50;
 const MAX_REFS = 40;
 
 export type UnresolvedChordReference = { id: string; name: string; root?: string; quality?: string; reason: string };
-export type PortableProgressionPack = ProgressionPack & { custom: true; unresolvedChordReferences?: UnresolvedChordReference[] };
+export type PackChordReference = { id: string; name: string; root?: string; quality?: string; position?: string };
+export type PortableProgressionPack = ProgressionPack & { custom: true; unresolvedChordReferences?: UnresolvedChordReference[]; progressionReferences?: PackChordReference[] };
 export type ProgressionPackExport = {
   schemaVersion: typeof PROGRESSION_PACK_SCHEMA_VERSION;
   catalogVersion: number;
   exportedAt: string;
-  packs: Array<ProgressionPack & { chordReferences: Array<{ id: string; name: string; root: string; quality: string; position: string }>; unresolvedChordReferences?: UnresolvedChordReference[] }>;
+  packs: Array<ProgressionPack & { chordReferences: Array<{ id: string; name: string; root: string; quality: string; position: string }>; progressionReferences: PackChordReference[]; unresolvedChordReferences?: UnresolvedChordReference[] }>;
 };
 
 const cleanText = (value: unknown, maximum: number) => typeof value === "string" ? value.trim().replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, maximum) : "";
@@ -33,10 +35,15 @@ export function createProgressionPackExport(packs: readonly PortableProgressionP
     exportedAt: now,
     packs: packs.slice(0, MAX_PACKS).map(pack => ({
       ...pack,
-      chordIds: unique(pack.chordIds.filter(id => typeof id === "string").slice(0, MAX_REFS)),
+      chordIds: pack.chordIds.filter(id => typeof id === "string").slice(0, MAX_REFS),
       chordReferences: unique(pack.chordIds).slice(0, MAX_REFS).flatMap(id => {
         const entry = lookup.get(id);
         return entry ? [{ id: entry.id, name: entry.chord.name, root: entry.root, quality: entry.quality, position: entry.position }] : [];
+      }),
+      progressionReferences: pack.progression.slice(0, MAX_REFS).map((name, index) => {
+        const id = pack.chordIds[index] ?? "";
+        const entry = lookup.get(id);
+        return entry ? { id: entry.id, name: cleanText(name, 80) || entry.chord.name, root: entry.root, quality: entry.quality, position: entry.position } : { id, name: cleanText(name, 80) };
       }),
       unresolvedChordReferences: normalizeUnresolved(pack.unresolvedChordReferences)
     }))
@@ -59,12 +66,15 @@ export function importProgressionPacks(value: unknown, catalog: readonly ChordLi
     const chordIds = Array.isArray(item.chordIds) ? item.chordIds.slice(0, MAX_REFS).map(id => cleanText(id, 180)).filter(Boolean) : [];
     const progression = Array.isArray(item.progression) ? item.progression.slice(0, MAX_REFS).map(name => cleanText(name, 80)).filter(Boolean) : [];
     const references = Array.isArray(item.chordReferences) ? item.chordReferences.slice(0, MAX_REFS) : [];
+    const progressionReferences = Array.isArray(item.progressionReferences) ? item.progressionReferences.slice(0, MAX_REFS) : null;
     const resolved: string[] = [];
+    const resolvedByStep: string[] = [];
     const unresolved: UnresolvedChordReference[] = normalizeUnresolved(item.unresolvedChordReferences);
-    const count = Math.max(chordIds.length, references.length);
+    const sourceReferences = progressionReferences ?? references;
+    const count = progressionReferences ? progressionReferences.length : Math.max(chordIds.length, references.length);
     for (let index = 0; index < count; index++) {
-      const reference = references[index] && typeof references[index] === "object" && !Array.isArray(references[index]) ? references[index] as Record<string, unknown> : {};
-      const originalId = cleanText(reference.id, 180) || chordIds[index] || "";
+      const reference = sourceReferences[index] && typeof sourceReferences[index] === "object" && !Array.isArray(sourceReferences[index]) ? sourceReferences[index] as Record<string, unknown> : {};
+      const originalId = cleanText(reference.id, 180) || (progressionReferences ? "" : chordIds[index] || "");
       const name = cleanText(reference.name, 80) || progression[index] || "";
       const root = cleanText(reference.root, 8), quality = cleanText(reference.quality, 48);
       let match = byId.get(originalId);
@@ -72,24 +82,31 @@ export function importProgressionPacks(value: unknown, catalog: readonly ChordLi
         const candidates = byName.get(name.toLocaleLowerCase()) ?? [];
         match = candidates.find(entry => (!root || entry.root === root) && (!quality || entry.quality === quality)) ?? (candidates.length === 1 ? candidates[0] : undefined);
       }
-      if (match) resolved.push(match.id);
+      if (match) { resolved.push(match.id); resolvedByStep.push(match.id); }
       else {
         unresolved.push({ id: originalId, name, root: root || undefined, quality: quality || undefined, reason: "No unambiguous chord match exists in this catalog version." });
+        resolvedByStep.push("");
       }
     }
-    unresolvedCount += unresolved.length;
+    const uniqueUnresolved = [...new Map(unresolved.map((item) => [`${item.id}|${item.name}`, item])).values()].slice(0, MAX_REFS);
+    unresolvedCount += uniqueUnresolved.length;
     const sourceId = cleanText(item.id, 80);
+    const timeline = normalizeProgressionTimeline(item.timeline, { chordIds: resolvedByStep, progression });
+    if (Array.isArray((item.timeline as Record<string, unknown> | undefined)?.steps)) {
+      timeline.steps = timeline.steps.map((step, index) => ({ ...step, chordId: resolvedByStep[index] ?? "" }));
+    }
     return [{
       id: idPrefix === "stored" && sourceId ? sourceId : `${idPrefix}-${Date.now()}-${packIndex}-${sourceId || "pack"}`,
       title,
       description: cleanText(item.description, 300) || "Imported practice set.",
       keyCenter: cleanText(item.keyCenter, 12) || "any",
       focus: cleanText(item.focus, 300) || "Imported chord practice.",
-      chordIds: unique(resolved).slice(0, MAX_REFS),
+      chordIds: resolved.slice(0, MAX_REFS),
       progression,
       rightHandPattern: cleanText(item.rightHandPattern, 120) || "Down strums",
+      timeline,
       custom: true,
-      unresolvedChordReferences: unresolved.slice(0, MAX_REFS)
+      unresolvedChordReferences: uniqueUnresolved
     }];
   });
   return { packs, unresolvedCount, migratedLegacy: legacy };

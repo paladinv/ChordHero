@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { beatsPerBar, paginateArrangementItems, type ExpandedOccurrence } from "../../lib/chordChartArrangement";
-import type { ChartPartInstrument, SavedInstrumentPart, SavedPartVoicing } from "../../lib/chordChartParts";
+import { analyzeInstrumentPartFit, parseSavedPartChord, parseSavedPartChordSymbols, savedPartVoicingMidiNotes, type ChartPartInstrument, type PartRhythmAction, type SavedInstrumentPart, type SavedPartVoicing } from "../../lib/chordChartParts";
 
 /** The optional section-level material shown alongside the arrangement. */
 export type ArrangementCue = {
@@ -216,8 +216,90 @@ export function ArrangementPreview({ sequence, cues, printable = false }: Arrang
   );
 }
 
+function SavedPartsAudition({ parts, bpm }: { parts: SavedInstrumentPart[]; bpm: number }) {
+  const [status, setStatus] = useState("Audio audition is idle. Saved parts are synthesized locally only after you press Play.");
+  const contextRef = useRef<AudioContext | null>(null);
+  const sourcesRef = useRef<AudioScheduledSourceNode[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const release = useCallback(() => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = null;
+    sourcesRef.current.forEach((source) => { try { source.stop(); } catch { /* source may have already ended */ } });
+    sourcesRef.current = [];
+    const context = contextRef.current;
+    contextRef.current = null;
+    if (context && context.state !== "closed") void context.close();
+  }, []);
+  useEffect(() => () => release(), [release, parts]);
+  const stop = () => { release(); setStatus("Combined audition stopped; scheduled audio was released."); };
+  const play = async () => {
+    release();
+    const solos = parts.filter((part) => part.solo);
+    const audible = parts.filter((part) => !part.muted && (!solos.length || part.solo));
+    if (!audible.length) { setStatus("No audible parts. Unmute a part or clear solo selections."); return; }
+    const AudioCtor = window.AudioContext ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtor) { setStatus("Web Audio is unavailable in this browser."); return; }
+    const context = new AudioCtor();
+    contextRef.current = context;
+    await context.resume().catch(() => undefined);
+    const beatSeconds = 60 / Math.max(30, Math.min(240, bpm));
+    const origin = context.currentTime + 0.08;
+    const nodes: AudioScheduledSourceNode[] = [];
+    let finalEnd = origin;
+    let played = 0;
+    audible.forEach((part) => {
+      const symbols = part.chords.split(/[\s,|;]+/).slice(0, 32).flatMap((token) => parseSavedPartChordSymbols(token, 1));
+      if (!symbols.length) return;
+      const bus = context.createGain();
+      bus.gain.value = 0.12 * (part.volume ?? 0.8);
+      bus.connect(context.destination);
+      const actions: PartRhythmAction[] = part.rhythmActions?.length ? part.rhythmActions : ["down", "rest", "down", "rest"];
+      const meter = part.meter?.match(/^(\d{1,2})\/(2|4|8|16)$/);
+      const beatsPerBar = meter ? Math.max(1, Math.min(32, Number(meter[1]) * 4 / Number(meter[2]))) : 4;
+      const beatsPerChord = part.barCount ? Math.max(0.25, Math.min(16, beatsPerBar * part.barCount / symbols.length)) : 2;
+      symbols.slice(0, 16).forEach((symbol, chordIndex) => {
+        const identity = parseSavedPartChord(symbol);
+        const voicing = part.voicings?.find((candidate) => candidate.chord === symbol) ?? part.voicings?.find((candidate) => { const parsed = parseSavedPartChord(candidate.chord); return parsed && identity && parsed.root === identity.root && parsed.quality === identity.quality; });
+        if (!voicing) return;
+        const notes = savedPartVoicingMidiNotes(part, voicing).flatMap((midi, string) => midi === null ? [] : [{ midi, string }]);
+        const slotsPerChord = Math.min(32, Math.max(1, Math.ceil(beatsPerChord * 2)));
+        for (let slot = 0; slot < slotsPerChord; slot += 1) {
+          const action = actions[slot % actions.length];
+          if (!action || action === "rest") continue;
+          const ordered = action.endsWith("up") ? notes.slice().reverse() : notes;
+          const chordStart = origin + (Math.max(0, part.entryBeat ?? 0) + chordIndex * beatsPerChord + slot * 0.5) * beatSeconds;
+          if (chordStart - origin > 30) continue;
+          ordered.forEach(({ midi }, stringIndex) => {
+            const oscillator = context.createOscillator();
+            const envelope = context.createGain();
+            const start = chordStart + stringIndex * 0.012;
+            const velocity = action.startsWith("accented-") ? 0.34 : 0.24;
+            oscillator.type = "triangle";
+            oscillator.frequency.value = 440 * Math.pow(2, (midi - 69) / 12);
+            envelope.gain.setValueAtTime(0.0001, start);
+            envelope.gain.exponentialRampToValueAtTime(velocity, start + 0.012);
+            envelope.gain.exponentialRampToValueAtTime(0.0001, start + 0.24);
+            oscillator.connect(envelope).connect(bus);
+            oscillator.start(start);
+            oscillator.stop(start + 0.27);
+            nodes.push(oscillator);
+            finalEnd = Math.max(finalEnd, start + 0.3);
+            played += 1;
+          });
+        }
+      });
+    });
+    if (!played) { release(); setStatus("No verified saved shapes matched these part progressions, so nothing was played."); return; }
+    sourcesRef.current = nodes;
+    const seconds = Math.min(30_000, Math.max(0, finalEnd - context.currentTime) * 1000) + 350;
+    timerRef.current = window.setTimeout(() => { release(); setStatus(`Finished local combined audition · ${audible.length} part${audible.length === 1 ? "" : "s"}, ${Math.round(bpm)} BPM.`); }, seconds);
+    setStatus(`Playing ${audible.length} saved part${audible.length === 1 ? "" : "s"} together at ${Math.round(bpm)} BPM; part meter, length, entry, rhythm, and mix are approximated. Audio is synthetic and local.`);
+  };
+  return <div className="chart-action-row chart-part-audition"><button className="btn" type="button" onClick={() => void play()}>Audition saved parts together</button><button className="btn ghost" type="button" onClick={stop}>Stop</button><span className="chart-evidence" role="status" aria-live="polite">{status}</span></div>;
+}
+
 export function ChartInstrumentPartsEditor({
-  parts, sections, instrumentLabels, tuningChoices, disabled, maxParts, practiceSummary, onAdd, onUpdate, onRemove, onGenerateVoicings, onPractice,
+  parts, sections, instrumentLabels, tuningChoices, disabled, maxParts, practiceSummary, bpm, onAdd, onUpdate, onRemove, onGenerateVoicings, onPractice,
 }: {
   parts: SavedInstrumentPart[];
   sections: string[];
@@ -226,15 +308,18 @@ export function ChartInstrumentPartsEditor({
   disabled: boolean;
   maxParts: number;
   practiceSummary: Record<string, { checks: number; clean: number; missed: number; hitRatePercent: number | null; latestAt: string | null }>;
+  bpm: number;
   onAdd: () => void;
   onUpdate: (id: string, patch: Partial<SavedInstrumentPart>) => void;
   onRemove: (id: string) => void;
   onGenerateVoicings: (part: SavedInstrumentPart) => SavedPartVoicing[];
   onPractice: (part: SavedInstrumentPart, chord: string, outcome: "clean" | "missed") => void;
 }) {
+  const fitReport = useMemo(() => analyzeInstrumentPartFit(parts), [parts]);
   return <section className="chart-control-group chart-instrument-parts" aria-label="Saved multi-instrument parts">
     <div className="chart-control-heading"><div><span className="label">Arrangement parts · {parts.length}/{maxParts}</span><h2>Save instrument-specific parts</h2></div><button className="btn" type="button" disabled={disabled || parts.length >= maxParts} onClick={onAdd}>Add part</button></div>
-    <p className="muted">Each part keeps its instrument, tuning, capo, chord-symbol sequence, and generated shapes with the chart. Shape generation is bounded; each saved voicing is rechecked against its chord formula and the part&apos;s tuning/capo. Changes remain a draft until you save the chart.</p>
+    <p className="muted">Each part keeps its instrument, tuning, capo, chord-symbol sequence, rhythm, mix, and generated shapes with the chart. Shape generation is bounded; each saved voicing is rechecked against its chord formula and the part&apos;s tuning/capo. Changes remain a draft until you save the chart.</p>
+    {parts.length ? <SavedPartsAudition parts={parts} bpm={bpm} /> : null}
     {parts.length ? <div className="chart-section-cue-grid">{parts.map((part) => {
       const choices = tuningChoices[part.instrument];
       const currentTuning = part.tuning.join(" ");
@@ -252,6 +337,13 @@ export function ChartInstrumentPartsEditor({
           if (choice) onUpdate(part.id, { tuning: choice.notes.slice(), voicings: [] });
         }}>{!hasTuningChoice ? <option value="custom">Custom · {currentTuning}</option> : null}{choices.map((choice) => <option key={choice.notes.join("-")} value={choice.notes.join(" ")}>{choice.label} · {choice.notes.join(" ")}</option>)}</select></label>
         <label>Capo<input disabled={disabled} type="number" min={0} max={24} value={part.capo} onChange={(event) => onUpdate(part.id, { capo: Math.max(0, Math.min(24, Number(event.target.value) || 0)), voicings: [] })} /></label>
+        <label>Part meter<select disabled={disabled} value={part.meter ?? ""} onChange={(event) => onUpdate(part.id, { meter: event.target.value || undefined })}><option value="">Follow chart</option>{["2/4", "3/4", "4/4", "6/8", "12/8"].map((meter) => <option key={meter}>{meter}</option>)}</select></label>
+        <label>Part bars<input disabled={disabled} type="number" min={1} max={1000} placeholder="Follow chart" value={part.barCount ?? ""} onChange={(event) => onUpdate(part.id, { barCount: event.target.value ? Math.max(1, Math.min(1000, Number(event.target.value) || 1)) : undefined })} /></label>
+        <label>Entry beat<input disabled={disabled} type="number" min={0} max={64} step={0.5} placeholder="0" value={part.entryBeat ?? ""} onChange={(event) => onUpdate(part.id, { entryBeat: event.target.value ? Math.max(0, Math.min(64, Number(event.target.value) || 0)) : undefined })} /></label>
+        <label>Part rhythm<select disabled={disabled} value={part.rhythmActions?.join(",") ?? ""} onChange={(event) => onUpdate(part.id, { rhythmActions: event.target.value ? event.target.value.split(",") as PartRhythmAction[] : undefined })}><option value="">No override · follow chart</option><option value="down,up,down,up">Eighth-note down/up</option><option value="down,rest,down,rest">Quarter-note downs</option><option value="down,rest,rest,rest">Half-time downbeat</option><option value="accented-down,up,down,up">Accented down/up</option></select></label>
+        <label>Part volume<input aria-label={`${part.name} part volume`} disabled={disabled} type="range" min={0} max={1} step={0.05} value={part.volume ?? 0.8} onChange={(event) => onUpdate(part.id, { volume: Number(event.target.value) })} /></label>
+        <label className="chart-checkbox"><input disabled={disabled} type="checkbox" checked={Boolean(part.muted)} onChange={(event) => onUpdate(part.id, { muted: event.target.checked })} />Mute in combined audition</label>
+        <label className="chart-checkbox"><input disabled={disabled} type="checkbox" checked={Boolean(part.solo)} onChange={(event) => onUpdate(part.id, { solo: event.target.checked })} />Solo in combined audition</label>
         <label>Chord sequence<textarea disabled={disabled} maxLength={4000} value={part.chords} placeholder="e.g. G D Em C" onChange={(event) => onUpdate(part.id, { chords: event.target.value, voicings: [] })} /></label>
         <div className="chart-action-row"><button className="btn" type="button" disabled={disabled || !part.chords.trim()} onClick={() => onUpdate(part.id, { voicings: onGenerateVoicings(part) })}>Generate &amp; validate playable shapes</button><span className="muted">Search uses this part&apos;s tuning and capo; up to 32 symbols × 2 shapes.</span></div>
         {part.voicings?.length ? <div className="chart-generated-list" aria-label={`${part.name} verified voicings`}>{part.voicings.map((voicing, index) => {
@@ -261,6 +353,13 @@ export function ChartInstrumentPartsEditor({
         <button className="btn ghost" type="button" disabled={disabled} onClick={() => onRemove(part.id)}>Remove {part.name || "part"}</button>
       </article>;
     })}</div> : <p className="muted">No saved instrument parts yet. Add a part to capture a separate progression, tuning, and capo for another band role or instrument.</p>}
+    {parts.length > 1 ? <div className="chart-part-fit" aria-label="Combined band arrangement check">
+      <h3>Combined part fit · {fitReport.chordCount} chord identities</h3>
+      <p className="muted">Conservative local check from verified shapes and standard string-octave assumptions. Density and low-register flags are prompts to listen, not arrangement rules.</p>
+      {fitReport.state === "needs-voicings" ? <p role="status">Generate verified voicings for at least one part to compare their combined pitch coverage.</p> : null}
+      {fitReport.issues.length ? <ul className="chart-health-list">{fitReport.issues.slice(0, 24).map((issue, index) => <li key={issue.kind + "-" + issue.chord + "-" + index} className={issue.kind === "unvoiced" || issue.kind === "missing-tone" || issue.kind === "timing-conflict" || issue.kind === "rhythm-conflict" ? "chart-health-warn" : ""}><strong>{issue.chord} · {issue.kind.replace(/-/g, " ")}</strong><span>{issue.detail} · {issue.parts.join(", ")}</span></li>)}</ul>
+        : fitReport.state === "ready" ? <p className="chart-health-ok" role="status">Saved parts cover their chord formulas with no flagged low-register clusters or heavy doubling.</p> : null}
+    </div> : <p className="muted">Add a second part to check combined chord-tone coverage, doubling, and close low-register notes.</p>}
   </section>;
 }
 

@@ -1,4 +1,4 @@
-export type AudioIndicator = { kind: "weak-attack" | "sustained-energy" | "roughness"; confidence: number; count: number; explanation: string };
+export type AudioIndicator = { kind: "weak-attack" | "sustained-energy" | "roughness" | "ringing-on-muted"; confidence: number; count: number; explanation: string };
 export type DynamicsEvidence = { consistency: number | null; deliberateAccentScore: number | null; attackRms: number[]; confidence: number; note: string };
 const score = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
 function rms(samples: Float32Array, start: number, end: number) {
@@ -7,7 +7,7 @@ function rms(samples: Float32Array, start: number, end: number) {
   return Math.sqrt(sum / Math.max(1, count));
 }
 /** Bounded, time-domain indicators only: these cannot diagnose a string or confirm fret buzz. */
-export function measureAudioEvidence(samples: Float32Array, sampleRate: number, attacks: { ms: number; step: number }[], noiseFloor: number, expectedAccents?: number[]) {
+export function measureAudioEvidence(samples: Float32Array, sampleRate: number, attacks: { ms: number; step: number }[], noiseFloor: number, expectedAccents?: number[], expectedMutedSteps: readonly number[] = []) {
   const observations = attacks.slice(0, 64).map(({ ms, step }, index) => {
     const at = Math.round(ms * sampleRate / 1000);
     const attack = rms(samples, at, at + sampleRate * .065);
@@ -27,6 +27,7 @@ export function measureAudioEvidence(samples: Float32Array, sampleRate: number, 
   const add = (kind: AudioIndicator["kind"], count: number, explanation: string) => { if (count && confidence >= 35) indicators.push({ kind, count, confidence, explanation }); };
   add("weak-attack", observations.filter((o) => o.attack < median * .55 && o.attack < o.before * 1.6).length, "Lower attack RMS and weak rise relative to this take. A quiet intentional stroke, mic processing, or incomplete contact can look alike.");
   add("sustained-energy", observations.filter((o) => o.tail > o.attack * .72 && o.tail > noiseFloor * 2).length, "Energy remains high 160–280 ms after an attack. This can indicate ringing, but sustain and the next stroke can produce the same result; listen before muting more.");
+  add("ringing-on-muted", observations.filter((o) => expectedMutedSteps.includes(o.step) && o.tail > o.attack * .72 && o.tail > noiseFloor * 2).length, "Elevated tail energy followed a step labelled as muted. This is a pattern-aware listening cue only: neighboring chord resonance, sustain, room response, or mic processing can produce the same signal.");
   add("roughness", observations.filter((o) => o.roughness > .65 && o.attack > noiseFloor * 3).length, "Elevated sample-to-sample high-frequency energy. Possible buzz-like roughness, pick scrape, distortion, or room noise; not a confirmed buzz diagnosis.");
   const mean = levels.reduce((a, b) => a + b, 0) / Math.max(1, levels.length);
   const cv = mean ? Math.sqrt(levels.reduce((sum, n) => sum + (n - mean) ** 2, 0) / Math.max(1, levels.length)) / mean : 1;

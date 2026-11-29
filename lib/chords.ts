@@ -59,6 +59,15 @@ export type ProgressionPack = {
   chordIds: string[];
   progression: string[];
   rightHandPattern: string;
+  timeline?: ProgressionTimeline;
+};
+
+export type ProgressionTimeline = {
+  bpm: number;
+  beatsPerBar: number;
+  countInBars: number;
+  repeatCount: number;
+  steps: Array<{ chordId: string; section: string; beats: number }>;
 };
 
 const makeContexts = (

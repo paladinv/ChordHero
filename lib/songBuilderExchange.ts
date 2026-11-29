@@ -1,5 +1,6 @@
 import type { LibrarySong, SongComposition, SongCompositionEvent, SongCompositionTrack, SongInstrument } from "./songLibrary";
 import { barBeatSeconds, barSecondsBeat, buildSongTimeline, createSongComposition, eventMidiPitches, measureQuarterBeats, meterParts } from "./songBuilder";
+import { songTrackMidiChannel } from "./songBuilderMidi";
 
 const uid = () => crypto.randomUUID();
 const supportedMeter = (value: string) => /^(?:[1-9]|1[0-6])\/(?:2|4|8|16)$/.test(value);
@@ -15,6 +16,33 @@ function variable(value: number) { let number = Math.max(0, Math.round(value)); 
 const be = (value: number, length: number) => Array.from({ length }, (_, i) => (value >>> ((length - i - 1) * 8)) & 255);
 const ascii = (value: string) => [...value].map((character) => character.charCodeAt(0));
 const meta = (type: number, bytes: number[]) => [255, type, ...variable(bytes.length), ...bytes];
+const KEY_FIFTHS: Record<string, number> = { C: 0, G: 1, D: 2, A: 3, E: 4, B: 5, "F#": 6, "C#": 7, F: -1, Bb: -2, Eb: -3, Ab: -4, Db: -5, Gb: -6, Cb: -7 };
+function midiKeySignature(value: string): [number, number] {
+  const match = value.match(/^([A-G](?:#|b)?)(m?)$/);
+  if (!match) return [0, 0];
+  const minor = Boolean(match[2]);
+  const root = match[1];
+  if (minor) {
+    const minorKeys: Record<string, number> = { A: 0, E: 1, B: 2, "F#": 3, "C#": 4, "G#": 5, "D#": 6, "A#": 7, D: -1, G: -2, C: -3, F: -4, Bb: -5, Eb: -6, Ab: -7 };
+    return [minorKeys[root] ?? 0, 1];
+  }
+  return [KEY_FIFTHS[root] ?? 0, 0];
+}
+function keyFromFifths(fifths: number, minor: boolean) {
+  const major = ["Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#"];
+  const minorKeys = ["Abm", "Ebm", "Bbm", "Fm", "Cm", "Gm", "Dm", "Am", "Em", "Bm", "F#m", "C#m", "G#m", "D#m", "A#m"];
+  return (minor ? minorKeys : major)[Math.max(0, Math.min(14, fifths + 7))];
+}
+function musicXmlKey(value: string) { const [fifths, mode] = midiKeySignature(value); return `<key><fifths>${fifths}</fifths><mode>${mode ? "minor" : "major"}</mode></key>`; }
+function musicXmlNotePitch(midi: number, key: string) {
+  const pitch = ((midi % 12) + 12) % 12;
+  const flatKey = /^(F|Bb|Eb|Ab|Db|Gb|Cb|Dm|Gm|Cm|Fm|Bbm|Ebm)$/.test(key);
+  const spellings: Array<[string, number]> = flatKey
+    ? [["C", 0], ["D", -1], ["D", 0], ["E", -1], ["E", 0], ["F", 0], ["G", -1], ["G", 0], ["A", -1], ["A", 0], ["B", -1], ["B", 0]]
+    : [["C", 0], ["C", 1], ["D", 0], ["D", 1], ["E", 0], ["F", 0], ["F", 1], ["G", 0], ["G", 1], ["A", 0], ["A", 1], ["B", 0]];
+  const [step, alter] = spellings[pitch];
+  return `<step>${step}</step>${alter ? `<alter>${alter}</alter>` : ""}<octave>${Math.floor(midi / 12) - 1}</octave>`;
+}
 function midiTrack(events: { tick: number; bytes: number[]; priority?: number }[]) {
   events.sort((a, b) => a.tick - b.tick || (a.priority ?? 1) - (b.priority ?? 1));
   let last = 0; const bytes: number[] = [];
@@ -56,19 +84,67 @@ export function exportMidi(song: LibrarySong): Blob {
     });
     for (const mark of [...(bar.tempoChanges ?? []), ...rampTempoPoints]) conductor.push({ tick: tick + Math.round(mark.beat * ppq), bytes: meta(81, be(Math.round(60000000 / mark.bpm),3)) });
     conductor.push({ tick, bytes: meta(81, be(Math.round(60000000 / bar.bpm), 3)) }, { tick, bytes: meta(88, [numerator, Math.log2(denominator), 24, 8]) });
+    if (bar.index === 0 || timeline.bars[bar.index - 1]?.key !== bar.key) { const [fifths, minor] = midiKeySignature(bar.key); conductor.push({ tick, bytes: meta(89, [fifths & 255, minor]) }); }
     if (bar.measureIndex === 0) conductor.push({ tick, bytes: meta(6, [...new TextEncoder().encode(bar.sectionTitle)]) });
     tick += bar.measureBeats * ppq;
   });
-  const melodicChannels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15];
-  let melodicChannelIndex = 0;
   const tracks = song.composition.tracks.map((track) => {
-    const channel = track.instrument === "percussion" ? 9 : melodicChannels[melodicChannelIndex++];
-    const program = track.instrument === "bass" ? 33 : track.instrument === "ukulele" ? 24 : track.instrument === "piano" ? 0 : track.instrument === "vocals" ? 54 : 27;
-    const events = [{ tick: 0, bytes: meta(3, [...new TextEncoder().encode(track.name)]) }, ...(track.instrument === "percussion" ? [] : [{ tick: 0, bytes: [192 | channel, program] }]), { tick: 0, bytes: [176 | channel, 7, Math.round((track.muted || song.composition!.tracks.some((item) => item.solo) && !track.solo ? 0 : track.volume ?? 1) * 127)] }, { tick: 0, bytes: [176 | channel, 10, Math.round(((track.pan ?? 0) + 1) * 63.5)] }];
+    const channel = songTrackMidiChannel(track, song.composition!.tracks);
+    const program = track.soundfontProgram ?? (track.instrument === "bass" ? 33 : track.instrument === "ukulele" ? 24 : track.instrument === "piano" ? 0 : track.instrument === "vocals" ? 54 : 27);
+    const events: Array<{ tick: number; bytes: number[]; priority?: number }> = [{ tick: 0, bytes: meta(3, [...new TextEncoder().encode(track.name)]), priority: -3 }, ...(track.instrument === "percussion" ? [] : [{ tick: 0, bytes: [192 | channel, program], priority: -2 }, { tick: 0, bytes: [176 | channel, 101, 0], priority: -2 }, { tick: 0, bytes: [176 | channel, 100, 0], priority: -2 }, { tick: 0, bytes: [176 | channel, 6, 12], priority: -2 }, { tick: 0, bytes: [176 | channel, 38, 0], priority: -2 }, { tick: 0, bytes: [176 | channel, 101, 127], priority: -2 }, { tick: 0, bytes: [176 | channel, 100, 127], priority: -2 }]), { tick: 0, bytes: [176 | channel, 7, Math.round((track.muted || song.composition!.tracks.some((item) => item.solo) && !track.solo ? 0 : track.volume ?? 1) * 127)], priority: -1 }, { tick: 0, bytes: [176 | channel, 10, Math.round(((track.pan ?? 0) + 1) * 63.5)], priority: -1 }];
+    const controllerNumber: Record<string, number> = { volume: 7, pan: 10, expression: 11, modulation: 1, sustain: 64, reverb: 91 };
+    timeline.bars.forEach((bar) => {
+      const occurrence = song.composition!.sections.find((item) => item.id === bar.sectionId);
+      const source = occurrence?.linkedTo ? song.composition!.sections.find((item) => item.id === occurrence.linkedTo) : undefined;
+      const points = new Map([...(source?.midiAutomation ?? []), ...(occurrence?.midiAutomation ?? [])].map((point) => [`${point.trackId}:${point.kind}:${point.measure}:${point.beat}`, point] as const));
+      const mixPoints = new Map([...(source?.mixAutomation ?? []), ...(occurrence?.mixAutomation ?? [])].map((point) => [`${point.trackId}:${point.measure}:${point.beat}`, point] as const));
+      const sectionMix = { ...(source?.mixByTrack?.[track.id] ?? {}), ...(occurrence?.mixByTrack?.[track.id] ?? {}) };
+      if (bar.measureIndex === 0) {
+        if (sectionMix.volume !== undefined) events.push({ tick: starts.get(bar.index) ?? 0, bytes: [176 | channel, 7, Math.round(sectionMix.volume * 127)], priority: 0 });
+        if (sectionMix.pan !== undefined) events.push({ tick: starts.get(bar.index) ?? 0, bytes: [176 | channel, 10, Math.round((sectionMix.pan + 1) * 63.5)], priority: 0 });
+        if (sectionMix.reverb !== undefined) events.push({ tick: starts.get(bar.index) ?? 0, bytes: [176 | channel, 91, Math.round(sectionMix.reverb * 127)], priority: 0 });
+      }
+      for (const point of mixPoints.values()) {
+        if (point.trackId !== track.id || point.measure !== bar.measureIndex + 1) continue;
+        const at = (starts.get(bar.index) ?? 0) + Math.round(point.beat * ppq);
+        if (point.volume !== undefined) events.push({ tick: at, bytes: [176 | channel, 7, Math.round(point.volume * 127)], priority: 0 });
+        if (point.pan !== undefined) events.push({ tick: at, bytes: [176 | channel, 10, Math.round((point.pan + 1) * 63.5)], priority: 0 });
+        if (point.reverb !== undefined) events.push({ tick: at, bytes: [176 | channel, 91, Math.round(point.reverb * 127)], priority: 0 });
+      }
+      for (const point of points.values()) {
+        if (point.trackId !== track.id || point.measure !== bar.measureIndex + 1) continue;
+        const at = (starts.get(bar.index) ?? 0) + Math.round(point.beat * ppq);
+        if (point.kind === "program") {
+          if (track.instrument !== "percussion") events.push({ tick: at, bytes: [192 | channel, point.value], priority: 0 });
+        } else {
+          const controller = controllerNumber[point.kind];
+          if (controller !== undefined) events.push({ tick: at, bytes: [176 | channel, controller, point.value], priority: 0 });
+        }
+      }
+    });
     const secondsToTicks = (seconds: number) => { const bar = timeline.bars.find((item) => seconds >= item.startsAt && seconds < item.startsAt + item.duration) ?? timeline.bars.at(-1)!; return Math.round((starts.get(bar.index) ?? 0) + barSecondsBeat(bar, Math.max(0,seconds - bar.startsAt)) * ppq); };
-    timeline.events.filter((cue) => cue.track.id === track.id).forEach((cue) => cue.pitches.forEach((pitch) => {
-      events.push({ tick: secondsToTicks(cue.at), bytes: [144 | channel, pitch, cue.event.accent ? 115 : 90] }, { tick: secondsToTicks(cue.at + cue.duration), bytes: [128 | channel, pitch, 0] });
-    }));
+    const dynamicVelocity: Record<string, number> = { pp: 30, p: 45, mp: 62, mf: 82, f: 104, ff: 120 };
+    timeline.events.filter((cue) => cue.track.id === track.id).forEach((cue) => {
+      const startTick = secondsToTicks(cue.at);
+      const articulationScale = cue.event.articulation === "staccato" || cue.event.technique === "palm-mute" ? 0.55 : cue.event.articulation === "tenuto" ? 1 : cue.event.articulation === "marcato" ? 0.68 : 0.82;
+      const endTick = secondsToTicks(cue.at + cue.duration * articulationScale);
+      const velocity = Math.max(1, Math.min(127, Math.round((cue.event.velocity ?? 0.75) / 0.75 * (dynamicVelocity[cue.event.dynamic ?? ""] ?? 90) * (cue.event.accent || cue.event.articulation === "marcato" ? 1.15 : 1))));
+      cue.pitches.forEach((pitch) => events.push({ tick: startTick, bytes: [144 | channel, pitch, velocity], priority: 1 }, { tick: endTick, bytes: [128 | channel, pitch, 0], priority: 0 }));
+      if (track.instrument === "percussion" || cue.event.kind !== "note" || cue.pitches.length !== 1) return;
+      const currentPitch = cue.pitches[0];
+      const targetPitch = cue.event.technique === "slide" && cue.event.string ? track.tuning[track.tuning.length - cue.event.string] + track.capo + (cue.event.slideToFret ?? cue.event.fret ?? 0) : currentPitch + (cue.event.bendSemitones ?? 2);
+      const semitones = cue.event.technique === "slide" ? targetPitch - currentPitch : cue.event.bendSemitones ?? 2;
+      const wheel = (amount: number) => Math.max(0, Math.min(16383, Math.round(8192 + amount / 12 * 8192)));
+      if (cue.event.technique === "bend" || cue.event.technique === "slide") {
+        const bendAt = cue.event.technique === "bend" ? secondsToTicks(cue.at + Math.min(0.12, cue.duration * 0.18)) : startTick;
+        events.push({ tick: startTick, bytes: [224 | channel, 0, 64], priority: 0 }, { tick: bendAt, bytes: [224 | channel, wheel(semitones) & 127, wheel(semitones) >> 7], priority: 1 }, { tick: endTick, bytes: [224 | channel, 0, 64], priority: 0 });
+      } else if (cue.event.technique === "vibrato") {
+        events.push({ tick: startTick, bytes: [224 | channel, 0, 64], priority: 0 });
+        const cycles = Math.max(1, Math.min(12, Math.floor(cue.duration * 4)));
+        for (let step = 0; step <= cycles * 2; step += 1) events.push({ tick: secondsToTicks(cue.at + cue.duration * step / (cycles * 2)), bytes: [224 | channel, wheel(step % 2 ? -0.25 : 0.25) & 127, wheel(step % 2 ? -0.25 : 0.25) >> 7], priority: 1 });
+        events.push({ tick: endTick, bytes: [224 | channel, 0, 64], priority: 0 });
+      }
+    });
     return midiTrack(events);
   });
   return new Blob([new Uint8Array([...ascii("MThd"), 0, 0, 0, 6, 0, 1, ...be(tracks.length + 1, 2), ...be(ppq, 2), ...midiTrack(conductor), ...tracks.flat()])], { type: "audio/midi" });
@@ -89,15 +165,16 @@ export function importMidi(buffer: ArrayBuffer): { title: string; artist: string
   if (text(4) !== "MThd") throw new Error("Choose a standard MIDI file.");
   const headerLength = number(4); const format = number(2); const trackCount = number(2); const division = number(2); position += headerLength - 6;
   if (headerLength < 6 || format > 1 || division & 32768 || !division) throw new Error("Use a format 0 or 1 MIDI file with musical beat timing.");
-  type Note = { pitch: number; start: number; duration: number };
-  const parts: { name: string; channel: number; program: number; notes: Note[] }[] = [];
-  const tempos: { at: number; bpm: number }[] = []; const meters: { at: number; value: string }[] = [];
+  type Note = { pitch: number; start: number; duration: number; bendSemitones?: number };
+  type Automation = { at: number; kind: "program" | "volume" | "pan" | "expression" | "modulation" | "sustain" | "reverb"; value: number };
+  const parts: { name: string; channel: number; program: number; notes: Note[]; automation: Automation[] }[] = [];
+  const tempos: { at: number; bpm: number }[] = []; const meters: { at: number; value: string }[] = []; const keys: { at: number; value: string }[] = [];
   const warnings: string[] = []; let title = "Imported MIDI";
   for (let t = 0; t < trackCount; t++) {
     if (text(4) !== "MTrk") throw new Error("Invalid MIDI track.");
     const size = number(4); const end = position + size; if (end > data.length) throw new Error("The MIDI track is truncated.");
     let time = 0; let running = 0; let name = `Track ${t + 1}`;
-    const programs = new Map<number, number>(); const byChannel = new Map<number, Note[]>(); const active = new Map<string, number[]>();
+    const programs = new Map<number, number>(); const byChannel = new Map<number, Note[]>(); const automationByChannel = new Map<number, Automation[]>(); const bendsByChannel = new Map<number, Array<{ at: number; semitones: number }>>(); const active = new Map<string, number[]>();
     while (position < end) {
       time += variableRead(); let status = read();
       if (status < 128) { if (!running) throw new Error("Invalid MIDI running status."); position--; status = running; } else if (status < 240) running = status;
@@ -106,42 +183,62 @@ export function importMidi(buffer: ArrayBuffer): { title: string; artist: string
         if (type === 3) { name = new TextDecoder().decode(data.slice(position, position + length)); if (t === 0) title = name; }
         if (type === 81 && length === 3) tempos.push({ at: time / division, bpm: 60000000 / (view.getUint8(payload) * 65536 + view.getUint8(payload + 1) * 256 + view.getUint8(payload + 2)) });
         if (type === 88 && length >= 2) meters.push({ at: time / division, value: `${data[payload]}/${2 ** data[payload + 1]}` });
+        if (type === 89 && length >= 2) { const signedFifths = data[payload] > 127 ? data[payload] - 256 : data[payload]; keys.push({ at: time / division, value: keyFromFifths(signedFifths, data[payload + 1] === 1) }); }
         position += length; running = 0; continue;
       }
       if (status === 240 || status === 247) { const length = variableRead(); position += length; running = 0; continue; }
       if (status >= 240) throw new Error("Unsupported MIDI system event.");
       const channel = status & 15; const command = status >> 4; const a = read(); const b = command === 12 || command === 13 ? 0 : read();
-      if (command === 12) programs.set(channel, a);
+      if (command === 12) {
+        if (!programs.has(channel)) programs.set(channel, a);
+        const points = automationByChannel.get(channel) ?? [];
+        points.push({ at: time / division, kind: "program", value: a });
+        automationByChannel.set(channel, points);
+      }
+      if (command === 11) {
+        const kind = ({ 1: "modulation", 7: "volume", 10: "pan", 11: "expression", 64: "sustain", 91: "reverb" } as Record<number, Automation["kind"]>)[a];
+        if (kind) {
+          const points = automationByChannel.get(channel) ?? [];
+          points.push({ at: time / division, kind, value: b });
+          automationByChannel.set(channel, points);
+        }
+      }
+      if (command === 14) { const bends = bendsByChannel.get(channel) ?? []; bends.push({ at: time / division, semitones: (a + (b << 7) - 8192) / 8192 * 12 }); bendsByChannel.set(channel, bends); }
       const key = `${channel}:${a}`;
       if (command === 9 && b > 0) { const queue = active.get(key) ?? []; queue.push(time); active.set(key, queue); }
       if (command === 8 || command === 9 && b === 0) {
-        const start = active.get(key)?.shift(); if (start !== undefined) { const notes = byChannel.get(channel) ?? []; notes.push({ pitch: a, start: start / division, duration: Math.max(1 / 96, (time - start) / division) }); byChannel.set(channel, notes); }
+        const start = active.get(key)?.shift(); if (start !== undefined) { const bends = (bendsByChannel.get(channel) ?? []).filter((point) => point.at > start / division && point.at < time / division); const bend = bends.sort((left, right) => Math.abs(right.semitones) - Math.abs(left.semitones))[0]?.semitones; const notes = byChannel.get(channel) ?? []; notes.push({ pitch: a, start: start / division, duration: Math.max(1 / 96, (time - start) / division), bendSemitones: bend && Math.abs(bend) >= 0.2 ? bend : undefined }); byChannel.set(channel, notes); }
       }
     }
     if ([...active.values()].some((queue) => queue.length)) warnings.push(`${name}: unterminated notes were skipped.`);
-    byChannel.forEach((notes, channel) => parts.push({ name, channel, program: programs.get(channel) ?? 24, notes }));
+    byChannel.forEach((notes, channel) => parts.push({ name, channel, program: programs.get(channel) ?? 24, notes, automation: automationByChannel.get(channel) ?? [] }));
   }
   if (!parts.length) throw new Error("No playable notes found.");
   if (parts.length > 15) throw new Error("Import up to 15 MIDI parts, including percussion.");
   if (meters.some((change) => !supportedMeter(change.value))) throw new Error("This MIDI meter is unsupported. Use 1–16 beats with a half, quarter, eighth, or sixteenth-note denominator.");
   if (tempos.some((change) => change.bpm < 40 || change.bpm > 240)) warnings.push("Tempos outside 40–240 BPM were adjusted to the supported composition range.");
-  const composition = createSongComposition("C", importedTempo(tempos[0]?.bpm ?? 120), meters[0]?.value ?? "4/4");
-  composition.tracks = parts.map((part) => { const instrument: SongInstrument = part.channel === 9 ? "percussion" : part.program >= 32 && part.program <= 39 ? "bass" : part.program <= 7 ? "piano" : part.program >= 52 && part.program <= 55 ? "vocals" : "guitar"; const tuning = instrument === "bass" ? [28, 33, 38, 43] : instrument === "piano" ? [36, 48, 60, 72, 84] : instrument === "vocals" ? [48, 60, 72, 84] : instrument === "percussion" ? [36, 38, 42, 45, 46, 49, 51] : [40, 45, 50, 55, 59, 64]; return { ...composition.tracks[0], id: uid(), name: part.name, instrument, tuning, tuningLabel: instrument === "piano" ? "MIDI range · C2–C6" : instrument === "vocals" ? "MIDI range · C3–C6" : instrument === "percussion" ? "General MIDI drum map" : "Standard" }; });
+  const initialKey = keys.sort((a, b) => a.at - b.at)[0]?.value ?? "C";
+  const composition = createSongComposition(initialKey, importedTempo(tempos[0]?.bpm ?? 120), meters[0]?.value ?? "4/4");
+  composition.tracks = parts.map((part) => { const instrument: SongInstrument = part.channel === 9 ? "percussion" : part.program >= 32 && part.program <= 39 ? "bass" : part.program <= 7 ? "piano" : part.program >= 52 && part.program <= 55 ? "vocals" : "guitar"; const tuning = instrument === "bass" ? [28, 33, 38, 43] : instrument === "piano" ? [36, 48, 60, 72, 84] : instrument === "vocals" ? [48, 60, 72, 84] : instrument === "percussion" ? [36, 38, 42, 45, 46, 49, 51] : [40, 45, 50, 55, 59, 64]; return { ...composition.tracks[0], id: uid(), name: part.name, instrument, tuning, tuningLabel: instrument === "piano" ? "MIDI range · C2–C6" : instrument === "vocals" ? "MIDI range · C3–C6" : instrument === "percussion" ? "General MIDI drum map" : "Standard", soundfontProgram: part.channel === 9 ? undefined : part.program, midiChannel: part.channel }; });
   composition.sections = [];
-  tempos.sort((a, b) => a.at - b.at); meters.sort((a, b) => a.at - b.at);
-  const maxBeat = parts.reduce((end, part) => part.notes.reduce((last, note) => Math.max(last, note.start + note.duration), end), 0);
+  tempos.sort((a, b) => a.at - b.at); meters.sort((a, b) => a.at - b.at); keys.sort((a, b) => a.at - b.at);
+  const maxBeat = parts.reduce((end, part) => Math.max(part.notes.reduce((last, note) => Math.max(last, note.start + note.duration), end), ...part.automation.map((point) => point.at)), 0);
   let at = 0; let bars = 0; let previousSettings = "";
   while (at < maxBeat && bars++ < 512) {
     const bpm = importedTempo(tempos.filter((change) => change.at <= at + 0.001).at(-1)?.bpm ?? composition.bpm);
     const meter = meters.filter((change) => change.at <= at + 0.001).at(-1)?.value ?? composition.timeSignature;
-    const beats = measureQuarterBeats(meter); const settings = `${bpm}:${meter}`;
-    if (settings !== previousSettings) { composition.sections.push({ id: uid(), title: `Imported part ${composition.sections.length + 1}`, kind: "other", repeats: 1, bpm, timeSignature: meter, measuresByTrack: Object.fromEntries(composition.tracks.map((track) => [track.id, []])) }); previousSettings = settings; }
+    const key = keys.filter((change) => change.at <= at + 0.001).at(-1)?.value ?? initialKey;
+    const beats = measureQuarterBeats(meter); const settings = `${bpm}:${meter}:${key}`;
+    if (settings !== previousSettings) { composition.sections.push({ id: uid(), title: `Imported part ${composition.sections.length + 1}`, kind: "other", repeats: 1, bpm, key: key === initialKey ? undefined : key, timeSignature: meter, measuresByTrack: Object.fromEntries(composition.tracks.map((track) => [track.id, []])) }); previousSettings = settings; }
     if (composition.sections.length > 64) throw new Error("Import up to 64 tempo/meter sections at a time.");
     const section = composition.sections.at(-1)!;
     composition.tracks.forEach((track, i) => {
       const notes = parts[i].notes.filter((note) => note.start < at + beats - 0.0001 && note.start + note.duration > at + 0.0001);
       if (notes.length > 128) throw new Error("This MIDI measure has more than 128 note events. Simplify the part before importing.");
-      section.measuresByTrack[track.id].push({ id: uid(), tempoChanges: tempos.filter(change=>change.at>at+.001&&change.at<at+beats-.001).map(change=>({beat:change.at-at,bpm:importedTempo(change.bpm)})), events: notes.map((note) => ({ ...pitchEvent(track, [note.pitch], Math.max(0, note.start - at), Math.min(at + beats, note.start + note.duration) - Math.max(at, note.start)), tie: note.start + note.duration > at + beats + 0.001 })) });
+      const measureNumber = section.measuresByTrack[track.id].length + 1;
+      const midiPoints = parts[i].automation.filter((point) => point.at >= at - 0.0001 && point.at < at + beats - 0.0001).map((point) => ({ id: uid(), trackId: track.id, measure: measureNumber, beat: Math.max(0, point.at - at), kind: point.kind, value: point.value }));
+      if (midiPoints.length) section.midiAutomation = [...(section.midiAutomation ?? []), ...midiPoints];
+      section.measuresByTrack[track.id].push({ id: uid(), tempoChanges: tempos.filter(change=>change.at>at+.001&&change.at<at+beats-.001).map(change=>({beat:change.at-at,bpm:importedTempo(change.bpm)})), events: notes.map((note) => ({ ...pitchEvent(track, [note.pitch], Math.max(0, note.start - at), Math.min(at + beats, note.start + note.duration) - Math.max(at, note.start)), tie: note.start + note.duration > at + beats + 0.001, ...(note.bendSemitones ? { bendSemitones: note.bendSemitones, technique: "bend" as const } : {}) })) });
     });
     if (meters.some((change) => change.at > at + 0.001 && change.at < at + beats - 0.001)) warnings.push("A meter change inside a measure was applied at the next measure boundary.");
     at += beats;
@@ -158,7 +255,8 @@ export function exportMusicXml(song: LibrarySong) {
     const measures = bars.map((bar, barIndex) => {
       const { numerator, denominator } = meterParts(bar.meter);
       const fretted = ["guitar", "ukulele", "bass"].includes(track.instrument);
-      let body = `<attributes><divisions>6720</divisions><time><beats>${numerator}</beats><beat-type>${denominator}</beat-type></time><clef><sign>${track.instrument === "bass" ? "F" : track.instrument === "percussion" ? "percussion" : "G"}</sign><line>${track.instrument === "bass" ? 4 : 2}</line></clef>${barIndex === 0 && fretted ? `<staff-details>${track.tuning.map((midi, string) => `<staff-tuning line="${string + 1}">${pitchXml(midi, "tuning-")}</staff-tuning>`).join("")}<capo>${track.capo}</capo></staff-details>` : ""}${track.instrument === "guitar" ? "<transpose><diatonic>0</diatonic><chromatic>0</chromatic><octave-change>-1</octave-change></transpose>" : ""}</attributes><direction><direction-type><words>${escapeXml(bar.sectionTitle)}</words></direction-type><sound tempo="${bar.bpm}"/></direction>`;
+      const keyChange = barIndex === 0 || bars[barIndex - 1]?.key !== bar.key;
+      let body = `<attributes><divisions>6720</divisions>${keyChange ? musicXmlKey(bar.key) : ""}<time><beats>${numerator}</beats><beat-type>${denominator}</beat-type></time><clef><sign>${track.instrument === "bass" ? "F" : track.instrument === "percussion" ? "percussion" : "G"}</sign><line>${track.instrument === "bass" ? 4 : 2}</line></clef>${barIndex === 0 && fretted ? `<staff-details>${track.tuning.map((midi, string) => `<staff-tuning line="${string + 1}">${pitchXml(midi, "tuning-")}</staff-tuning>`).join("")}<capo>${track.capo}</capo></staff-details>` : ""}${track.instrument === "guitar" ? "<transpose><diatonic>0</diatonic><chromatic>0</chromatic><octave-change>-1</octave-change></transpose>" : ""}</attributes><direction><direction-type><words>${escapeXml(`${bar.sectionTitle}${keyChange ? ` · ${bar.key}` : ""}`)}</words></direction-type><sound tempo="${bar.bpm}"/></direction>`;
       for(const mark of bar.tempoChanges??[]) body += `<direction><offset sound="yes">${Math.round(mark.beat*6720)}</offset><sound tempo="${mark.bpm}"/></direction>`;
       for (const ramp of bar.tempoRamps ?? []) {
         const steps = Math.max(1, Math.ceil((ramp.endBeat - ramp.startBeat) * 4));
@@ -185,8 +283,7 @@ export function exportMusicXml(song: LibrarySong) {
         if (!pitches.length) body += rest(event.durationBeats);
         pitches.forEach((midi, i) => {
           const written = midi + (track.instrument === "guitar" ? 12 : 0);
-          const pitchClass = written % 12; const steps = ["C", "C", "D", "D", "E", "F", "F", "G", "G", "A", "A", "B"];
-          const alter = [1, 3, 6, 8, 10].includes(pitchClass) ? "<alter>1</alter>" : "";
+          const pitch = musicXmlNotePitch(written, bar.key);
           const previousBar = bars[barIndex - 1];
           const tiedFrom = [...(previousBar?.events ?? []), ...events].some((other) => other !== cue && other.track.id === track.id && other.event.tie && Math.abs(other.at + other.duration - cue.at) < 0.01 && other.pitches.includes(midi));
           const voicingIndex = event.voicing?.findIndex((fret, string) => fret !== null && track.tuning[string] + track.capo + fret === midi) ?? -1;
@@ -194,7 +291,7 @@ export function exportMusicXml(song: LibrarySong) {
           const fretNumber = voicingIndex >= 0 ? event.voicing![voicingIndex] : event.fret;
           const technical = `${stringNumber ? `<string>${stringNumber}</string><fret>${fretNumber ?? 0}</fret>` : ""}${event.technique === "hammer-on" ? '<hammer-on type="start">H</hammer-on>' : event.technique === "pull-off" ? '<pull-off type="start">P</pull-off>' : event.technique === "bend" ? `<bend><bend-alter>${event.bendSemitones??2}</bend-alter></bend>` : ""}`;
           const instrumentRef = track.instrument === "percussion" ? `<instrument id="I${index + 1}"/>` : "";
-          body += `<note>${event.grace?"<grace/>":""}${i ? "<chord/>" : ""}<pitch><step>${steps[pitchClass]}</step>${alter}<octave>${Math.floor(written / 12) - 1}</octave></pitch>${instrumentRef}${event.grace?"":`<duration>${Math.round(event.durationBeats * 6720)}</duration>`}${tiedFrom ? '<tie type="stop"/>' : ""}${event.tie ? '<tie type="start"/>' : ""}${event.tuplet ? `<time-modification><actual-notes>${event.tuplet}</actual-notes><normal-notes>${event.tuplet === 3 ? 2 : 4}</normal-notes></time-modification>` : ""}<notations>${event.articulation?`<articulations><${event.articulation}/></articulations>`:""}${tiedFrom ? '<tied type="stop"/>' : ""}${event.tie ? '<tied type="start"/>' : ""}${technical ? `<technical>${technical}</technical>` : ""}</notations>${event.lyric || event.chord ? `<lyric><text>${escapeXml(event.lyric || event.chord || "")}</text></lyric>` : ""}</note>`;
+          body += `<note>${event.grace?"<grace/>":""}${i ? "<chord/>" : ""}<pitch>${pitch}</pitch>${instrumentRef}${event.grace?"":`<duration>${Math.round(event.durationBeats * 6720)}</duration>`}${tiedFrom ? '<tie type="stop"/>' : ""}${event.tie ? '<tie type="start"/>' : ""}${event.tuplet ? `<time-modification><actual-notes>${event.tuplet}</actual-notes><normal-notes>${event.tuplet === 3 ? 2 : 4}</normal-notes></time-modification>` : ""}<notations>${event.articulation?`<articulations><${event.articulation}/></articulations>`:""}${tiedFrom ? '<tied type="stop"/>' : ""}${event.tie ? '<tied type="start"/>' : ""}${technical ? `<technical>${technical}</technical>` : ""}</notations>${event.lyric || event.chord ? `<lyric><text>${escapeXml(event.lyric || event.chord || "")}</text></lyric>` : ""}</note>`;
         });
         cursor = event.startBeat + (event.grace?0:event.durationBeats);
       }
@@ -248,9 +345,12 @@ export function importMusicXml(text: string) {
   if (measureTotal > 512) throw new Error("Import up to 512 measures at a time.");
   const originalTiming=new WeakMap<Element,{bpm:number;meter:string}>();
   const trackDynamics:Array<SongCompositionEvent["dynamic"]>=tracks.map(()=>undefined);
-  const divisions = tracks.map(() => 1); const transposition = tracks.map(() => 0); let meter = "4/4"; let bpm = 90; let settings = "";
+  const divisions = tracks.map(() => 1); const transposition = tracks.map(() => 0); let meter = "4/4"; let bpm = 90; let key = composition.key; let settings = "";
   for (let measureIndex = 0; measureIndex < measureTotal; measureIndex++) {
     const first = partMeasures[0][measureIndex];
+    const keyAttributes = first?.querySelector("attributes > key");
+    const fifthsValue = keyAttributes?.querySelector("fifths")?.textContent;
+    if (fifthsValue !== undefined && fifthsValue !== null && Number.isFinite(Number(fifthsValue))) key = keyFromFifths(Math.max(-7, Math.min(7, Number(fifthsValue))), keyAttributes?.querySelector("mode")?.textContent === "minor");
     const beats = first?.querySelector("time > beats")?.textContent; const beatType = first?.querySelector("time > beat-type")?.textContent;
     if (beats && beatType) { meter = `${beats}/${beatType}`; if (!supportedMeter(meter)) throw new Error("This MusicXML meter is unsupported. Use 1–16 beats and a half, quarter, eighth, or sixteenth-note denominator."); }
     const firstChildren=first?[...first.children]:[];const firstNoteIndex=firstChildren.findIndex(child=>child.tagName==="note");
@@ -261,7 +361,7 @@ export function importMusicXml(text: string) {
     if (bpm < 40 || bpm > 240) warnings.add("Tempos outside 40–240 BPM were adjusted to the supported composition range.");
     bpm = importedTempo(bpm);
     if(first&&!original)originalTiming.set(first,{bpm,meter});
-    if (`${meter}:${bpm}` !== settings) { composition.sections.push({ id: uid(), title: `Imported part ${composition.sections.length + 1}`, kind: "other", repeats: 1, timeSignature: meter, bpm, measuresByTrack: Object.fromEntries(tracks.map((track) => [track.id, []])) }); settings = `${meter}:${bpm}`; }
+    if (`${meter}:${bpm}:${key}` !== settings) { composition.sections.push({ id: uid(), title: `Imported part ${composition.sections.length + 1}`, kind: "other", repeats: 1, timeSignature: meter, bpm, key, measuresByTrack: Object.fromEntries(tracks.map((track) => [track.id, []])) }); settings = `${meter}:${bpm}:${key}`; }
     if (composition.sections.length > 64) throw new Error("Import up to 64 tempo/meter sections at a time.");
     const section = composition.sections.at(-1)!;
     tracks.forEach((track, trackIndex) => {
@@ -325,6 +425,6 @@ export function importMusicXml(text: string) {
     });
     bpm=section.measuresByTrack[tracks[0].id].at(-1)?.tempoChanges?.at(-1)?.bpm??bpm;
   }
-  composition.bpm = composition.sections[0]?.bpm ?? 90; composition.timeSignature = composition.sections[0]?.timeSignature ?? "4/4";
+  composition.key = composition.sections[0]?.key ?? key; composition.bpm = composition.sections[0]?.bpm ?? 90; composition.timeSignature = composition.sections[0]?.timeSignature ?? "4/4";
   return { title: document.querySelector("work-title, movement-title")?.textContent || "Imported score", artist: document.querySelector("creator")?.textContent || "Imported MusicXML", composition, warnings: [...warnings] };
 }

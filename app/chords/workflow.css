@@ -185,6 +185,36 @@
 .chart-practice-dimensions dl > div { padding: .6rem; border: 1px solid var(--line, #d6dbe0); border-radius: 8px; }
 .chart-practice-dimensions dt { color: var(--muted, #59636e); font-size: .84rem; }
 .chart-practice-dimensions dd { margin: .2rem 0 0; font-weight: 700; }
+.chart-tuner-readout { display: grid; gap: .45rem; max-width: 34rem; padding: .75rem; margin: .75rem 0; border: 1px solid var(--line, #d6dbe0); border-radius: 10px; }
+.chart-tuner-readout strong { font-size: 1.15rem; }
+.chart-tuner-meter { position: relative; height: 12px; border-radius: 999px; background: linear-gradient(90deg, #d98264 0%, #d6b85a 35%, #4ba474 50%, #d6b85a 65%, #d98264 100%); }
+.chart-tuner-meter::after { content: ""; position: absolute; top: -3px; left: 50%; height: 18px; border-left: 2px solid #17212b; }
+.chart-tuner-meter i { position: absolute; z-index: 1; top: -5px; width: 3px; height: 22px; border-radius: 2px; background: #18222c; transform: translateX(-50%); }
+.chart-transition-animation { display: grid; gap: .65rem; }
+.chart-transition-board { display: grid; gap: .4rem; padding: .6rem; border: 1px solid var(--line, #d6dbe0); border-radius: 10px; }
+.chart-transition-string { display: grid; grid-template-columns: 3rem minmax(8rem, 1fr) minmax(9rem, .8fr); align-items: center; gap: .55rem; }
+.chart-transition-string > strong { font-size: .85rem; }
+.chart-transition-string > small { color: var(--muted, #59636e); }
+.chart-transition-track { position: relative; height: 1.75rem; }
+.chart-transition-track i { position: absolute; top: 50%; left: 0; right: 0; border-top: 1px solid var(--line, #aeb8c1); }
+.chart-transition-marker { position: absolute; top: 50%; display: grid; place-items: center; min-width: 1.5rem; min-height: 1.5rem; padding: 0 .25rem; border: 2px solid var(--accent, #355f9c); border-radius: 50%; color: var(--text, #18222c); background: var(--surface, #fff); font-weight: 800; font-size: .75rem; line-height: 1; transform: translate(-50%, -50%); transition: left 90ms linear; }
+.chart-part-fit { margin-top: 1rem; padding: .85rem; border: 1px solid var(--line, #d6dbe0); border-radius: 10px; }
+.chart-take-review { margin-top: .8rem; padding: .8rem; border-left: 3px solid var(--accent, #355f9c); background: color-mix(in srgb, var(--surface, #fff) 88%, #7795bc); }
+.chart-take-review ol { display: grid; gap: .35rem; max-height: 20rem; overflow: auto; padding-left: 1.4rem; }
+.chart-take-review li { display: grid; grid-template-columns: minmax(8rem, .7fr) minmax(12rem, 1fr); gap: .5rem; }
+.chart-history-merge { border-style: dashed; }
+.chart-audio-estimates li label, .chart-score-import label { display: grid; gap: .2rem; min-width: 0; }
+.chart-score-import, .chart-import-source-context { grid-column: 1 / -1; }
+.chart-import-source-context > summary { cursor: pointer; font-weight: 750; }
+.chart-import-source-context ol { display: grid; gap: .45rem; max-height: 24rem; overflow: auto; padding-left: 1.4rem; }
+.chart-import-source-context li { padding: .45rem; border: 1px solid var(--line, #d6dbe0); border-radius: 8px; }
+.chart-import-source-context pre { margin: .3rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--muted, #59636e); }
+.chart-history-conflicts { max-height: 26rem; overflow: auto; padding: .75rem; margin: .75rem 0; border: 1px solid var(--line, #d6dbe0); border-radius: 10px; }
+.chart-history-conflicts ol { display: grid; gap: .55rem; padding-left: 1.35rem; }
+.chart-history-conflicts li { padding: .55rem; border: 1px solid var(--line, #d6dbe0); border-radius: 8px; overflow-wrap: anywhere; }
+.chart-optimized-path { display: grid; gap: .7rem; margin: .75rem 0; padding-left: 1.4rem; }
+.chart-optimized-path > li { padding: .65rem; border: 1px solid var(--line, #d6dbe0); border-radius: 8px; }
+.chart-part-audition { align-items: center; }
 
 @media (max-width: 700px) {
   .chord-workflow-bar__header span:last-child { width: 100%; margin-left: 0; }
@@ -195,11 +225,16 @@
   .chart-practice-goal-tools .chart-action-row label { flex: 1 1 8rem; }
   .chart-mic-evidence { grid-template-columns: 1fr; }
   .chart-audio-estimates li { grid-template-columns: 1fr; }
+  .chart-history-conflicts .chart-settings-grid { grid-template-columns: 1fr; }
+  .chart-transition-string { grid-template-columns: 2.5rem minmax(7rem, 1fr); }
+  .chart-transition-string > small { grid-column: 2; }
+  .chart-take-review li { grid-template-columns: 1fr; gap: .15rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .chart-string-movement > article span { transition: none; }
   .chart-string-movement > article span.is-moving { transform: none; }
+  .chart-transition-marker { transition: none; }
 }
 
 @media print {

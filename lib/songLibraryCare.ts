@@ -159,6 +159,7 @@ export function mergeDuplicateSongs(state: SongLibraryState, keep: LibrarySong, 
   next.scheduledItems = next.scheduledItems.map(a => a.kind === "song" ? {...a,resourceId:id(a.resourceId)} : a);
   next.queueHistory = next.queueHistory.map(h => ({...h,lastSongId:h.lastSongId ? id(h.lastSongId) : undefined}));
   next.practicePaths = next.practicePaths.map(p => ({...p,stages:p.stages.map(s=>({...s,eligibleSongIds:ids(s.eligibleSongIds),completedSongIds:ids(s.completedSongIds)}))}));
+  next.versionLineages = next.versionLineages.map(lineage => ({ ...lineage, songIds: ids(lineage.songIds) })).filter(lineage => lineage.songIds.length >= 2);
   if (next.resumePoint) next.resumePoint = { ...next.resumePoint, songId: id(next.resumePoint.songId) };
   next.appliedTranspositions = { ...next.appliedTranspositions }; delete next.appliedTranspositions[remove.id];
   next.adaptiveOverrides = { ...next.adaptiveOverrides }; delete next.adaptiveOverrides[remove.id];
@@ -172,7 +173,7 @@ export function mergeDuplicateSongs(state: SongLibraryState, keep: LibrarySong, 
 export function inspectBackup(input: unknown): string[] {
   if (!input || typeof input !== "object") return ["Backup must be an object."];
   const b = input as Partial<SongLibraryState>; const issues: string[] = [];
-  if (!Number.isInteger(b.version) || Number(b.version) < 1 || Number(b.version) > 17) issues.push("Unsupported backup version.");
+  if (!Number.isInteger(b.version) || Number(b.version) < 1 || Number(b.version) > 19) issues.push("Unsupported backup version.");
   if (!Array.isArray(b.songs) || !Array.isArray(b.collections)) return [...issues, "Missing songs or collections."];
   const ids = new Set(b.songs.map(s => s.id)); if (ids.size !== b.songs.length) issues.push("Duplicate song IDs.");
   if (b.songs.some(s => !s.id || !s.title || !Array.isArray(s.sections) || !Array.isArray(s.variations))) issues.push("Incomplete song records.");
@@ -180,8 +181,8 @@ export function inspectBackup(input: unknown): string[] {
   return issues;
 }
 
-const BACKUP_FIELDS = new Set(["version", "libraryCare", "collections", "songs", "archivedSongIds", "favorites", "recentSongIds", "practiceProgress", "practiceQueues", "preferences", "queueHistory", "resumePoint", "weeklyGoal", "recordings", "sourceHealth", "accountSync", "sharedAccess", "resourceAccess", "practiceSessions", "annotations", "setlists", "comments", "appliedTranspositions", "adaptiveOverrides", "videoReferences", "practicePaths", "scheduledItems", "pendingSyncOps", "readinessHistory", "drafts", "journalEntries", "assignments", "assignmentComments", "tempoRamps", "rehearsalChecklists", "checklistProgress", "transitionGoals", "songFamilies", "sectionBookmarks", "recallAttempts", "backingTracks", "voicingPreferences", "chordShapePreferences", "equipmentNotes", "recordingTargets", "auditionSessions", "rehearsalRoles", "rehearsalAssignments", "rehearsalEvents", "arrangementSnapshots", "stageCues", "referenceLinks", "concertOverrides", "practicePresets", "savedSearches", "songAliases", "sectionProvenance"]);
-const PREFERENCE_FIELDS = new Set(["largePrint", "handsFree", "simplifyMode", "benchmarkOptIn", "localRole", "stage", "playabilityProfile", "chordSpelling", "previewMuted", "voiceCommandsEnabled", "learningToolsTourCompleted", "songDisplays", "familiarChords", "dashboardCards", "onboarding"]);
+const BACKUP_FIELDS = new Set(["version", "libraryCare", "collections", "songs", "archivedSongIds", "favorites", "recentSongIds", "practiceProgress", "practiceQueues", "preferences", "queueHistory", "resumePoint", "weeklyGoal", "recordings", "sourceHealth", "accountSync", "sharedAccess", "resourceAccess", "practiceSessions", "annotations", "setlists", "comments", "appliedTranspositions", "adaptiveOverrides", "videoReferences", "practicePaths", "scheduledItems", "pendingSyncOps", "readinessHistory", "drafts", "journalEntries", "assignments", "assignmentComments", "tempoRamps", "rehearsalChecklists", "checklistProgress", "transitionGoals", "songFamilies", "sectionBookmarks", "recallAttempts", "backingTracks", "voicingPreferences", "chordShapePreferences", "equipmentNotes", "recordingTargets", "auditionSessions", "rehearsalRoles", "rehearsalAssignments", "rehearsalEvents", "arrangementSnapshots", "stageCues", "referenceLinks", "concertOverrides", "practicePresets", "savedSearches", "songAliases", "sectionProvenance", "listeningAssignments", "versionLineages", "instrumentSetups", "rehearsalOutcomes"]);
+const PREFERENCE_FIELDS = new Set(["largePrint", "handsFree", "simplifyMode", "benchmarkOptIn", "localRole", "stage", "playabilityProfile", "chordSpelling", "previewMuted", "voiceCommandsEnabled", "learningToolsTourCompleted", "songDisplays", "familiarChords", "dashboardCards", "recommendationFocus", "onboarding"]);
 
 /** Return a bounded compatibility summary before a backup is normalized or merged. */
 export function inspectBackupCompatibility(input: unknown): { sourceVersion?: number; unsupportedFields: string[]; audioMetadataCount: number; localVideoReferenceCount: number } {

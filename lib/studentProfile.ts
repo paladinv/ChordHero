@@ -32,6 +32,8 @@ export type InstrumentProfile = {
   scaleLengthInches: number;
   action: "low" | "medium" | "high";
   tuningId: string;
+  stringGauge: "extra-light" | "light" | "medium" | "heavy";
+  courseLayout: "single" | "paired-unison" | "paired-octave";
   updatedAt: string;
 };
 
@@ -75,6 +77,8 @@ export const DEFAULT_INSTRUMENT_PROFILE: InstrumentProfile = {
   scaleLengthInches: 25.5,
   action: "medium",
   tuningId: "standard",
+  stringGauge: "light",
+  courseLayout: "single",
   updatedAt: ""
 };
 
@@ -215,7 +219,7 @@ export function normalizeStudentProfile(value: Partial<StudentProfile> & Pick<St
     earEvidence: normalizeEarEvidence(value.earEvidence),
     userNotes: value.userNotes ?? {},
     stringMistakes: value.stringMistakes ?? {},
-    instrumentProfile: { ...DEFAULT_INSTRUMENT_PROFILE, ...(value.instrumentProfile ?? {}), updatedAt: value.instrumentProfile?.updatedAt ?? now },
+    instrumentProfile: normalizeInstrumentProfile(value.instrumentProfile, now),
     learningState: normalizeLearningState(value.learningState ?? {
       learningKey: DEFAULT_LEARNING_STATE.learningKey,
       songKey: DEFAULT_LEARNING_STATE.songKey,
@@ -228,6 +232,18 @@ export function normalizeStudentProfile(value: Partial<StudentProfile> & Pick<St
     learningGoals: normalizeLearningState(value.learningState ?? { goals: value.learningGoals }).goals,
     learningComposerRoles: normalizeLearningState(value.learningState ?? { composerRoles: value.learningComposerRoles }).composerRoles,
     updatedAt: value.updatedAt ?? now
+  };
+}
+
+function normalizeInstrumentProfile(value: Partial<InstrumentProfile> | undefined, now: string): InstrumentProfile {
+  const source = value ?? {};
+  return {
+    scaleLengthInches: Number.isFinite(source.scaleLengthInches) ? Math.max(20, Math.min(30, source.scaleLengthInches!)) : DEFAULT_INSTRUMENT_PROFILE.scaleLengthInches,
+    action: source.action === "low" || source.action === "high" ? source.action : "medium",
+    tuningId: typeof source.tuningId === "string" ? source.tuningId.slice(0, 40) : DEFAULT_INSTRUMENT_PROFILE.tuningId,
+    stringGauge: ["extra-light", "light", "medium", "heavy"].includes(String(source.stringGauge)) ? source.stringGauge! : DEFAULT_INSTRUMENT_PROFILE.stringGauge,
+    courseLayout: ["single", "paired-unison", "paired-octave"].includes(String(source.courseLayout)) ? source.courseLayout! : DEFAULT_INSTRUMENT_PROFILE.courseLayout,
+    updatedAt: typeof source.updatedAt === "string" ? source.updatedAt.slice(0, 32) : now
   };
 }
 

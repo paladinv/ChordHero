@@ -93,9 +93,9 @@ export function selectGroupsForPaths(inputPaths) {
     if (file === "lib/trainerAdaptive.ts") match("web:trainer-adaptive", "web:types");
     if (file === "lib/trainerFeatures.ts") match("web:trainer-adaptive", "web:types");
     if (file === "lib/trainerEnhancements.ts") match("web:trainer-enhancements", "web:types");
-    if (["lib/trainerStrumTiming.ts", "lib/trainerTriads.ts", "lib/trainerGeographyReview.ts", "lib/trainerFurtherPractice.ts"].includes(file)) match("web:trainer-adaptive", "web:types");
+    if (["lib/trainerStrumTiming.ts", "lib/trainerSoundChecks.ts", "lib/trainerVoiceLeading.ts", "lib/trainerNotation.ts", "lib/trainerTriads.ts", "lib/trainerGeographyReview.ts", "lib/trainerFurtherPractice.ts", "lib/trainerEvidence.ts", "lib/trainerGrowth.ts", "lib/trainerContextMastery.ts", "lib/trainerPracticePath.ts", "lib/trainerPlaylistTemplates.ts", "lib/trainerPlaylistSession.ts", "lib/trainerTakeWaveform.ts", "lib/trainerVoicingTrial.ts"].includes(file)) match("web:trainer-adaptive", "web:types");
     if (file === "lib/trainerTuningCatalog.ts") match("web:trainer-enhancements", "web:types");
-    if (["components/TrainerFurtherPractice.tsx", "components/TrainerGeographyDrills.tsx", "components/TrainerStrumTimingLab.tsx", "components/TrainerTriadNavigator.tsx"].includes(file)) match("web:trainer-adaptive", "web:types");
+    if (["components/TrainerFurtherPractice.tsx", "components/TrainerGeographyDrills.tsx", "components/TrainerStrumTimingLab.tsx", "components/TrainerSoundQualityLab.tsx", "components/TrainerTriadNavigator.tsx", "components/TrainerEvidenceComparisons.tsx", "components/TrainerPlaylistBuilder.tsx", "components/TrainerTakeWaveform.tsx", "components/TrainerPlaylistBuilder.module.css", "components/TrainerTakeWaveform.module.css"].includes(file)) match("web:trainer-adaptive", "web:types");
     if (file === "components/TrainerTuningVoicingCatalog.tsx") match("web:trainer-enhancements", "web:types");
     if (file === "components/TrainerCompanionPanel.tsx") match("web:trainer-adaptive", "web:trainer-enhancements", "web:types");
     if (file === "app/trainer/page.tsx" || file === "components/TrainerStorageControls.tsx") match("web:trainer-adaptive", "web:types");
@@ -105,7 +105,7 @@ export function selectGroupsForPaths(inputPaths) {
       if (file.includes("chord-chart-practice-tools") || file.includes("chord-chart-prompt") || file.includes("chord-chart-musicxml") || file.includes("chord-chart-scan") || file.includes("chord-chart-parts")) match("web:chord-chart-workflow");
       else if (file.includes("chord-chart-deep-tools") || file.includes("chord-chart-audio-analysis")) match("web:chord-chart-deep-tools");
       else if (file.includes("trainer-adaptive") || file.includes("trainer-features")) match("web:trainer-adaptive");
-      else if (file.includes("trainer-strum-timing") || file.includes("trainer-triads") || file.includes("trainer-geography-review") || file.includes("trainer-further-practice") || file.includes("trainer-optional-tools")) match("web:trainer-adaptive");
+      else if (file.includes("trainer-strum-timing") || file.includes("trainer-new-tools") || file.includes("trainer-triads") || file.includes("trainer-geography-review") || file.includes("trainer-further-practice") || file.includes("trainer-optional-tools")) match("web:trainer-adaptive");
       else if (file.includes("trainer-enhancements") || file.includes("trainer-feedback-quality")) match("web:trainer-enhancements");
       else if (file.includes("trainer-tuning-catalog")) match("web:trainer-enhancements");
       else if (file.includes("appearance")) match("web:appearance");

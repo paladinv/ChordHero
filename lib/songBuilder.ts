@@ -224,8 +224,10 @@ export type TimelineBar = {
   sectionTitle: string;
   sectionKind: SongSectionSectionKind;
   repeat: number;
+  measurePass?: number;
   measureIndex: number;
   meter: string;
+  key: string;
   bpm: number;
   measureBeats: number;
   startsAt: number;
@@ -319,25 +321,82 @@ export function resolveSongMixAt(
   });
 }
 
-export function buildSongTimeline(song: LibrarySong, sectionId?: string, tempoScale = 1): SongTimeline {
+function repeatMarkers(section: SongCompositionSection, measureIndex: number) {
+  return Object.values(section.measuresByTrack).map((measures) => measures[measureIndex]).find((measure) => measure?.repeatStart || measure?.repeatEnd || measure?.endingPasses?.length) ?? undefined;
+}
+
+function expandedMeasureOrder(section: SongCompositionSection, outerPass: number) {
+  type RepeatFrame = { start: number; pass: number; times: number };
+  const order: Array<{ measureIndex: number; pass?: number }> = [];
+  const stack: RepeatFrame[] = [];
+  const count = measureCount(section);
+  let index = 0;
+  let steps = 0;
+  while (index < count && steps++ < 8192 && order.length < 4096) {
+    const marks = repeatMarkers(section, index);
+    if (marks?.repeatStart && stack.at(-1)?.start !== index && stack.length < 8) stack.push({ start: index, pass: 1, times: marks.repeatTimes ?? 2 });
+    const pass = stack.at(-1)?.pass ?? outerPass;
+    if (!marks?.endingPasses?.length || marks.endingPasses.includes(pass)) order.push({ measureIndex: index, pass: stack.length ? stack.at(-1)?.pass : undefined });
+    if (marks?.repeatEnd) {
+      const active = stack.pop() ?? { start: 0, pass: 1, times: marks.repeatTimes ?? 2 };
+      if (active.pass < active.times) {
+        active.pass += 1;
+        stack.push(active);
+        index = active.start;
+        continue;
+      }
+    }
+    index += 1;
+  }
+  return order;
+}
+
+function navigationOrder(sections: SongCompositionSection[]) {
+  const segno = sections.findIndex((section) => section.navigationMark === "segno");
+  const coda = sections.findIndex((section) => section.navigationMark === "coda");
+  const result: SongCompositionSection[] = [];
+  let index = 0;
+  let jumped = false;
+  let codaArmed = false;
+  let codaTaken = false;
+  let steps = 0;
+  while (index < sections.length && steps++ < Math.max(1, sections.length * 4) && result.length < 512) {
+    const section = sections[index];
+    result.push(section);
+    if (!jumped && section.navigationJump === "da-capo") { jumped = true; codaArmed = true; index = 0; continue; }
+    if (!jumped && section.navigationJump === "dal-segno" && segno >= 0) { jumped = true; codaArmed = true; index = segno; continue; }
+    if (codaArmed && !codaTaken && section.navigationJump === "to-coda" && coda >= 0) { codaTaken = true; index = coda; continue; }
+    if (codaArmed && section.navigationJump === "fine") break;
+    index += 1;
+  }
+  return result;
+}
+
+export function buildSongTimeline(song: LibrarySong, sectionId?: string, tempoScale = 1, maxBars = 4096): SongTimeline {
   const composition = song.composition;
   if (!composition) return { bars: [], events: [], duration: 0 };
-  const sections = sectionId ? composition.sections.filter((section) => section.id === sectionId) : composition.sections;
+  const barLimit = Math.max(1, Math.min(4096, Math.round(Number(maxBars) || 4096)));
+  const selectedSections = sectionId ? composition.sections.filter((section) => section.id === sectionId) : composition.sections;
+  const sections = sectionId ? selectedSections : navigationOrder(selectedSections);
   const bars: TimelineBar[] = [];
   const events: TimelineEvent[] = [];
   let cursor = 0;
   for (const occurrence of sections) {
+    if (bars.length >= barLimit) break;
     const source = composition.sections.find((item) => item.id === occurrence.linkedTo && !item.linkedTo);
-    const section = source ? { ...source, id: occurrence.id, title: occurrence.title, repeats: occurrence.repeats } : occurrence;
+    const section = source ? { ...source, id: occurrence.id, title: occurrence.title, repeats: occurrence.repeats, bpm: occurrence.bpm ?? source.bpm, key: occurrence.key ?? source.key, timeSignature: occurrence.timeSignature ?? source.timeSignature, navigationMark: occurrence.navigationMark, navigationJump: occurrence.navigationJump } : occurrence;
     const meter = section.timeSignature || composition.timeSignature;
     const beats = measureQuarterBeats(meter);
     const bpm = Math.max(20, Math.min(480, (section.bpm || composition.bpm) * tempoScale));
 
     for (let repeat = 1; repeat <= section.repeats; repeat += 1) {
+      if (bars.length >= barLimit) break;
       let runningBpm = bpm;
-      for (let measureIndex = 0; measureIndex < measureCount(section); measureIndex += 1) {
+      const measureOrder = expandedMeasureOrder(section, repeat);
+      for (const measureVisit of measureOrder) {
+        if (bars.length >= barLimit) break;
+        const measureIndex = measureVisit.measureIndex;
         const timing = Object.values(section.measuresByTrack).find((measures) => measures[measureIndex]?.beats || measures[measureIndex]?.tempoChanges?.length || measures[measureIndex]?.tempoRamps?.length || measures[measureIndex]?.endingPasses?.length)?.[measureIndex];
-        if (timing?.endingPasses?.length && !timing.endingPasses.includes(repeat)) continue;
         const measureBeats = timing?.beats ?? beats;
         const tempoChanges = timing?.tempoChanges?.map((mark) => ({ beat: mark.beat, bpm: mark.bpm * tempoScale })).filter((mark) => mark.beat < measureBeats).sort((a,b)=>a.beat-b.beat);
         const tempoRamps = timing?.tempoRamps?.map((ramp) => ({ ...ramp, startBpm: ramp.startBpm * tempoScale, endBpm: ramp.endBpm * tempoScale })).filter((ramp) => ramp.startBeat < measureBeats && ramp.endBeat > 0).sort((a, b) => a.startBeat - b.startBeat);
@@ -345,7 +404,7 @@ export function buildSongTimeline(song: LibrarySong, sectionId?: string, tempoSc
         const startingBpm=tempoChanges?.find(mark=>mark.beat===0)?.bpm??startRamp?.startBpm??runningBpm;
         const duration = barBeatSeconds({ bpm: startingBpm, tempoChanges, tempoRamps }, measureBeats);
         const index = bars.length;
-        const bar: TimelineBar = { index, sectionId: section.id, sectionTitle: section.title, sectionKind: section.kind, repeat, measureIndex, meter, bpm: startingBpm, tempoChanges, tempoRamps, measureBeats, startsAt: cursor, duration, events: [] };
+        const bar: TimelineBar = { index, sectionId: section.id, sectionTitle: section.title, sectionKind: section.kind, repeat, measurePass: measureVisit.pass, measureIndex, meter, key: section.key ?? composition.key, bpm: startingBpm, tempoChanges, tempoRamps, measureBeats, startsAt: cursor, duration, events: [] };
         for (const track of composition.tracks) {
           const measure = section.measuresByTrack[track.id]?.[measureIndex];
           for (const event of measure?.events ?? []) {

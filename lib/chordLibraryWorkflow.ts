@@ -9,7 +9,7 @@ export const PENDING_SHAPE_REVIEWS_KEY = "chord-hero-pending-shape-reviews-v1";
 export const LIBRARY_BACKUP_VERSION = 1;
 export const MAX_BACKUP_BYTES = 256_000;
 export const MAX_PERSONAL_CHORD_ALIASES = 500;
-export type LocalChordShape = { id: string; chord: Chord; root: string; quality: string; inversion: "standard" | "inverted"; provenance: "generated" | "manual"; reviewStatus?: "unreviewed" | "user-verified"; reviewedAt?: string; createdAt: string; contributor?: string; source?: string; sourceUrl?: string; license?: string; tuningNotes?: string[]; capo?: number };
+export type LocalChordShape = { id: string; chord: Chord; root: string; quality: string; inversion: "standard" | "inverted"; provenance: "generated" | "manual"; reviewStatus?: "unreviewed" | "user-verified"; fingeringStatus?: "solved" | "manual-check"; fingeringScore?: number; reviewedAt?: string; createdAt: string; contributor?: string; source?: string; sourceUrl?: string; license?: string; tuningNotes?: string[]; capo?: number };
 /** Local display aliases are keyed by canonical library id and never alter
  * chart selection, backup, search, or export semantics. */
 export type PersonalChordAliases = Record<string, string>;
@@ -22,7 +22,13 @@ const PITCH_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb",
 const ROOT_PC: Record<string, number> = Object.fromEntries(ROOTS.map((n, i) => [n, i]));
 const FORMULAS = Object.fromEntries(CHORD_QUALITIES.map((quality) => [quality.id, [...quality.intervals]])) as Record<string, number[]>;
 const OPEN_MIDI = [40, 45, 50, 55, 59, 64];
+const SEVEN_STRING_OPEN_MIDI = [35, 40, 45, 50, 55, 59, 64];
 const OPEN_PITCH = [4, 9, 2, 7, 11, 4];
+const SEVEN_STRING_OPEN_PITCH = [11, 4, 9, 2, 7, 11, 4];
+const openMidiFor = (tuning: ChordLabTuning, count: number) => tuning.openMidi && tuning.openMidi.length >= count
+  ? tuning.openMidi.slice(-count)
+  : count === 7 ? SEVEN_STRING_OPEN_MIDI : count >= 4 && count <= 6 ? OPEN_MIDI.slice(-count) : [];
+const offsetsFor = (tuning: ChordLabTuning, count: number) => tuning.semitoneOffsets.length >= count ? tuning.semitoneOffsets.slice(-count) : [];
 const normalizeRoot = (root: string) => ({ Cb: "B", Db: "C#", "D#": "Eb", "E#": "F", Fb: "E", Gb: "F#", "G#": "Ab", "A#": "Bb", "B#": "C" } as Record<string, string>)[root] ?? root;
 const cleanPersonalAlias = (value: unknown) => typeof value === "string" ? value.trim().replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 80) : "";
 
@@ -74,28 +80,30 @@ export function parseChordIdentity(text: string) {
   return { root, quality, bass, name: `${root}${chordQuality(quality)?.suffix ?? ""}${bass ? `/${bass}` : ""}` };
 }
 
-/** Bounded six-string search; returns at most six playable shapes in frets 0-7. */
+/** Bounded four-to-seven-string search; returns at most six playable shapes in frets 0-7. */
 export function generatePlayableVoicings(identity: NonNullable<ReturnType<typeof parseChordIdentity>>, tuning: ChordLabTuning, capo = 0): LocalChordShape[] {
-  if (tuning.semitoneOffsets.length !== 6 || tuning.semitoneOffsets.some(n => !Number.isInteger(n) || n < -24 || n > 24)) return [];
+  const stringCount = tuning.semitoneOffsets.length;
+  const opens = openMidiFor(tuning, stringCount);
+  if (stringCount < 4 || stringCount > 7 || tuning.strings.length !== stringCount || opens.length !== stringCount || opens.some(n => !Number.isInteger(n) || n < 24 || n > 88) || tuning.semitoneOffsets.some(n => !Number.isInteger(n) || n < -24 || n > 24)) return [];
   const quality = chordQuality(identity.quality);
   if (!quality || !Number.isInteger(capo) || capo < 0 || capo > 24) return [];
   const soundedRoot = (ROOT_PC[identity.root] + capo) % 12;
   const target = new Set(quality.intervals.map(interval => (soundedRoot + interval) % 12));
   const essential = new Set(quality.essential.map(interval => (soundedRoot + interval) % 12));
   const bassPc = identity.bass ? (ROOT_PC[identity.bass] + capo) % 12 : null;
-  const choices = OPEN_MIDI.map((open, string) => {
+  const choices = opens.map((open, string) => {
     const frets = Array.from({ length: 8 }, (_, fret) => fret).filter(fret => {
       const pitch = ((open + tuning.semitoneOffsets[string] + capo + fret) % 12 + 12) % 12;
       return target.has(pitch) || (bassPc !== null && pitch === bassPc);
     });
     return [-1, ...frets];
   });
-  const futureLowestBassMidi = Array<number>(7).fill(Number.POSITIVE_INFINITY);
+  const futureLowestBassMidi = Array<number>(stringCount + 1).fill(Number.POSITIVE_INFINITY);
   if (bassPc !== null) {
-    for (let string = 5; string >= 0; string--) {
+    for (let string = stringCount - 1; string >= 0; string--) {
       const lowestOnString = choices[string].reduce((lowest, fret) => {
         if (fret < 0) return lowest;
-        const midi = OPEN_MIDI[string] + tuning.semitoneOffsets[string] + capo + fret;
+        const midi = opens[string] + tuning.semitoneOffsets[string] + capo + fret;
         return ((midi % 12) + 12) % 12 === bassPc ? Math.min(lowest, midi) : lowest;
       }, Number.POSITIVE_INFINITY);
       futureLowestBassMidi[string] = Math.min(lowestOnString, futureLowestBassMidi[string + 1]);
@@ -103,14 +111,14 @@ export function generatePlayableVoicings(identity: NonNullable<ReturnType<typeof
   }
   let beam: Array<{ frets: number[]; notes: Array<number | null>; coverage: number; minFret: number; maxFret: number; lowestMidi: number; lowestPitch: number | null }> = [{ frets: [], notes: [], coverage: 0, minFret: 99, maxFret: 0, lowestMidi: Number.POSITIVE_INFINITY, lowestPitch: null }];
   const BEAM_WIDTH = 256;
-  for (let string = 0; string < 6; string++) {
+  for (let string = 0; string < stringCount; string++) {
     const next = beam.flatMap(state => choices[string].flatMap(fret => {
       if (fret > 0 && state.minFret !== 99 && Math.max(state.maxFret, fret) - Math.min(state.minFret, fret) > 4) return [];
-      const note = fret < 0 ? null : ((OPEN_MIDI[string] + tuning.semitoneOffsets[string] + capo + fret) % 12 + 12) % 12;
+      const note = fret < 0 ? null : ((opens[string] + tuning.semitoneOffsets[string] + capo + fret) % 12 + 12) % 12;
       const notes = [...state.notes, note], coverage = new Set(notes.filter((n): n is number => n !== null)).size;
       const minFret = fret > 0 ? Math.min(state.minFret, fret) : state.minFret;
       const maxFret = fret > 0 ? Math.max(state.maxFret, fret) : state.maxFret;
-      const midi = fret < 0 ? Number.POSITIVE_INFINITY : OPEN_MIDI[string] + tuning.semitoneOffsets[string] + capo + fret;
+      const midi = fret < 0 ? Number.POSITIVE_INFINITY : opens[string] + tuning.semitoneOffsets[string] + capo + fret;
       const isNewLowest = midi < state.lowestMidi;
       return [{ frets: [...state.frets, fret], notes, coverage, minFret, maxFret, lowestMidi: isNewLowest ? midi : state.lowestMidi, lowestPitch: isNewLowest ? note : state.lowestPitch }];
     }));
@@ -129,8 +137,37 @@ export function generatePlayableVoicings(identity: NonNullable<ReturnType<typeof
     .map((item, index) => {
       const bassPcActual = item.bass ?? -1;
       const isChordInversion = bassPcActual !== soundedRoot && target.has(bassPcActual);
-      return { id: `local-generated-${identity.root}-${identity.quality}-${identity.bass ?? "root"}-${item.frets.join("")}`, root: identity.root, quality: identity.quality, inversion: isChordInversion ? "inverted" as const : "standard" as const, provenance: "generated" as const, createdAt: new Date(0).toISOString(), chord: { name: `${identity.name} · generated ${index + 1}`, frets: item.frets, fingers: Array(6).fill(null) } };
+      const fingering = solveGeneratedFingering(item.frets);
+      return { id: `local-generated-${identity.root}-${identity.quality}-${identity.bass ?? "root"}-${item.frets.join("")}`, root: identity.root, quality: identity.quality, inversion: isChordInversion ? "inverted" as const : "standard" as const, provenance: "generated" as const, fingeringStatus: fingering ? "solved" as const : "manual-check" as const, fingeringScore: fingering?.score ?? 0, createdAt: new Date(0).toISOString(), chord: { name: `${identity.name} · generated ${index + 1}`, frets: item.frets, fingers: fingering?.fingers ?? Array(stringCount).fill(null), ...(fingering?.barre ? { barre: fingering.barre } : {}) } };
     });
+}
+
+/** Assigns fingers only when a monotone, non-colliding four-finger solution exists. */
+export function solveGeneratedFingering(frets: readonly number[]) {
+  if (frets.length < 4 || frets.length > 7 || frets.some((fret) => !Number.isInteger(fret) || fret < -1 || fret > 24)) return null;
+  const blocks: Array<{ fret: number; from: number; to: number }> = [];
+  for (let string = 0; string < frets.length; string += 1) {
+    const fret = frets[string];
+    if (fret <= 0) continue;
+    const previous = blocks[blocks.length - 1];
+    if (previous && previous.fret === fret && previous.to === string - 1) previous.to = string;
+    else blocks.push({ fret, from: string, to: string });
+  }
+  const ordered = [...blocks].sort((a, b) => a.fret - b.fret || a.from - b.from);
+  const fingers = Array<number | null>(frets.length).fill(null);
+  let finger = 0;
+  for (const block of ordered) {
+    finger += 1;
+    if (finger > 4) return null;
+    for (let string = block.from; string <= block.to; string += 1) fingers[string] = finger;
+  }
+  const barreBlocks = blocks.filter((block) => block.to > block.from).sort((a, b) => (b.to - b.from) - (a.to - a.from));
+  const widest = barreBlocks[0];
+  const positive = frets.filter((fret) => fret > 0);
+  const span = positive.length ? Math.max(...positive) - Math.min(...positive) : 0;
+  const barre = widest ? { fret: widest.fret, from: widest.from, to: widest.to } : undefined;
+  const score = Math.max(35, Math.min(100, Math.round(100 - span * 12 - Math.max(0, ordered.length - 2) * 6 + (barre ? 4 : 0))));
+  return { fingers: fingers as Array<1 | 2 | 3 | 4 | null>, barre, score };
 }
 
 export function validateLocalChordShapes(value: unknown): LocalChordShape[] {
@@ -139,14 +176,17 @@ export function validateLocalChordShapes(value: unknown): LocalChordShape[] {
   return value.slice(0, 200).flatMap(raw => {
     if (!raw || typeof raw !== "object") return [];
     const x = raw as Record<string, unknown>, c = x.chord as Record<string, unknown> | undefined;
-    if (typeof x.id !== "string" || !/^local-(generated|manual)-[A-Za-z0-9#_-]{1,120}$/.test(x.id) || ids.has(x.id) || typeof x.root !== "string" || !(normalizeRoot(x.root) in ROOT_PC) || typeof x.quality !== "string" || !FORMULAS[x.quality] || !c || typeof c.name !== "string" || c.name.length > 100 || !Array.isArray(c.frets) || c.frets.length !== 6 || !c.frets.every(f => Number.isInteger(f) && (f as number) >= -1 && (f as number) <= 24)) return [];
+    if (typeof x.id !== "string" || !/^local-(generated|manual)-[A-Za-z0-9#_-]{1,120}$/.test(x.id) || ids.has(x.id) || typeof x.root !== "string" || !(normalizeRoot(x.root) in ROOT_PC) || typeof x.quality !== "string" || !FORMULAS[x.quality] || !c || typeof c.name !== "string" || c.name.length > 100 || !Array.isArray(c.frets) || c.frets.length < 4 || c.frets.length > 7 || !c.frets.every(f => Number.isInteger(f) && (f as number) >= -1 && (f as number) <= 24)) return [];
     ids.add(x.id);
     const frets = c.frets as number[];
     const source = typeof x.source === "string" ? x.source.trim().replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 200) : undefined;
     const sourceUrl = typeof x.sourceUrl === "string" && /^https?:\/\//i.test(x.sourceUrl) ? x.sourceUrl.trim().slice(0, 200) : undefined;
-    const tuningNotes = Array.isArray(x.tuningNotes) && x.tuningNotes.length === 6 && x.tuningNotes.every(note => typeof note === "string" && normalizeRoot(note) in ROOT_PC) ? x.tuningNotes.map(note => normalizeRoot(note as string)) : undefined;
+    const tuningNotes = Array.isArray(x.tuningNotes) && x.tuningNotes.length === frets.length && x.tuningNotes.every(note => typeof note === "string" && normalizeRoot(note) in ROOT_PC) ? x.tuningNotes.map(note => normalizeRoot(note as string)) : undefined;
     const capo = Number.isInteger(x.capo) && (x.capo as number) >= 0 && (x.capo as number) <= 24 ? x.capo as number : undefined;
-    return [{ id: x.id, root: normalizeRoot(x.root), quality: x.quality, inversion: x.inversion === "inverted" ? "inverted" as const : "standard" as const, provenance: x.provenance === "manual" ? "manual" as const : "generated" as const, reviewStatus: x.reviewStatus === "user-verified" ? "user-verified" as const : "unreviewed" as const, ...(typeof x.reviewedAt === "string" ? { reviewedAt: x.reviewedAt.slice(0, 32) } : {}), createdAt: typeof x.createdAt === "string" ? x.createdAt.slice(0, 32) : "", ...(typeof x.contributor === "string" ? { contributor: x.contributor.trim().slice(0, 80) } : {}), ...(source ? { source } : {}), ...(sourceUrl ? { sourceUrl } : {}), ...(typeof x.license === "string" ? { license: x.license.trim().slice(0, 80) } : {}), ...(tuningNotes ? { tuningNotes } : {}), ...(capo !== undefined ? { capo } : {}), chord: { name: c.name, frets, fingers: Array.isArray(c.fingers) && c.fingers.length === 6 && c.fingers.every(f => f === null || [1, 2, 3, 4].includes(f as number)) ? c.fingers as Chord["fingers"] : Array(6).fill(null) } }];
+    const fingers = Array.isArray(c.fingers) && c.fingers.length === frets.length && c.fingers.every(f => f === null || [1, 2, 3, 4].includes(f as number)) ? c.fingers as Chord["fingers"] : Array(frets.length).fill(null);
+    const barreValue = c.barre && typeof c.barre === "object" ? c.barre as Record<string, unknown> : null;
+    const barre = barreValue && Number.isInteger(barreValue.fret) && Number.isInteger(barreValue.from) && Number.isInteger(barreValue.to) && (barreValue.fret as number) >= 1 && (barreValue.fret as number) <= 24 && (barreValue.from as number) >= 0 && (barreValue.to as number) < frets.length && (barreValue.to as number) > (barreValue.from as number) ? { fret: barreValue.fret as number, from: barreValue.from as number, to: barreValue.to as number } : undefined;
+    return [{ id: x.id, root: normalizeRoot(x.root), quality: x.quality, inversion: x.inversion === "inverted" ? "inverted" as const : "standard" as const, provenance: x.provenance === "manual" ? "manual" as const : "generated" as const, reviewStatus: x.reviewStatus === "user-verified" ? "user-verified" as const : "unreviewed" as const, ...(x.fingeringStatus === "solved" || x.fingeringStatus === "manual-check" ? { fingeringStatus: x.fingeringStatus } : {}), ...(Number.isInteger(x.fingeringScore) ? { fingeringScore: Math.max(0, Math.min(100, x.fingeringScore as number)) } : {}), ...(typeof x.reviewedAt === "string" ? { reviewedAt: x.reviewedAt.slice(0, 32) } : {}), createdAt: typeof x.createdAt === "string" ? x.createdAt.slice(0, 32) : "", ...(typeof x.contributor === "string" ? { contributor: x.contributor.trim().slice(0, 80) } : {}), ...(source ? { source } : {}), ...(sourceUrl ? { sourceUrl } : {}), ...(typeof x.license === "string" ? { license: x.license.trim().slice(0, 80) } : {}), ...(tuningNotes ? { tuningNotes } : {}), ...(capo !== undefined ? { capo } : {}), chord: { name: c.name, frets, fingers, ...(barre ? { barre } : {}) } }];
   });
 }
 
@@ -229,10 +269,11 @@ export function recordHumanShapeReview(value: unknown, reviewId: string, decisio
 }
 
 export function classifyFingerMovements(from: Chord, to: Chord) {
-  return Array.from({ length: 6 }, (_, string) => {
+  const stringCount = Math.max(from.frets.length, to.frets.length);
+  return Array.from({ length: stringCount }, (_, string) => {
     const a = from.frets[string] ?? -1, b = to.frets[string] ?? -1, fa = from.fingers?.[string] ?? null, fb = to.fingers?.[string] ?? null;
     const state = a < 0 && b < 0 ? "muted both" : a < 0 ? "fret" : b < 0 ? "lift" : a === b && fa === fb ? "held" : fa !== null && fb !== null && fa !== fb ? "re-finger" : "move";
-    return { string: 6 - string, fromFret: a, toFret: b, fromFinger: fa, toFinger: fb, state };
+    return { string: stringCount - string, fromFret: a, toFret: b, fromFinger: fa, toFinger: fb, state };
   });
 }
 
@@ -271,12 +312,14 @@ export function findCatalogChordMatches(
   limit = 5,
 ): CatalogChordMatch[] {
   const target = new Set(pitches.filter(n => Number.isInteger(n) && n >= 0 && n < 12));
-  if (target.size < 2 || tuning.semitoneOffsets.length !== 6 || tuning.semitoneOffsets.some(n => !Number.isInteger(n) || Math.abs(n) > 24) || !Number.isInteger(capo) || capo < 0 || capo > 24) return [];
+  if (target.size < 2 || tuning.semitoneOffsets.length < 6 || tuning.semitoneOffsets.length > 7 || tuning.semitoneOffsets.some(n => !Number.isInteger(n) || Math.abs(n) > 24) || !Number.isInteger(capo) || capo < 0 || capo > 24) return [];
+  const offsets = offsetsFor(tuning, 6), opens = openMidiFor(tuning, 6);
+  if (offsets.length !== 6 || opens.length !== 6) return [];
   const boundedLimit = Math.max(1, Math.min(8, Math.floor(limit)));
   const primaryIdentity = identifyChordFromPitchClasses([...target]);
   return entries.slice(0, 1000).flatMap((entry) => {
     if (!Array.isArray(entry.chord?.frets) || entry.chord.frets.length !== 6) return [];
-    const sounding = new Set(entry.chord.frets.flatMap((fret, string) => fret < 0 ? [] : [((OPEN_MIDI[string] + tuning.semitoneOffsets[string] + capo + fret) % 12 + 12) % 12]));
+    const sounding = new Set(entry.chord.frets.flatMap((fret, string) => fret < 0 ? [] : [((opens[string] + offsets[string] + capo + fret) % 12 + 12) % 12]));
     if (sounding.size < 2) return [];
     const sharedTones = [...target].filter(note => sounding.has(note)).length;
     const missingTones = target.size - sharedTones;
@@ -311,7 +354,11 @@ export function validateSoundingHarmony(entry: ChordLibraryItem, tuning: ChordLa
   const result = completenessAudit(entry, tuning, capo);
   if (!result.supported) return { status: "unverified" as const, message: `No supported formula for ${entry.quality}; no correctness claim made.`, notes: result.actual };
   const expected = new Set(result.expected), actual = new Set(result.actual);
-  const soundingByString = entry.chord.frets.flatMap((fret, string) => fret < 0 ? [] : [{ string, midi: OPEN_MIDI[string] + (tuning.semitoneOffsets[string] ?? 0) + fret + capo }]);
+  const stringCount = entry.chord.frets.length;
+  const opens = openMidiFor(tuning, stringCount);
+  const offsets = offsetsFor(tuning, stringCount);
+  if (opens.length !== stringCount || offsets.length !== stringCount) return { status: "unverified" as const, message: "The selected tuning does not provide validated pitches for every chart string.", notes: result.actual };
+  const soundingByString = entry.chord.frets.flatMap((fret, string) => fret < 0 ? [] : [{ string, midi: opens[string] + offsets[string] + fret + capo }]);
   const bassNote = soundingByString.reduce<{string:number;midi:number}|null>((lowest, note) => !lowest || note.midi < lowest.midi ? note : lowest, null);
   const rootPc = ROOT_PC[normalizeRoot(entry.root)];
   const quality = chordQuality(entry.quality);
@@ -329,8 +376,8 @@ export function validateSoundingHarmony(entry: ChordLibraryItem, tuning: ChordLa
   const bassIssue = !bassMatches ? slashBass ? `; lowest sounding bass does not match requested slash tone ${slashBass}` : entry.inversion === "inverted" ? "; lowest sounding bass does not match a non-root chord tone for the declared inversion" : "; lowest sounding bass does not match the written root (check inversion label)" : "";
   const stringIssues = entry.chord.frets.flatMap((fret, string) => {
     if (fret < 0) return [];
-    const pitch = ((OPEN_MIDI[string] + (tuning.semitoneOffsets[string] ?? 0) + fret + capo) % 12 + 12) % 12;
-    return expectedPitchClasses.has(pitch) || (slashBass && pitch === expectedBass) ? [] : [{ string: 6 - string, fret, note: PITCH_NAMES[pitch], issue: "Unexpected sounding tone" }];
+    const pitch = ((opens[string] + offsets[string] + fret + capo) % 12 + 12) % 12;
+    return expectedPitchClasses.has(pitch) || (slashBass && pitch === expectedBass) ? [] : [{ string: stringCount - string, fret, note: PITCH_NAMES[pitch], issue: "Unexpected sounding tone" }];
   });
   return { status: valid ? "pass" as const : "invalid" as const, message: valid ? slashBass ? "Essential formula tones match; the requested slash bass is present as the lowest sounding note." : "Essential formula tones and declared bass/inversion match the supported chord formula." : `Formula mismatch${result.missing.length ? `; missing essential tone(s) ${result.missing.join(", ")}` : ""}${result.optionalMissing.length ? `; optional color omitted ${result.optionalMissing.join(", ")}` : ""}${unexpected.length ? `; contains unexpected tone(s) ${unexpected.join(", ")}` : ""}${bassIssue}.`, notes: result.actual, missing: result.missing, optionalMissing: result.optionalMissing, bassMidi, bassPitch, stringIssues };
 }
@@ -341,7 +388,7 @@ export function buildLocalShapeReviewPacket(value: unknown, tuning: ChordLabTuni
   const entries = shapes.map((shape) => {
     const candidate = shape as unknown as ChordLibraryItem;
     const quality = chordQuality(shape.quality);
-    const reviewTuning = shape.tuningNotes ? { label: shape.tuningNotes.join(" "), strings: shape.tuningNotes, semitoneOffsets: shape.tuningNotes.map((note, index) => { const pitch = ROOT_PC[note] ?? OPEN_PITCH[index]; let delta = (pitch - OPEN_PITCH[index] + 12) % 12; if (delta > 6) delta -= 12; return delta; }) } : tuning;
+    const reviewTuning = shape.tuningNotes ? { label: shape.tuningNotes.join(" "), strings: shape.tuningNotes, semitoneOffsets: shape.tuningNotes.map((note, index) => { const reference = shape.tuningNotes!.length === 7 ? SEVEN_STRING_OPEN_PITCH : OPEN_PITCH.slice(-shape.tuningNotes!.length); const pitch = ROOT_PC[note] ?? reference[index]; let delta = (pitch - reference[index] + 12) % 12; if (delta > 6) delta -= 12; return delta; }) } : tuning;
     const reviewCapo = shape.capo ?? capo;
     const validation = validateSoundingHarmony(candidate, reviewTuning, reviewCapo);
     return {

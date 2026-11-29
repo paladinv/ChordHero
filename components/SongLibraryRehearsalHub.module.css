@@ -1,0 +1,149 @@
+.hub {
+  display: grid;
+  gap: 1rem;
+}
+
+.setlistSelect {
+  display: grid;
+  gap: .35rem;
+  max-width: 34rem;
+}
+
+.bandLink,
+.seamPreview,
+.runSummary,
+.card {
+  border: 1px solid var(--line, rgba(127, 145, 174, .28));
+  border-radius: 1rem;
+  padding: 1rem;
+  background: var(--surface, rgba(255, 255, 255, .035));
+}
+
+.bandLink {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.bandLink span,
+.runReadout,
+.runSummary {
+  display: grid;
+  gap: .35rem;
+}
+
+.bandLink small,
+.runSummary span,
+.seamPreview span {
+  color: var(--muted, #aab4c7);
+}
+
+.card {
+  display: grid;
+  gap: .8rem;
+}
+
+.seamPreview p {
+  margin: .25rem 0 .75rem;
+}
+
+.runReadout {
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: .8rem;
+}
+
+.runReadout strong {
+  font-variant-numeric: tabular-nums;
+  font-size: 1.6rem;
+}
+
+.runSummary {
+  gap: .25rem;
+  background: var(--surface-soft, rgba(127, 145, 174, .08));
+}
+
+.findings {
+  display: grid;
+  gap: .6rem;
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+.findings li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .5rem 1rem;
+  align-items: start;
+}
+
+.findings a,
+.findings li span {
+  overflow-wrap: anywhere;
+}
+
+.pass {
+  border-inline-start: 3px solid #39b980;
+  padding-inline-start: .75rem;
+}
+
+.recording {
+  border-block-start: 1px solid var(--line, rgba(127, 145, 174, .28));
+  padding-block-start: .7rem;
+}
+
+.recording summary {
+  cursor: pointer;
+  min-height: 2.5rem;
+  display: flex;
+  align-items: center;
+}
+
+.measureMap {
+  min-height: 9rem;
+  height: 10rem;
+  display: flex;
+  align-items: end;
+  gap: .25rem;
+  overflow-x: auto;
+  padding: .65rem .25rem;
+  margin-block: .4rem;
+  border-block-end: 1px solid var(--line, rgba(127, 145, 174, .35));
+}
+
+.measure {
+  flex: 0 0 2.4rem;
+  min-height: 1.1rem;
+  max-height: 100%;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  border-radius: .45rem .45rem .15rem .15rem;
+  color: #fff;
+  text-decoration: none;
+  font-size: .73rem;
+  font-weight: 700;
+  padding-block-end: .15rem;
+}
+
+.measure:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}
+
+.steady { background: #238b63; }
+.timing { background: #a86d18; }
+.missed { background: #b64c52; }
+.activity { background: #56637b; }
+
+@media (max-width: 640px) {
+  .findings li {
+    grid-template-columns: 1fr;
+  }
+
+  .runReadout {
+    grid-template-columns: 1fr;
+  }
+}

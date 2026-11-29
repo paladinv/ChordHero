@@ -25,7 +25,7 @@ export async function createSongBuilderProjectBundle(song: LibrarySong, backingT
   };
   const textFile = (path: string, value: unknown, description: string) => addFile(path, new TextEncoder().encode(JSON.stringify(value, null, 2)), description);
 
-  textFile("composition/song.chordsong.json", portableSong(song), "Editable composition, phrases, and saved arrangements");
+  textFile("composition/song.chordsong.json", portableSong(song), "Editable composition, phrases, part variations, and saved arrangements");
   for (const [index, track] of song.composition.tracks.entries()) {
     const pages = renderNotationPages(song, "both", undefined, null, { trackId: track.id, barsPerLine: 3, diagrams: true, sectionBreaks: true });
     const pdf = canvasesPdf(pages, "letter", "landscape");

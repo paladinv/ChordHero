@@ -16,6 +16,7 @@ try {
     "--noEmitOnError", "false",
     "--module", "nodenext", "--moduleResolution", "nodenext", "--rewriteRelativeImportExtensions", "true", "--resolveJsonModule", "true", "--jsx", "react-jsx", "--esModuleInterop", "true",
     "--skipLibCheck", "true", "--target", "es2022", "lib/chordLibraryWorkflow.ts", "lib/chordLab.ts", "lib/chordLibraryEnhancements.ts", "lib/chordLibraryExperience.ts", "lib/progressionPackExchange.ts", "lib/noteSpelling.ts",
+    "lib/chordAcousticAnalysis.ts",
     "components/ChordDiagram.tsx",
   ], { cwd: root, encoding: "utf8" });
   const diagnostics = `${compile.stdout ?? ""}${compile.stderr ?? ""}`.trim();
@@ -29,6 +30,7 @@ try {
   const { analyzeFingeringFeasibility, findNearEquivalentVoicings, normalizeEarEvidence, recordEarEvidence, skillEvidenceForChord } = require(path.join(compiled, "lib/chordLibraryExperience.js"));
   const { createProgressionPackExport, importProgressionPacks, PROGRESSION_PACK_SCHEMA_VERSION } = require(path.join(compiled, "lib/progressionPackExchange.js"));
   const { resolveNoteSpelling, spellPitchClass } = require(path.join(compiled, "lib/noteSpelling.js"));
+  const { analyzeAcousticTexture, expectedChordMidi } = require(path.join(compiled, "lib/chordAcousticAnalysis.js"));
   const { CHORD_QUALITIES } = require(path.join(compiled, "lib/chordQualities.js"));
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
@@ -42,15 +44,24 @@ try {
 
 const standard = { label: "Standard", strings: ["E", "A", "D", "G", "B", "E"], semitoneOffsets: [0, 0, 0, 0, 0, 0] };
 const dropD = { label: "Drop D", strings: ["D", "A", "D", "G", "B", "E"], semitoneOffsets: [-2, 0, 0, 0, 0, 0] };
+const sevenString = { label: "7-string Standard", strings: ["B", "E", "A", "D", "G", "B", "E"], semitoneOffsets: [0, 0, 0, 0, 0, 0, 0], openMidi: [35, 40, 45, 50, 55, 59, 64] };
 const find = (id) => chordLibrary.find((entry) => entry.id === id);
 const cMajor = find("c-major-open");
 assert.ok(cMajor, "curated C major fixture exists");
 
 const chartMarkup = renderToStaticMarkup(React.createElement(ChordDiagram, { chord: cMajor.chord, onContactSelect: () => {} }));
 assert.match(chartMarkup, /String 6: muted; String 5: fret 3, finger 3; String 4: fret 2, finger 2; String 3: open; String 2: fret 1, finger 1; String 1: open\./, "the accessible chart summary follows standard guitar string numbering and includes fingering");
-assert.match(chartMarkup, /<desc>Six-string guitar chart\. String 6: muted;/, "the SVG description includes the string-by-string summary");
+assert.match(chartMarkup, /<desc>6-string instrument chart\. String 6: muted;/, "the SVG description includes the string-by-string summary");
 assert.match(chartMarkup, /aria-label="String 6, muted"/, "the low-E position is announced as string 6");
 assert.match(chartMarkup, /aria-label="String 1, open"/, "the high-E position is announced as string 1");
+const sevenStringChart = { name: "C 7-string", frets: [-1, 3, 2, 0, 1, 0, 0], fingers: [null, 3, 2, null, 1, null, null] };
+const sevenStringMarkup = renderToStaticMarkup(React.createElement(ChordDiagram, { chord: sevenStringChart }));
+assert.match(sevenStringMarkup, /7-string instrument chart/, "seven-string diagrams identify their string count");
+assert.match(sevenStringMarkup, /String 7: muted/, "seven-string accessibility starts at the low B string");
+assert.deepEqual(expectedChordMidi(Array(7).fill(0), sevenString.strings, 0, Array(7).fill(0)), sevenString.openMidi, "acoustic pitch targets map the low B through high E correctly");
+const texture = analyzeAcousticTexture(Float32Array.from({ length: 1024 }, (_, index) => index % 2 ? 0.05 : -0.05), new Float32Array(1024).fill(-40), 48_000);
+assert.equal(texture.possibleBroadbandNoise, true, "mic texture flags only a possible broadband-noise condition");
+assert.equal(analyzeAcousticTexture([], [], 48_000).possibleBroadbandNoise, false, "empty mic data is never classified as noisy");
 
 const walkElements = (node) => Array.isArray(node) ? node.flatMap(walkElements) : node && typeof node === "object" && node.props ? [node, ...walkElements(node.props.children)] : [];
 const editorEvents = [];
@@ -154,6 +165,9 @@ assert.ok(cOverBGenerated.some(shape => shape.chord.frets[0] < 0 && shape.chord.
 const unreachableTuning = { label: "Unison E", strings: ["E", "E", "E", "E", "E", "E"], semitoneOffsets: [24, 19, 14, 9, 5, 0] };
 assert.deepEqual(generatePlayableVoicings(parseChordIdentity("C/C"), unreachableTuning), [], "an unreachable slash bass still returns no generated candidates");
 assert.ok(generatePlayableVoicings(parseChordIdentity("C"), dropD).length <= 6, "alternate tuning is accepted");
+const sevenStringCandidates = generatePlayableVoicings(parseChordIdentity("C"), sevenString);
+assert.ok(sevenStringCandidates.length > 0 && sevenStringCandidates.every((shape) => shape.chord.frets.length === 7), "voicing generation emits full seven-string shapes");
+assert.ok(sevenStringCandidates.every((shape) => validateSoundingHarmony(shape, sevenString).status === "pass"), "seven-string harmonic validation uses low-B pitch math");
 assert.deepEqual(generatePlayableVoicings(parseChordIdentity("C"), { ...standard, semitoneOffsets: [0, 0] }), [], "invalid tuning shape is rejected");
 
 const persistedShapes = validateLocalChordShapes([...dOverA, dOverA[0], { ...dOverA[0], id: "bad-id" }]);

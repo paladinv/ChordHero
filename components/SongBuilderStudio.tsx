@@ -5,12 +5,14 @@ import { addCompositionMeasure, buildSongTimeline, eventMidiPitches, measureQuar
 import { notationPageGroups } from "@/lib/songBuilderExport";
 import { editMeasure, pasteMeasures, suggestVoicings } from "@/lib/songBuilderEditing";
 import { generatePattern, generateStepGroove, generateStrumPattern, portableSong, RHYTHM_VALUES, suggestFingerings, writeAcrossBars, type PatternKind, type StepGroove, type StrumPattern } from "@/lib/songBuilderStudio";
-import { renderClickTrackWav, renderSetlistWav, renderSongWav } from "@/lib/songBuilderWav";
+import { renderClickTrackWav, renderSetlistWav, renderSongWav, renderSongWavWithBackingTracks } from "@/lib/songBuilderWav";
 import { renderSongStemsZip } from "@/lib/songBuilderStemBundle";
+import { renderSongCompressedAudio, supportedSongCompressedFormats, type SongCompressedFormat } from "@/lib/songBuilderCompressed";
 import { createSongBuilderQrSvg } from "@/lib/songBuilderQr";
 import { encodeSongShareToken } from "@/lib/songBuilderShare";
 import { applyChordProgression, chordsForProgression, PROGRESSION_PATTERNS, type ProgressionPattern } from "@/lib/songBuilderProgressions";
 import { generateSongSketch, type SongSketchForm, type SongSketchRange, type SongSketchStyle } from "@/lib/songBuilderSketch";
+import { createHarmonyVocalTrack, generateVocalHarmony, type SongVocalHarmonyInterval } from "@/lib/songBuilderVocalHarmony";
 import type { AudioReferenceSection } from "@/lib/songBuilderPitch";
 import SongBuilderCapture, { type CapturedSongChord, type CapturedSongNote } from "./SongBuilderCapture";
 import SongBuilderSync from "./SongBuilderSync";
@@ -46,8 +48,18 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
   const [sourceId, setSourceId] = useState("");
   const [phraseName, setPhraseName] = useState("");
   const [phraseBars, setPhraseBars] = useState(1);
+  const [partVariationName, setPartVariationName] = useState("");
+  const [harmonySourceId, setHarmonySourceId] = useState("");
+  const [harmonyTargetId, setHarmonyTargetId] = useState("");
+  const [harmonyInterval, setHarmonyInterval] = useState<SongVocalHarmonyInterval>("third-above");
   const [arrangementName, setArrangementName] = useState("");
   const [wavBusy, setWavBusy] = useState(false);
+  const [compressedFormats, setCompressedFormats] = useState<SongCompressedFormat[]>([]);
+  const [compressedFormatId, setCompressedFormatId] = useState("");
+  const [compressedProgress, setCompressedProgress] = useState(0);
+  const [compressedBusy, setCompressedBusy] = useState(false);
+  const [compressedCancelRequested, setCompressedCancelRequested] = useState(false);
+  const compressedAbortRef = useRef<AbortController | null>(null);
   const [auditioning, setAuditioning] = useState("");
   const [wavPart, setWavPart] = useState("");
   const [builderSetlistName, setBuilderSetlistName] = useState("");
@@ -96,6 +108,11 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
     auditionUrlRef.current = "";
     setAuditioning("");
   };
+  useEffect(() => {
+    const formats = supportedSongCompressedFormats();
+    setCompressedFormats(formats);
+    setCompressedFormatId((current) => formats.some((format) => format.mimeType === current) ? current : formats[0]?.mimeType ?? "");
+  }, []);
   useEffect(() => () => { if (builderSetlistUrl) URL.revokeObjectURL(builderSetlistUrl); }, [builderSetlistUrl]);
   useEffect(() => () => {
     auditionRequestRef.current += 1;
@@ -213,11 +230,15 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
   const comparedSection = comparedVersion?.composition.sections.find((item) => item.id === section.id);
   const barAnnotations = useMemo(() => library.annotations.filter((item) => item.songId === song.id && item.sectionId === section.id && item.marker?.measure === measureIndex + 1), [library.annotations, song.id, section.id, measureIndex]);
   const progressionPreview = useMemo(() => {
-    try { return chordsForProgression(composition.key, progression).join(" · "); }
+    try { return chordsForProgression(section.key ?? composition.key, progression).join(" · "); }
     catch { return "Choose a supported major or minor key."; }
-  }, [composition.key, progression]);
+  }, [composition.key, section.key, progression]);
   const defaultChordSourceId = composition.tracks.find((candidate) => (section.measuresByTrack[candidate.id] ?? []).some((measure) => measure.events.some((entry) => entry.kind === "chord")))?.id ?? composition.tracks[0].id;
   const selectedChordSourceId = sourceId || defaultChordSourceId;
+  const partVariations = song.builderPartVariations ?? [];
+  const compatiblePartVariations = partVariations.filter((item) => item.instrument === track.instrument);
+  const vocalTracks = composition.tracks.filter((item) => item.instrument === "vocals");
+  const activeHarmonySource = vocalTracks.find((item) => item.id === harmonySourceId) ?? vocalTracks[0];
   useEffect(() => {
     try {
       const raw = JSON.parse(localStorage.getItem(BUILDER_TEMPLATES_STORAGE_KEY) ?? "[]") as Array<{ id?: unknown; name?: unknown; savedAt?: unknown; composition?: unknown }>;
@@ -332,14 +353,38 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
   }
   async function wav() {
     setWavBusy(true); try {
-      onDownload(await renderSongWav(song, wavPart || undefined), `${song.title.replace(/[^a-z0-9-]/gi, "-")}${wavPart ? "-" + composition.tracks.find(item => item.id === wavPart)?.name : ""}.wav`);
-      onMessage("WAV audio rendered and downloaded.");
+      const audio = wavPart ? await renderSongWav(song, wavPart) : await renderSongWavWithBackingTracks(song, library.backingTracks);
+      onDownload(audio, `${song.title.replace(/[^a-z0-9-]/gi, "-")}${wavPart ? "-" + composition.tracks.find(item => item.id === wavPart)?.name : ""}.wav`);
+      onMessage(wavPart ? "Instrument stem WAV rendered and downloaded." : "Full mix WAV rendered and downloaded, including enabled local audio clips.");
     }
       catch (error) {
         onMessage(error instanceof Error ? error.message : "Audio export failed.");
       }
       finally {
       setWavBusy(false);
+    }
+  }
+  async function compressedAudio() {
+    const format = compressedFormats.find((item) => item.mimeType === compressedFormatId);
+    if (!format) { onMessage("This browser does not provide an MP3, AAC, or Opus encoder. Download WAV instead."); return; }
+    const controller = new AbortController();
+    compressedAbortRef.current = controller;
+    setWavBusy(true);
+    setCompressedBusy(true);
+    setCompressedCancelRequested(false);
+    setCompressedProgress(-1);
+    try {
+      const audio = await renderSongCompressedAudio(song, format, (fraction) => setCompressedProgress(Math.round(fraction * 100)), controller.signal, library.backingTracks);
+      onDownload(audio, `${song.title.replace(/[^a-z0-9-]/gi, "-")}.${format.extension}`);
+      onMessage(`${format.label} audio rendered and downloaded. The browser’s codec encodes the mix in real time.`);
+    } catch (error) {
+      onMessage(error instanceof Error && error.name === "AbortError" ? "Compressed audio export cancelled." : error instanceof Error ? error.message : "Compressed audio export failed.");
+    } finally {
+      compressedAbortRef.current = null;
+      setWavBusy(false);
+      setCompressedBusy(false);
+      setCompressedCancelRequested(false);
+      setCompressedProgress(0);
     }
   }
   async function clickWav() {
@@ -389,7 +434,7 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
     if (!selectedBuilderSetlist) return;
     setBuilderSetlistBusy(true);
     try {
-      const blob = await renderSetlistWav(selectedBuilderSetlist, library.songs);
+      const blob = await renderSetlistWav(selectedBuilderSetlist, library.songs, library.backingTracks);
       if (builderSetlistUrl) URL.revokeObjectURL(builderSetlistUrl);
       setBuilderSetlistUrl(URL.createObjectURL(blob));
       onDownload(blob, `${selectedBuilderSetlist.name.replace(/[^a-z0-9-]/gi, "-").toLowerCase() || "song-builder-setlist"}.wav`);
@@ -436,6 +481,43 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
     try { await navigator.clipboard.writeText(readOnlyShareLink); onMessage("Read-only score link copied."); }
     catch { onMessage("Copy the selected link using your browser’s copy command."); }
   }
+  function savePartVariation() {
+    const name = partVariationName.trim() || `${section.title} · ${track.name}`;
+    const trackSettings = { muted: track.muted, volume: track.volume, pan: track.pan, solo: track.solo, sound: track.sound, reverb: track.reverb, swing: track.swing, humanize: track.humanize, soundfontProgram: track.soundfontProgram };
+    const variation = { id: crypto.randomUUID(), name, instrument: track.instrument, tuning: [...track.tuning], tuningLabel: track.tuningLabel, capo: track.capo, trackSettings, measures: structuredClone(section.measuresByTrack[track.id] ?? []), savedAt: new Date().toISOString() };
+    onSaveSong({ ...song, builderPartVariations: [...(song.builderPartVariations ?? []), variation].slice(-40) });
+    setPartVariationName("");
+    onMessage(`Saved ${track.name} for ${section.title} as a reusable part variation.`);
+  }
+  function clonePartVariationMeasures(measures: NonNullable<LibrarySong["builderPartVariations"]>[number]["measures"]) {
+    const eventIds = new Map(measures.flatMap((measure) => measure.events.map((event) => [event.id, crypto.randomUUID()] as const)));
+    return measures.map((measure) => ({ ...structuredClone(measure), id: crypto.randomUUID(), events: measure.events.map((event) => ({ ...event, id: eventIds.get(event.id) ?? crypto.randomUUID(), connectedTo: event.connectedTo ? eventIds.get(event.connectedTo) : undefined, splitGroup: event.splitGroup ? eventIds.get(event.splitGroup) ?? event.splitGroup : undefined })) }));
+  }
+  function applyPartVariation(variation: NonNullable<LibrarySong["builderPartVariations"]>[number]) {
+    if (variation.instrument !== track.instrument) { onMessage(`Choose a ${variation.instrument} track to use ${variation.name}.`); return; }
+    const linkedSource = section.linkedTo ? composition.sections.find((item) => item.id === section.linkedTo) : undefined;
+    const baseSection = linkedSource ? { ...linkedSource, id: section.id, title: section.title, kind: section.kind, repeats: section.repeats, bpm: section.bpm ?? linkedSource.bpm, timeSignature: section.timeSignature ?? linkedSource.timeSignature, lyrics: section.lyrics ?? linkedSource.lyrics, notes: section.notes ?? linkedSource.notes, pageBreak: section.pageBreak, linkedTo: undefined } : section;
+    const updatedSection = { ...baseSection, measuresByTrack: { ...baseSection.measuresByTrack, [track.id]: clonePartVariationMeasures(variation.measures) } };
+    onChange({ ...composition, tracks: composition.tracks.map((item) => item.id === track.id ? { ...item, ...variation.trackSettings, tuning: [...variation.tuning], tuningLabel: variation.tuningLabel, capo: variation.capo } : item), sections: composition.sections.map((item) => item.id === section.id ? updatedSection : item) });
+    onMessage(`Applied ${variation.name} to ${section.title} · ${track.name}.${section.linkedTo ? " The linked section was detached so only this section changes." : ""}`);
+  }
+  function generateHarmonyPart() {
+    const vocalTracks = composition.tracks.filter((item) => item.instrument === "vocals");
+    const source = vocalTracks.find((item) => item.id === harmonySourceId) ?? vocalTracks[0];
+    if (!source) { onMessage("Add or generate a vocal lead part before creating harmony."); return; }
+    let next = composition;
+    let targetId = harmonyTargetId;
+    if (!targetId) {
+      next = createHarmonyVocalTrack(composition);
+      targetId = next.tracks.at(-1)?.id ?? "";
+      setHarmonyTargetId(targetId);
+    }
+    try {
+      const result = generateVocalHarmony(next, section.id, source.id, targetId, harmonyInterval);
+      onChange(result);
+      onMessage(`Generated a ${harmonyInterval.replace(/-/g, " ")} harmony for ${section.title}. Review the line and adjust notes that need expressive or chromatic changes.`);
+    } catch (error) { onMessage(error instanceof Error ? error.message : "Could not generate a vocal harmony."); }
+  }
   return <section className="song-builder-card card builder-studio" aria-label="Song creation studio">
     {workspace === "compose" ? <>
       <h2>Rhythm and expression</h2>
@@ -475,7 +557,7 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
           <p>{PROGRESSION_PATTERNS.find((item) => item.id === progression)?.feel}</p>
           <p><strong>Chord sequence:</strong> {progressionPreview}</p>
           <button className="btn" type="button" onClick={() => {
-            try { onChange(applyChordProgression(composition, section.id, track.id, progression)); onMessage(`Added the ${PROGRESSION_PATTERNS.find((item) => item.id === progression)?.name} progression to ${section.title}.`); }
+            try { onChange(applyChordProgression(composition, section.id, track.id, progression, section.key ?? composition.key)); onMessage(`Added the ${PROGRESSION_PATTERNS.find((item) => item.id === progression)?.name} progression in ${section.key ?? composition.key} to ${section.title}.`); }
             catch (error) { onMessage(error instanceof Error ? error.message : "Could not build that progression."); }
           }}>Apply to {section.title}</button>
         </div>
@@ -555,6 +637,17 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
     {workspace === "arrange" ? <>
       <h2>Arrangement variations</h2>
       <p>Save acoustic, simplified, fingerstyle, or live arrangements within this song. Loading a version can be undone.</p>
+      <details className="builder-part-variations" open>
+        <summary>Section-level part variations · {compatiblePartVariations.length} for {track.name}</summary>
+        <p>Save this part’s notes, tuning, capo, and sound settings from {section.title}. Reuse the part in another section without replacing the rest of that section’s arrangement.</p>
+        <div className="song-builder-fields"><label>Variation name<input maxLength={80} value={partVariationName} onChange={(event) => setPartVariationName(event.target.value)} placeholder={`${section.title} · ${track.name}`} /></label><button className="btn" type="button" onClick={savePartVariation}>Save this section part</button></div>
+        {compatiblePartVariations.map((variation) => <div className="builder-inline-actions" key={variation.id}><strong>{variation.name}</strong><span className="song-builder-muted">{variation.measures.length} bars · capo {variation.capo} · saved {new Date(variation.savedAt).toLocaleDateString()}</span><button className="btn" type="button" onClick={() => applyPartVariation(variation)}>Apply to {section.title} · {track.name}</button><button className="text-button" type="button" onClick={() => onSaveSong({ ...song, builderPartVariations: partVariations.filter((item) => item.id !== variation.id) })}>Remove</button></div>)}
+        {!compatiblePartVariations.length ? <p>No {track.instrument} part variations saved yet.</p> : null}
+      </details>
+      <details className="builder-vocal-harmony">
+        <summary>Generate a vocal harmony · {section.title}</summary>
+        {vocalTracks.length ? <><p>Create a second singable line from a vocal melody. Chord tones are preferred when a chord is written at the same point. The generated notes are editable and replace the selected harmony part in this section.</p><div className="song-builder-fields"><label>Lead vocal<select value={activeHarmonySource?.id ?? ""} onChange={(event) => setHarmonySourceId(event.target.value)}>{vocalTracks.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Harmony part<select value={harmonyTargetId} onChange={(event) => setHarmonyTargetId(event.target.value)}><option value="">Create a new harmony track</option>{vocalTracks.filter((item) => item.id !== activeHarmonySource?.id).map((item) => <option key={item.id} value={item.id}>{item.name} · replace this section</option>)}</select></label><label>Harmony interval<select value={harmonyInterval} onChange={(event) => setHarmonyInterval(event.target.value as SongVocalHarmonyInterval)}><option value="third-above">Diatonic third above</option><option value="third-below">Diatonic third below</option><option value="sixth-below">Diatonic sixth below</option></select></label><button className="btn primary" type="button" disabled={!activeHarmonySource || Boolean(harmonyTargetId && harmonyTargetId === activeHarmonySource.id)} onClick={generateHarmonyPart}>Generate harmony line</button></div></> : <p>Add a vocal track and write or capture its melody before generating a harmony.</p>}
+      </details>
       <details className="builder-song-sketch" open>
         <summary>Generate a full-song sketch</summary>
         <p>Create a common song form with editable parts. Constrain the groove style, playing difficulty, part density, and optional lead register before generating alternatives.</p>
@@ -611,6 +704,9 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
           <option value="">Current mix</option>{composition.tracks.map(item => <option value={item.id} key={item.id}>{item.name} stem</option>)}</select>
         </label>
         <button className="btn" type="button" disabled={wavBusy} onClick={() => void wav()}>{wavBusy ? "Rendering audio…" : "Download WAV"}</button>
+        <label>Compressed format<select value={compressedFormatId} disabled={!compressedFormats.length || wavBusy} onChange={(event) => setCompressedFormatId(event.target.value)}>{compressedFormats.map((format) => <option key={format.mimeType} value={format.mimeType}>{format.label}</option>)}</select></label>
+        <button className="btn" type="button" disabled={wavBusy || !compressedFormats.length} onClick={() => void compressedAudio()}>{compressedBusy ? `Encoding… ${compressedProgress < 0 ? "preparing" : `${compressedProgress}%`}` : "Download compressed audio"}</button>
+        {compressedBusy ? <button className="text-button" type="button" disabled={compressedCancelRequested} onClick={() => { setCompressedCancelRequested(true); compressedAbortRef.current?.abort(); }}>{compressedCancelRequested ? "Cancelling export…" : "Cancel compressed export"}</button> : null}
         <button className="btn" type="button" disabled={wavBusy || composition.tracks.every((item) => item.muted)} onClick={() => void allStems()}>{wavBusy ? "Rendering stems…" : "Download all track stems · ZIP"}</button>
         <button className="btn" type="button" disabled={wavBusy} onClick={() => void clickWav()}>{wavBusy ? "Rendering audio…" : "Download click track WAV"}</button>
         <button className="btn" type="button" onClick={() => {
@@ -629,9 +725,10 @@ export default function SongBuilderStudio({ sharedPhrases, library, song, compos
         <button className="btn" type="button" onClick={() => void createReadOnlyShareLink()}>Create read-only score link</button>
         <button className="btn" type="button" onClick={() => void downloadRehearsalSheet()}>Download rehearsal sheet with QR</button>
       </div>
+      <p>{compressedFormats.length ? "MP3 or AAC appears when this browser provides that encoder; otherwise compressed Opus formats are offered. Browser encoding runs in real time after the mix is rendered." : "This browser does not expose an MP3, AAC, or Opus encoder. WAV export remains available."}</p>
       <SongBuilderProjectBundleExport song={song} backingTracks={library.backingTracks.filter((item) => item.songId === song.id)} onDownload={onDownload} onMessage={onMessage} />
       {readOnlyShareLink ? <div className="builder-share-link"><label>Read-only score snapshot<input readOnly value={readOnlyShareLink} onFocus={(event) => event.currentTarget.select()} /></label><p>Anyone with this link can view and print this snapshot. The song data is stored in the link itself and does not grant Song Library or edit access. Edits do not update this link; create another one to share a newer version.</p><button className="btn" type="button" onClick={() => void copyReadOnlyShareLink()}>Copy link</button></div> : null}
-      <p>Composition files include phrases and arrangement variations. Recorded takes are downloaded separately. Audio and click-track WAV exports render up to ten minutes. MusicXML from Composition tools imports into Guitar Pro and other notation editors.</p>
+      <p>Composition files include phrases, section-level part variations, and full arrangement variations. Recorded takes are downloaded separately. WAV exports render up to ten minutes; compressed browser-supported formats are encoded in real time. MusicXML from Composition tools imports into Guitar Pro and other notation editors.</p>
       <h3>Storage and backups</h3>
       <p>Local text data: {(bytes / 1048576).toFixed(2)} MB. {quota}</p>
       <p>{lastBackup ? `Last composition backup: ${new Date(lastBackup).toLocaleString()}` : "No composition backup downloaded yet."}</p>{!lastBackup || Date.now() - Date.parse(lastBackup) > 7 * 86400000 ? <p role="status">Download a composition file or Song Library backup to keep a copy outside this browser.</p> : null}<a className="btn" href="/song-library">Open library backups</a>

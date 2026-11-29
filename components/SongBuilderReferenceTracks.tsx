@@ -140,6 +140,22 @@ export default function SongBuilderReferenceTracks({ song, composition, library,
     } catch (error) { onMessage(error instanceof Error ? error.message : "Could not save the tempo map."); }
   }
 
+  function updateTrack(trackId: string, patch: Partial<SongBackingTrack>) {
+    onApplyLibrary({ ...library, backingTracks: library.backingTracks.map((item) => item.id === trackId ? { ...item, ...patch } : item) });
+  }
+
+  function applyClipEnvelope(track: SongBackingTrack, audio: HTMLAudioElement) {
+    const start = Math.max(0, track.trimStartSeconds ?? 0);
+    const end = track.trimEndSeconds ?? (Number.isFinite(audio.duration) ? audio.duration : Infinity);
+    if (audio.currentTime < start) audio.currentTime = start;
+    if (audio.currentTime >= end) { audio.pause(); if (Number.isFinite(end)) audio.currentTime = end; }
+    const fadeIn = Math.max(0, track.fadeInSeconds ?? 0);
+    const fadeOut = Math.max(0, track.fadeOutSeconds ?? 0);
+    const fadeInGain = fadeIn ? Math.min(1, Math.max(0, (audio.currentTime - start) / fadeIn)) : 1;
+    const fadeOutGain = fadeOut && Number.isFinite(end) ? Math.min(1, Math.max(0, (end - audio.currentTime) / fadeOut)) : 1;
+    audio.volume = Math.min(1, Math.pow(10, (track.gainDb ?? 0) / 20) * Math.min(fadeInGain, fadeOutGain));
+  }
+
   async function addTrack(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -150,7 +166,7 @@ export default function SongBuilderReferenceTracks({ song, composition, library,
     try {
       const id = crypto.randomUUID();
       const bpm = Math.max(40, Math.min(240, Math.round(Number(referenceBpm) || composition.bpm)));
-      const track: SongBackingTrack = { id, songId: song.id, name: (name.trim() || file.name).slice(0, 120), instrument, sectionId: anchorSectionId || undefined, measure: Math.max(1, Math.min(9999, Math.round(Number(anchorMeasure) || 1))), beat: 1, offsetMs: Math.max(-3_600_000, Math.min(3_600_000, Math.round(Number(offset) || 0))), alignmentBpm: bpm, tempoMap: [{ measure: 1, bpm }], mimeType: file.type, sizeBytes: file.size, rightsConfirmedAt: new Date().toISOString(), createdAt: new Date().toISOString() };
+      const track: SongBackingTrack = { id, songId: song.id, name: (name.trim() || file.name).slice(0, 120), instrument, sectionId: anchorSectionId || undefined, measure: Math.max(1, Math.min(9999, Math.round(Number(anchorMeasure) || 1))), beat: 1, offsetMs: Math.max(-3_600_000, Math.min(3_600_000, Math.round(Number(offset) || 0))), alignmentBpm: bpm, tempoMap: [{ measure: 1, bpm }], trimStartSeconds: 0, fadeInSeconds: 0, fadeOutSeconds: 0, gainDb: 0, includeInExport: false, mimeType: file.type, sizeBytes: file.size, rightsConfirmedAt: new Date().toISOString(), createdAt: new Date().toISOString() };
       await saveRecording(`backing-track:${id}`, file);
       onApplyLibrary({ ...library, backingTracks: [track, ...library.backingTracks].slice(0, 200) });
       setName(""); setOffset("0"); setRightsConfirmed(false); setSelectedIds((current) => [...current, id]);
@@ -205,16 +221,23 @@ export default function SongBuilderReferenceTracks({ song, composition, library,
       if (startIndex >= 0 && currentIndex < startIndex) { audio.pause(); continue; }
       const activeStart = startIndex >= 0 ? startIndex : 0;
       const elapsedBars = timeline.bars.slice(activeStart, currentIndex).filter((bar) => !track.sectionId || bar.sectionId === track.sectionId);
+      const trimStart = Math.max(0, track.trimStartSeconds ?? 0);
+      const trimEnd = track.trimEndSeconds ?? (Number.isFinite(audio.duration) ? audio.duration : Infinity);
       let sourceSeconds = track.offsetMs / 1000;
       for (const bar of elapsedBars) sourceSeconds += bar.measureBeats * 60 / referenceTempo(track, bar.measureIndex + 1, composition.bpm);
       const currentBar = timeline.bars[currentIndex];
       if (!currentBar) continue;
-      sourceSeconds += position.beat * 60 / referenceTempo(track, currentBar.measureIndex + 1, composition.bpm);
-      if (sourceSeconds < 0) { audio.pause(); continue; }
+      sourceSeconds = trimStart + sourceSeconds + position.beat * 60 / referenceTempo(track, currentBar.measureIndex + 1, composition.bpm);
+      if (sourceSeconds < trimStart || sourceSeconds >= trimEnd) { audio.pause(); continue; }
+      const fadeIn = Math.max(0, track.fadeInSeconds ?? 0);
+      const fadeOut = Math.max(0, track.fadeOutSeconds ?? 0);
+      const fadeInGain = fadeIn ? Math.min(1, Math.max(0, (sourceSeconds - trimStart) / fadeIn)) : 1;
+      const fadeOutGain = fadeOut && Number.isFinite(trimEnd) ? Math.min(1, Math.max(0, (trimEnd - sourceSeconds) / fadeOut)) : 1;
+      audio.volume = Math.min(1, Math.pow(10, (track.gainDb ?? 0) / 20) * Math.min(fadeInGain, fadeOutGain));
       const nativeBpm = referenceTempo(track, currentBar.measureIndex + 1, composition.bpm);
       audio.playbackRate = Math.max(0.5, Math.min(2, currentBpm / nativeBpm));
       if (audio.readyState >= 1 && Math.abs(audio.currentTime - sourceSeconds) > 0.4) {
-        const safeTime = Number.isFinite(audio.duration) ? Math.min(sourceSeconds, Math.max(0, audio.duration - 0.03)) : sourceSeconds;
+        const safeTime = Number.isFinite(audio.duration) ? Math.min(sourceSeconds, Math.max(0, Math.min(audio.duration - 0.03, trimEnd - 0.03))) : sourceSeconds;
         audio.currentTime = safeTime;
       }
       if (audio.paused) void audio.play().catch(() => { if (!errorReported.current.has(track.id)) { errorReported.current.add(track.id); onMessage(`Could not sync ${track.name}. Press play on its audio control to allow playback.`); } });
@@ -230,13 +253,14 @@ export default function SongBuilderReferenceTracks({ song, composition, library,
       const markers = waveform?.duration ? referenceBeatMarkers(track, composition, timeline, waveform.duration) : [];
       const selectedPoint = Math.max(0, Math.min(waveform?.duration ?? 0, waveformPoints[track.id] ?? 0));
       const scoreElapsed = referenceElapsedAtPosition(track, timeline, position, composition);
-      const playheadSeconds = scoreElapsed === undefined ? undefined : track.offsetMs / 1000 + scoreElapsed;
+      const playheadSeconds = scoreElapsed === undefined ? undefined : (track.trimStartSeconds ?? 0) + track.offsetMs / 1000 + scoreElapsed;
       return <article className="builder-reference-track" key={track.id}>
         <label className="song-builder-check"><input type="checkbox" checked={selectedIds.includes(track.id)} onChange={(event) => { setSelectedIds((current) => event.target.checked ? [...current, track.id] : current.filter((id) => id !== track.id)); if (event.target.checked) void loadTrack(track); else elements.current[track.id]?.pause(); }}/><strong>{track.name}</strong></label>
         <span className="song-builder-muted">{track.instrument} · {track.sectionId ? composition.sections.find((item) => item.id === track.sectionId)?.title ?? "Section" : "Whole song"} · start bar {track.measure ?? 1} · offset {track.offsetMs} ms · {track.alignmentBpm ?? composition.bpm} BPM</span>
         <label>Tempo map · bar:BPM<input aria-label={`Tempo map for ${track.name}`} value={tempoMapDrafts[track.id] ?? (track.tempoMap ?? []).map((point) => `${point.measure}:${point.bpm}`).join(", ")} placeholder="1:92, 5:104" onChange={(event) => setTempoMapDrafts((current) => ({ ...current, [track.id]: event.target.value }))} /></label>
         <div className="builder-inline-actions"><button className="text-button" type="button" onClick={() => saveTempoMap(track)}>Save tempo map</button><button className="text-button" type="button" onClick={() => void removeTrack(track)}>Remove reference</button></div>
-        {urls[track.id] ? <audio ref={(element) => { elements.current[track.id] = element; }} controls preload="metadata" src={urls[track.id]} aria-label={`${track.name} reference audio`} /> : <button className="btn" type="button" disabled={busyId === track.id} onClick={() => void loadTrack(track)}>{busyId === track.id ? "Loading…" : "Load audio and waveform"}</button>}
+        {urls[track.id] ? <audio ref={(element) => { elements.current[track.id] = element; }} controls preload="metadata" src={urls[track.id]} aria-label={`${track.name} reference audio`} onLoadedMetadata={(event) => applyClipEnvelope(track, event.currentTarget)} onPlay={(event) => { if (event.currentTarget.currentTime >= (track.trimEndSeconds ?? Infinity)) event.currentTarget.currentTime = track.trimStartSeconds ?? 0; applyClipEnvelope(track, event.currentTarget); }} onTimeUpdate={(event) => applyClipEnvelope(track, event.currentTarget)} onSeeked={(event) => applyClipEnvelope(track, event.currentTarget)} /> : <button className="btn" type="button" disabled={busyId === track.id} onClick={() => void loadTrack(track)}>{busyId === track.id ? "Loading…" : "Load audio and waveform"}</button>}
+        <details className="builder-audio-clip-tools"><summary>Edit audio clip and export mix</summary><p>Trim and shape this audio lane. Enable export to blend it into full-song WAV and compressed audio; it stays separate from instrument stems.</p><div className="song-builder-fields"><label>Trim start · seconds<input type="number" min={0} max={waveform?.duration || 3600} step={0.05} value={track.trimStartSeconds ?? 0} onChange={(event) => updateTrack(track.id, { trimStartSeconds: Math.max(0, Math.min(waveform?.duration || 3600, Number(event.target.value) || 0)) })}/></label><label>Trim end · seconds<input type="number" min={0} max={waveform?.duration || 3600} step={0.05} value={track.trimEndSeconds ?? waveform?.duration ?? ""} placeholder="End of clip" onChange={(event) => updateTrack(track.id, { trimEndSeconds: Number(event.target.value) > 0 ? Math.max((track.trimStartSeconds ?? 0) + 0.05, Number(event.target.value)) : undefined })}/></label><label>Gain · {track.gainDb ?? 0} dB<input type="range" min={-24} max={12} step={1} value={track.gainDb ?? 0} onChange={(event) => updateTrack(track.id, { gainDb: Number(event.target.value) })}/></label><label>Fade in · seconds<input type="number" min={0} max={30} step={0.1} value={track.fadeInSeconds ?? 0} onChange={(event) => updateTrack(track.id, { fadeInSeconds: Math.max(0, Math.min(30, Number(event.target.value) || 0)) })}/></label><label>Fade out · seconds<input type="number" min={0} max={30} step={0.1} value={track.fadeOutSeconds ?? 0} onChange={(event) => updateTrack(track.id, { fadeOutSeconds: Math.max(0, Math.min(30, Number(event.target.value) || 0)) })}/></label><label className="song-builder-check"><input type="checkbox" checked={track.includeInExport ?? false} onChange={(event) => updateTrack(track.id, { includeInExport: event.target.checked })}/>Include in full-song exports</label></div></details>
         {waveform?.peaks.length ? <>
           <div className="builder-reference-waveform" role="img" aria-label={`${track.name} waveform with ${markers.length} beat markers and ${waveform.transients.length} detected transients`}>
             <svg viewBox={`0 0 ${waveform.peaks.length} 100`} preserveAspectRatio="none" onClick={(event) => { if (playbackState === "playing") return; const rect = event.currentTarget.getBoundingClientRect(); const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)); chooseWaveformPoint(track.id, ratio * waveform.duration); }}>

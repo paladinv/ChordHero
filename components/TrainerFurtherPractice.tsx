@@ -5,6 +5,9 @@ import ChordDiagram, { type Chord } from "./ChordDiagram";
 import { CHORD_LIBRARY } from "../lib/chords";
 import { scoreVoicing } from "../lib/chordLibraryEnhancements";
 import { estimateTrainerTransitionMovement, normalizeTrainerCustomGrooves, type TrainerCustomGroove, type TrainerGrooveStep } from "../lib/trainerFurtherPractice";
+import { hasValidCustomTrainerTuning, trainerTuningNotes, type TrainerTuningId } from "../lib/trainerTuning";
+import { analyzeTrainerVoiceLeading, trainerMidiNoteName } from "../lib/trainerVoiceLeading";
+import { compareTrainerVoicingTrial, type TrainerVoicingTrialContext, type TrainerVoicingTrialRound } from "../lib/trainerVoicingTrial";
 import styles from "./TrainerFurtherPractice.module.css";
 
 const HAND_SPAN_KEY = "chord-hero.trainer.hand-span.v1";
@@ -19,7 +22,7 @@ const TUNINGS: Record<string, number[]> = {
   openG: [-2, -2, 0, 0, 0, -2],
 };
 const DEFAULT_STEPS: TrainerGrooveStep[] = Array.from({ length: 8 }, (_, index) => ({ direction: index % 2 ? "up" : "down", accent: index === 0 || index === 4 }));
-type Setup = { tuning?: unknown; capo?: unknown; bpm?: unknown };
+type Setup = { tuning?: unknown; customTuning?: unknown; capo?: unknown; bpm?: unknown };
 type Transition = { from: Chord; to: Chord; index: number };
 type StretchTolerance = "guarded" | "balanced" | "flexible";
 type ActionFeel = "low" | "medium" | "high";
@@ -40,10 +43,11 @@ function makeChoices(answer: string) {
   return [answer, ...distractors].sort(() => Math.random() - 0.5);
 }
 
-export default function TrainerFurtherPractice({ route, setup }: { route: Chord[]; setup: object }) {
+export default function TrainerFurtherPractice({ route, setup, rounds, trialContext, onStartVoicingTrial }: { route: Chord[]; setup: object; rounds: TrainerVoicingTrialRound[]; trialContext: TrainerVoicingTrialContext; onStartVoicingTrial: (route: Chord[], label: string) => void }) {
   const trainerSetup = setup as Setup;
   const tuningName = String(trainerSetup.tuning ?? "standard");
   const tuningOffsets = TUNINGS[tuningName];
+  const customTuning = typeof trainerSetup.customTuning === "string" ? trainerSetup.customTuning : "";
   const capo = Math.max(0, Math.min(12, Number(trainerSetup.capo) || 0));
   const bpm = boundedBpm(trainerSetup.bpm);
   const [handSpan, setHandSpan] = useState(19);
@@ -60,6 +64,8 @@ export default function TrainerFurtherPractice({ route, setup }: { route: Chord[
   const [holdBeat, setHoldBeat] = useState(0);
   const [earQuestion, setEarQuestion] = useState<{ chord: Chord; choices: string[] } | null>(null);
   const [earAnswer, setEarAnswer] = useState<string | null>(null);
+  const [voiceMessage, setVoiceMessage] = useState("");
+  const [voicingTrial, setVoicingTrial] = useState<{ key: string; shapeA: string; shapeB: string } | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const audioTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -106,6 +112,11 @@ export default function TrainerFurtherPractice({ route, setup }: { route: Chord[
   const safeTransitionIndex = Math.min(transitionIndex, Math.max(0, transitions.length - 1));
   const transition = transitions[safeTransitionIndex];
   const movement = useMemo(() => transition ? estimateTrainerTransitionMovement(transition.from, transition.to) : null, [transition]);
+  const voiceLeading = useMemo(() => {
+    if (!transition || (tuningName === "custom" && !hasValidCustomTrainerTuning(customTuning))) return null;
+    const tuningId: TrainerTuningId = tuningName === "dropD" || tuningName === "dadgad" || tuningName === "openG" || tuningName === "custom" ? tuningName : "standard";
+    return analyzeTrainerVoiceLeading(transition.from, transition.to, trainerTuningNotes(tuningId, customTuning), capo);
+  }, [capo, customTuning, transition, tuningName]);
   const alternatives = useMemo(() => {
     if (!transition || !tuningOffsets) return [];
     const matches = CHORD_LIBRARY.slice(0, 1000).filter((entry) => entry.chord.name.toLowerCase() === transition.to.name.toLowerCase()).slice(0, 40);
@@ -118,6 +129,24 @@ export default function TrainerFurtherPractice({ route, setup }: { route: Chord[
     }).sort((left, right) => right.value - left.value).slice(0, 3);
   }, [actionFeel, capo, handSpan, scaleLength, stretchTolerance, transition, tuningOffsets]);
   const activeGroove = grooves.find((item) => item.id === selectedGroove) ?? grooves[0];
+  const shapeIdFor = (chord: Chord) => CHORD_LIBRARY.find((item) => item.chord.name === chord.name && item.chord.frets.length === chord.frets.length && item.chord.frets.every((fret, index) => fret === chord.frets[index]) && (!chord.fingers || (item.chord.fingers?.length === chord.fingers.length && item.chord.fingers.every((finger, index) => finger === chord.fingers?.[index]))))?.id ?? CHORD_LIBRARY.find((item) => item.chord.name === chord.name && item.chord.frets.length === chord.frets.length && item.chord.frets.every((fret, index) => fret === chord.frets[index]))?.id ?? "";
+  const voicingTrialResult = useMemo(() => voicingTrial ? compareTrainerVoicingTrial(rounds, voicingTrial.key, voicingTrial.shapeA, voicingTrial.shapeB, trialContext) : null, [rounds, trialContext, voicingTrial]);
+
+  const startVoicingTrial = (candidate: Chord) => {
+    if (!transition) return;
+    const fromId = shapeIdFor(transition.from);
+    const baseId = shapeIdFor(transition.to);
+    const alternateId = shapeIdFor(candidate);
+    if (!fromId || !baseId || !alternateId || baseId === alternateId) { setMessage("This pair does not have two distinct catalogued physical voicings to compare."); return; }
+    const key = transition.from.name + " → " + transition.to.name;
+    const shapeA = fromId + "→" + baseId;
+    const shapeB = fromId + "→" + alternateId;
+    setVoicingTrial({ key, shapeA, shapeB });
+    const order: Array<"A" | "B"> = ["A", "B", "B", "A", "B", "A", "A", "B"];
+    const route = order.flatMap((arm) => [transition.from, arm === "A" ? transition.to : candidate]);
+    route.push(transition.from);
+    onStartVoicingTrial(route, "Voicing A/B · " + key + " · current vs alternate");
+  };
 
   const persistGrooves = (next: TrainerCustomGroove[]) => {
     const valid = normalizeTrainerCustomGrooves(next);
@@ -217,6 +246,39 @@ export default function TrainerFurtherPractice({ route, setup }: { route: Chord[
     }
   };
 
+  const playVoiceLeading = async (changedNotesOnly = false) => {
+    if (!voiceLeading) { setVoiceMessage("A complete six-string tuning definition is needed for this preview."); return; }
+    const sourceNotes = changedNotesOnly ? voiceLeading.movingFromMidi : voiceLeading.fromMidi;
+    const targetNotes = changedNotesOnly ? voiceLeading.movingToMidi : voiceLeading.toMidi;
+    if (!sourceNotes.length && !targetNotes.length) { setVoiceMessage("These two shapes have no moving notes in the calculated tuning."); return; }
+    try {
+      if (audioTimeoutRef.current) clearTimeout(audioTimeoutRef.current);
+      if (audioContextRef.current) await audioContextRef.current.close();
+      const context = new AudioContext(); audioContextRef.current = context;
+      await context.resume();
+      const start = context.currentTime + 0.06;
+      const addTone = (midi: number, at: number, duration: number, gainValue = 0.035) => {
+        const oscillator = context.createOscillator(); const gain = context.createGain();
+        oscillator.type = "triangle"; oscillator.frequency.value = 440 * (2 ** ((midi - 69) / 12));
+        gain.gain.setValueAtTime(0.0001, at); gain.gain.linearRampToValueAtTime(gainValue, at + 0.025);
+        gain.gain.setValueAtTime(gainValue, Math.max(at + 0.03, at + duration - 0.07));
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+        oscillator.connect(gain); gain.connect(context.destination); oscillator.start(at); oscillator.stop(at + duration + 0.01);
+      };
+      if (!changedNotesOnly) voiceLeading.sharedMidi.forEach((midi) => addTone(midi, start, 2.05, 0.022));
+      sourceNotes.slice(0, 6).forEach((midi, index) => addTone(midi, start + 0.04 + index * 0.065, 0.62));
+      targetNotes.slice(0, 6).forEach((midi, index) => addTone(midi, start + 0.98 + index * 0.065, 0.65));
+      setVoiceMessage(changedNotesOnly ? "Playing the departing notes, then the arriving notes." : "Common notes sustain while the departing and arriving voices are previewed.");
+      audioTimeoutRef.current = setTimeout(() => {
+        void context.close().catch(() => {});
+        if (audioContextRef.current === context) audioContextRef.current = null;
+        audioTimeoutRef.current = null;
+      }, 2400);
+    } catch {
+      setVoiceMessage("Voice-leading playback is unavailable in this browser.");
+    }
+  };
+
   const startEarQuestion = () => {
     if (!tuningOffsets) { setMessage("Ear practice is disabled for custom tuning until string offsets are configured."); return; }
     const candidates = route.filter((chord) => chord.frets.length === 6 && chord.name.trim());
@@ -252,6 +314,12 @@ export default function TrainerFurtherPractice({ route, setup }: { route: Chord[
           <small>These are personal ranking preferences, not a measurement of your anatomy or a medical limit. You can still choose any shape.</small>
         </div>
         {tuningOffsets ? alternatives.length ? <div className={styles.voicings}><p>Same-name voicings ranked using your hand-span preference, stretch comfort, and movement from the previous shape:</p>{alternatives.map(({ entry, move, fit, comfortGap }) => <article key={entry.id}><ChordDiagram chord={entry.chord} /><strong>{entry.position}</strong><small>{move} estimated movement points · {fit.score}/100 fit estimate · {comfortGap ? `${comfortGap} fret(s) beyond your stretch preference` : "within your stretch preference"}</small></article>)}</div> : <p>No exact same-name alternative voicings are in the current library for this route shape.</p> : <p>Alternative fit ranking is paused for custom tuning; no standard-tuning assumption is applied.</p>}
+        {transition && alternatives.some((item) => shapeIdFor(item.entry.chord) !== shapeIdFor(transition.to)) && <article className={styles.voicingTrial}>
+          <strong>Physical-voicing A/B trial</strong>
+          <p>Compare the current target shape with an alternate physical voicing in a balanced sequence of four trials per shape. Rate each change as usual; results are matched by exact shape and directed transition.</p>
+          <div className="trainer-inline-actions">{alternatives.filter((item) => shapeIdFor(item.entry.chord) !== shapeIdFor(transition.to)).map((item) => <button className="btn" type="button" key={item.entry.id} onClick={() => startVoicingTrial(item.entry.chord)}>Run against {item.entry.position}</button>)}</div>
+          {voicingTrialResult && <div className={styles.transition}><span><strong>A · current shape</strong><small>{voicingTrialResult.a.cleanRate === null ? "No ratings" : Math.round(voicingTrialResult.a.cleanRate * 100) + "% clean"} · {voicingTrialResult.a.attempts} attempts</small></span><span><strong>B · alternate shape</strong><small>{voicingTrialResult.b.cleanRate === null ? "No ratings" : Math.round(voicingTrialResult.b.cleanRate * 100) + "% clean"} · {voicingTrialResult.b.attempts} attempts</small></span><small>{voicingTrialResult.provisional ? "Provisional until each voicing has four rated changes." : "Observed self-ratings; compare at the same tempo and setup."}</small></div>}
+        </article>}
       </> : <p>Add at least two chords to the current route to see adjacent transition estimates.</p>}
     </section>
 
@@ -280,6 +348,18 @@ export default function TrainerFurtherPractice({ route, setup }: { route: Chord[
       <p>Hear a synthesized arpeggio from a chord in the current route, then pick its displayed name. Audio is generated in this tab; no microphone is used.</p>
       <button type="button" className="btn" onClick={startEarQuestion} disabled={!route.length || !tuningOffsets}>{tuningOffsets ? "Play a chord" : "Audio unavailable for custom tuning"}</button>
       {earQuestion && <div className={styles.earQuestion}><button type="button" className="btn ghost" onClick={() => void playChord(earQuestion.chord)}>Replay sound</button><div role="group" aria-label="Choose the heard chord name">{earQuestion.choices.map((choice) => <button key={choice} type="button" className="btn" onClick={() => chooseEarAnswer(choice)} disabled={Boolean(earAnswer)} aria-pressed={earAnswer === choice}>{choice}</button>)}</div>{earAnswer && <small>{earAnswer === earQuestion.chord.name ? "Correct" : `Answer: ${earQuestion.chord.name}`}</small>}</div>}
+    </section>
+    <section aria-labelledby="trainer-voice-leading-title">
+      <h3 id="trainer-voice-leading-title">Hear the voice leading</h3>
+      {transition && voiceLeading ? <>
+        <p>{transition.from.name} → {transition.to.name}: {voiceLeading.sharedMidi.length ? "common pitches can be held while other notes move." : "no exact common pitch is shared in the calculated voicings."} This is a synthesized pitch guide, not a recording of the guitar.</p>
+        <div className={styles.transition}>
+          <div><strong>Held</strong><small>{voiceLeading.sharedMidi.length ? voiceLeading.sharedMidi.map((note) => trainerMidiNoteName(note)).join(" · ") : "none"}</small></div>
+          <div><strong>Move</strong><small>{voiceLeading.movingFromMidi.map((note) => trainerMidiNoteName(note)).join(" · ") || "none"} → {voiceLeading.movingToMidi.map((note) => trainerMidiNoteName(note)).join(" · ") || "none"}</small></div>
+        </div>
+        <div className="trainer-inline-actions"><button className="btn" type="button" onClick={() => void playVoiceLeading(false)}>Hear chord movement</button><button className="btn ghost" type="button" onClick={() => void playVoiceLeading(true)}>Hear changed notes only</button></div>
+      </> : <p>Choose a supported transition and complete six-string tuning to calculate the held and moving pitches. Incomplete custom tunings are not replaced with standard tuning.</p>}
+      {voiceMessage && <small role="status">{voiceMessage}</small>}
     </section>
     {message && <p role="status" className={styles.status}>{message}</p>}
   </div>;

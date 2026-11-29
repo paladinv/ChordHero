@@ -44,8 +44,10 @@ export function applyChordProgression(
   sectionId: string,
   trackId: string,
   pattern: ProgressionPattern,
+  keyOverride?: string,
 ): SongComposition {
-  const chords = chordsForProgression(composition.key, pattern);
+  const targetSection = composition.sections.find((item) => item.id === sectionId);
+  const chords = chordsForProgression(keyOverride ?? targetSection?.key ?? composition.key, pattern);
   let next = composition;
   let section = next.sections.find((item) => item.id === sectionId);
   const track = next.tracks.find((item) => item.id === trackId);

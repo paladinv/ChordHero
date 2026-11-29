@@ -1,4 +1,5 @@
 import type { LibrarySong } from "./songLibrary";
+import { songTrackMidiChannel } from "./songBuilderMidi";
 
 export type SongExchangeFormat = "midi" | "musicxml" | "guitarpro" | "chordpro" | "portable";
 export type SongCompatibilityNotice = { level: "info" | "warning"; message: string };
@@ -17,17 +18,25 @@ export function songCompatibilityReport(song: LibrarySong, format: SongExchangeF
   const warn = (message: string) => notices.push({ level: "warning", message });
 
   if (format === "midi") {
+    const midiAutomationCount = sections.reduce((count, section) => count + (section.midiAutomation?.length ?? 0), 0);
+    const mixAutomationCount = sections.reduce((count, section) => count + (section.mixAutomation?.length ?? 0), 0);
     if (events.some((event) => event.kind === "chord")) warn("Chord symbols and voicing labels become pitched MIDI notes; the chord names are not retained.");
     if (events.some((event) => event.lyric) || sections.some((section) => section.lyrics?.trim())) warn("Lyrics are not included in the MIDI export.");
     if (tracks.some((track) => ["guitar", "ukulele", "bass"].includes(track.instrument) && (track.capo > 0 || !track.tuningLabel.startsWith("Standard")))) warn("Custom tunings and capo labels are not encoded in the MIDI file; note pitches are exported as heard.");
-    if (sections.some((section) => section.repeats > 1 || section.linkedTo)) warn("Repeated and linked sections are expanded into the played sequence, so their editable repeat structure is not retained.");
+    const hasWrittenNavigation = sections.some((section) => section.navigationJump || section.navigationMark || Object.values(section.measuresByTrack).some((measures) => measures.some((measure) => measure.repeatStart || measure.repeatEnd)));
+    if (sections.some((section) => section.repeats > 1 || section.linkedTo) || hasWrittenNavigation) warn("Section repeats, nested repeats, and D.C./D.S./Coda navigation are expanded into the performed sequence; their editable marks are not retained.");
     if (sections.some((section) => section.notes?.trim() || section.cues?.length)) warn("Section rehearsal notes and arrangement cues are not included in the MIDI file.");
     if (composition.swing || composition.humanize) warn("Swing and humanization affect exported timing and velocity, but their editable controls are not retained in MIDI.");
     if (hasTempoRamps) warn("Smooth tempo ramps are sampled into short MIDI tempo steps; the original ramp curves remain editable in Song Builder.");
-    if (tracks.some((track) => track.sound && track.sound !== "clean" || (track.reverb ?? 0) > 0)) warn("Song Builder tone presets and reverb are replaced by standard MIDI instrument programs.");
+    if (tracks.some((track) => track.sound && track.sound !== "clean" || (track.reverb ?? 0) > 0)) warn("Song Builder sound-design presets and track reverb are not embedded in MIDI; a standard General MIDI program is written instead.");
+    if (midiAutomationCount || mixAutomationCount) notices.push({ level: "info", message: `${midiAutomationCount} MIDI program/controller and ${mixAutomationCount} mix automation point${midiAutomationCount + mixAutomationCount === 1 ? " is" : "s are"} exported as standard program changes and MIDI CC messages.` });
+    if (sections.some((section) => section.key)) notices.push({ level: "info", message: "Section key signatures and transposed pitches are included in the conductor track." });
+    if (events.some((event) => event.technique === "bend" || event.technique === "slide" || event.technique === "vibrato" || event.dynamic || event.articulation)) notices.push({ level: "info", message: "Expressive notes include velocity dynamics and pitch-bend messages; external synths may interpret these controls differently." });
+    if (new Set(tracks.map((track) => songTrackMidiChannel(track, tracks))).size < tracks.length) warn("Two or more tracks share a MIDI channel. They share one program and controller stream on external devices.");
   } else if (format === "musicxml" || format === "guitarpro") {
     const formatName = format === "guitarpro" ? "Guitar Pro" : "MusicXML";
-    if (sections.some((section) => section.repeats > 1 || section.linkedTo)) warn(`Repeated and linked sections are written as the expanded played sequence rather than editable Song Builder repeats in ${formatName}.`);
+    const hasWrittenNavigation = sections.some((section) => section.navigationJump || section.navigationMark || Object.values(section.measuresByTrack).some((measures) => measures.some((measure) => measure.repeatStart || measure.repeatEnd)));
+    if (sections.some((section) => section.repeats > 1 || section.linkedTo) || hasWrittenNavigation) warn(`Section repeats, nested repeats, and D.C./D.S./Coda navigation are written as the expanded played sequence rather than editable repeat marks in ${formatName}.`);
     if (sections.some((section) => section.notes?.trim() || section.cues?.length)) warn(`Section rehearsal notes and arrangement cues are not represented in ${formatName}.`);
     if (tracks.some((track) => track.sound && track.sound !== "clean" || (track.reverb ?? 0) > 0) || sections.some((section) => section.mixByTrack || section.mixAutomation?.length)) warn(`Song Builder tone presets, reverb, and mix automation are not represented in ${formatName}.`);
     if (sections.some((section) => section.lyrics?.trim()) && !events.some((event) => event.lyric)) warn(`Section-level lyric blocks are not syllable-timed ${formatName} lyrics; align lyrics to note events before exporting to preserve them.`);

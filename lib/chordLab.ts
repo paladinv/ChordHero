@@ -4,15 +4,24 @@ import { analyzeChordFunction, scoreTransition, type HarmonyMode, type HarmonicR
 import { chordSpellingContext, spellPitchClass, type ChordSpellingContext, type KeySpellingContext, type NoteSpelling } from "./noteSpelling";
 import { chordQuality, CHORD_QUALITIES } from "./chordQualities";
 
-export type ChordLabTuning = { label: string; strings: readonly string[]; semitoneOffsets: readonly number[] };
+export type ChordLabTuning = { label: string; strings: readonly string[]; semitoneOffsets: readonly number[]; openMidi?: readonly number[] };
 export type LabStats = { strength?: number; reps?: number; misses?: number; seconds?: number; nextReviewAt?: string };
 const PITCH = new Map(["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"].map((n, i) => [n, i]));
 const OPEN_MIDI = [40, 45, 50, 55, 59, 64];
+const SEVEN_STRING_OPEN_MIDI = [35, 40, 45, 50, 55, 59, 64];
+const openMidiFor = (tuning: ChordLabTuning, stringCount: number) => {
+  if (tuning.openMidi && tuning.openMidi.length >= stringCount && tuning.openMidi.every((midi) => Number.isInteger(midi) && midi >= 24 && midi <= 88)) return tuning.openMidi.slice(-stringCount);
+  if (stringCount >= 4 && stringCount <= 6) return OPEN_MIDI.slice(-stringCount);
+  if (stringCount === 7) return SEVEN_STRING_OPEN_MIDI;
+  return null;
+};
+const offsetsFor = (tuning: ChordLabTuning, stringCount: number) => tuning.semitoneOffsets.length >= stringCount ? tuning.semitoneOffsets.slice(-stringCount) : null;
 const pc = (name: string) => PITCH.get(name) ?? PITCH.get(({ Db: "C#", "D#": "Eb", Gb: "F#", "G#": "Ab", "A#": "Bb" } as Record<string, string>)[name] ?? "") ?? -1;
 const noteName = (midi: number, spelling: NoteSpelling = "current", context?: ChordSpellingContext) => spellPitchClass(midi, spelling, context);
 
 export function soundingSummary(entry: ChordLibraryItem, tuning: ChordLabTuning, capo = 0, spelling: NoteSpelling = "current", keyContext?: KeySpellingContext) {
-  if (entry.chord.frets.length !== 6 || tuning.semitoneOffsets.length !== 6) return { supported: false as const, midi: [], pitches: [], bass: null, melody: null };
+  const stringCount = entry.chord.frets.length;
+  if (stringCount < 4 || stringCount > 7 || !offsetsFor(tuning, stringCount) || tuning.strings.length !== tuning.semitoneOffsets.length || !openMidiFor(tuning, stringCount)) return { supported: false as const, midi: [], pitches: [], bass: null, melody: null };
   const midi = soundingMidi(entry.chord, tuning, capo);
   const context = keyContext ? chordSpellingContext(entry.root, entry.quality, keyContext, capo, spelling) : undefined;
   return { supported: true as const, midi, pitches: [...new Set(midi.map(n => noteName(n, spelling, context)))], bass: midi.length ? noteName(Math.min(...midi), spelling, context) : null, melody: midi.length ? noteName(Math.max(...midi), spelling, context) : null };
@@ -33,9 +42,12 @@ export function completenessAudit(entry: ChordLibraryItem, tuning: ChordLabTunin
 }
 
 export function progressionTransitionCost(a:ChordLibraryItem,b:ChordLibraryItem,tuning:ChordLabTuning,capo=0) {
-  if(a.chord.frets.length!==6||b.chord.frets.length!==6||tuning.semitoneOffsets.length!==6)return Infinity;
-  const midi=(entry:ChordLibraryItem,i:number)=>entry.chord.frets[i]<0?null:OPEN_MIDI[i]+tuning.semitoneOffsets[i]+entry.chord.frets[i]+capo;
-  const perString=Array.from({length:6},(_,i)=>{const x=midi(a,i),y=midi(b,i);return x===null&&y===null?0:x===null||y===null?8:Math.abs(x-y);}).reduce((sum,n)=>sum+n,0);
+  const stringCount = a.chord.frets.length;
+  const opens = openMidiFor(tuning, stringCount);
+  const offsets = offsetsFor(tuning, stringCount);
+  if(!opens||!offsets||b.chord.frets.length!==stringCount)return Infinity;
+  const midi=(entry:ChordLibraryItem,i:number)=>entry.chord.frets[i]<0?null:opens[i]+offsets[i]+entry.chord.frets[i]+capo;
+  const perString=Array.from({length:stringCount},(_,i)=>{const x=midi(a,i),y=midi(b,i);return x===null&&y===null?0:x===null||y===null?8:Math.abs(x-y);}).reduce((sum,n)=>sum+n,0);
   return perString+scoreTransition(a.chord,b.chord).score/20;
 }
 export function actualChordName(entry: ChordLibraryItem, tuning: ChordLabTuning, capo = 0, spelling: NoteSpelling = "current", keyContext?: KeySpellingContext) {
@@ -56,8 +68,11 @@ export type ProgressionRoute = { entry: ChordLibraryItem; total: number; path: C
 
 /** Returns at most two distinct globally low-cost routes through the bounded progression graph. */
 export function optimizeProgressionRoutes(identities: ChordLibraryItem[][], tuning: ChordLabTuning, capo = 0): ProgressionRoute[] {
-  if (identities.length < 1 || identities.length > 12 || identities.some(group => !group.length || group.length > 12 || group.some(e => e.chord.frets.length !== 6)) || tuning.semitoneOffsets.length !== 6) return [];
-  const notes = identities.map(group => group.map(entry => Array.from({length:6}, (_,i) => entry.chord.frets[i] < 0 ? null : OPEN_MIDI[i] + tuning.semitoneOffsets[i] + entry.chord.frets[i] + capo)));
+  const stringCount = identities[0]?.[0]?.chord.frets.length ?? 0;
+  const opens = openMidiFor(tuning, stringCount);
+  const offsets = offsetsFor(tuning, stringCount);
+  if (identities.length < 1 || identities.length > 12 || !opens || !offsets || identities.some(group => !group.length || group.length > 12 || group.some(e => e.chord.frets.length !== stringCount))) return [];
+  const notes = identities.map(group => group.map(entry => Array.from({length:stringCount}, (_,i) => entry.chord.frets[i] < 0 ? null : opens[i] + offsets[i] + entry.chord.frets[i] + capo)));
   const allEntries = identities.flat(); const noteById = new Map(allEntries.map((entry,i) => [entry.id, notes.flat()[i]]));
   const pairCosts = new Map<string, number>();
   for (let step=1; step<identities.length; step++) for (const a of identities[step-1]) for (const b of identities[step]) {
@@ -83,18 +98,24 @@ export function optimizeProgression(identities: ChordLibraryItem[][], tuning: Ch
   return optimizeProgressionRoutes(identities, tuning, capo)[0] ?? null;
 }
 
-export const soundingMidi = (chord: Chord, tuning: ChordLabTuning, capo = 0) => chord.frets.flatMap((fret, i) => fret < 0 ? [] : [OPEN_MIDI[i] + (tuning.semitoneOffsets[i] ?? 0) + fret + capo]);
+export const soundingMidi = (chord: Chord, tuning: ChordLabTuning, capo = 0) => {
+  const opens = openMidiFor(tuning, chord.frets.length);
+  const offsets = offsetsFor(tuning, chord.frets.length);
+  return !opens || !offsets
+    ? []
+    : chord.frets.flatMap((fret, i) => fret < 0 ? [] : [opens[i] + offsets[i] + fret + capo]);
+};
 export const pitchClasses = (chord: Chord, tuning: ChordLabTuning) => new Set(soundingMidi(chord, tuning).map(n => n % 12));
 
 export type SoundEquivalentGroup = { key: string; midi: number[]; entries: ChordLibraryItem[] };
 
 /** Groups a bounded visible list by the exact sounding MIDI-note multiset, preserving entry order. */
 export function groupSoundEquivalentVoicings(entries: readonly ChordLibraryItem[], tuning: ChordLabTuning, capo = 0, limit = 96): SoundEquivalentGroup[] {
-  if (tuning.semitoneOffsets.length !== 6 || !Number.isInteger(capo) || capo < 0 || capo > 24) return [];
+  if (!openMidiFor(tuning, 6) || !Number.isInteger(capo) || capo < 0 || capo > 24) return [];
   const bounded = entries.slice(0, Math.max(1, Math.min(500, Math.floor(limit))));
   const groups = new Map<string, SoundEquivalentGroup>();
   for (const entry of bounded) {
-    if (entry.chord.frets.length !== 6) continue;
+    if (entry.chord.frets.length > tuning.semitoneOffsets.length) continue;
     const midi = soundingMidi(entry.chord, tuning, capo).sort((a, b) => a - b);
     const key = midi.length ? midi.join(",") : `silent:${entry.id}`;
     const group = groups.get(key) ?? { key, midi, entries: [] };
@@ -105,13 +126,16 @@ export function groupSoundEquivalentVoicings(entries: readonly ChordLibraryItem[
 }
 
 export function voicingIntent(entry: ChordLibraryItem, tuning?: ChordLabTuning, capo = 0, spelling: NoteSpelling = "current", keyContext?: KeySpellingContext) {
+  const stringCount = entry.chord.frets.length;
+  const opens = tuning ? openMidiFor(tuning, stringCount) : OPEN_MIDI;
+  const offsets = tuning ? offsetsFor(tuning, stringCount) : Array(stringCount).fill(0);
   const frets = entry.chord.frets.filter(f => f >= 0), open = frets.filter(f => f === 0).length;
   const span = frets.length ? Math.max(...frets) - Math.min(...frets) : 0;
   const low = entry.chord.frets.findIndex(f => f >= 0), bass = low < 0 ? 0 : entry.chord.frets[low];
   const context = keyContext ? chordSpellingContext(entry.root, entry.quality, keyContext, capo, spelling) : undefined;
   const intents = [
-    { name: "Bass movement", reason: low < 0 ? "No sounding bass note is defined by this shape." : `The lowest sounding pitch is ${tuning ? `${noteName(OPEN_MIDI[low] + (tuning.semitoneOffsets[low] ?? 0) + bass + capo, spelling, context)}${Math.floor((OPEN_MIDI[low] + (tuning.semitoneOffsets[low] ?? 0) + bass + capo) / 12) - 1}` : `string ${6 - low}`} at fret ${bass}; ${entry.inversion === "inverted" ? "the library marks this as an inversion." : "this low-string placement can support a moving bass line."}`, fits: entry.inversion === "inverted" || low <= 2 && bass > 0 },
-    { name: "Lead fill", reason: `The top voice is ${entry.chord.frets[5] < 0 ? "muted" : tuning ? `${noteName(OPEN_MIDI[5] + (tuning.semitoneOffsets[5] ?? 0) + entry.chord.frets[5] + capo, spelling, context)}${Math.floor((OPEN_MIDI[5] + (tuning.semitoneOffsets[5] ?? 0) + entry.chord.frets[5] + capo) / 12) - 1}` : `fret ${entry.chord.frets[5]}`}, with a compact upper-string shape for melodic answers.`, fits: entry.chord.frets[5] >= 0 && (entry.chord.frets[0] < 0 || entry.chord.frets[1] < 0) },
+    { name: "Bass movement", reason: low < 0 ? "No sounding bass note is defined by this shape." : `The lowest sounding pitch is ${tuning && opens && offsets ? `${noteName(opens[low] + offsets[low] + bass + capo, spelling, context)}${Math.floor((opens[low] + offsets[low] + bass + capo) / 12) - 1}` : `string ${stringCount - low}`} at fret ${bass}; ${entry.inversion === "inverted" ? "the library marks this as an inversion." : "this low-string placement can support a moving bass line."}`, fits: entry.inversion === "inverted" || low <= 2 && bass > 0 },
+    { name: "Lead fill", reason: `The top voice is ${entry.chord.frets[stringCount - 1] < 0 ? "muted" : tuning && opens && offsets ? `${noteName(opens[stringCount - 1] + offsets[stringCount - 1] + entry.chord.frets[stringCount - 1] + capo, spelling, context)}${Math.floor((opens[stringCount - 1] + offsets[stringCount - 1] + entry.chord.frets[stringCount - 1] + capo) / 12) - 1}` : `fret ${entry.chord.frets[stringCount - 1]}`}, with a compact upper-string shape for melodic answers.`, fits: entry.chord.frets[stringCount - 1] >= 0 && (entry.chord.frets[0] < 0 || entry.chord.frets[1] < 0) },
     { name: "Compact comping", reason: `${frets.length} sounding strings${span <= 4 ? ` within a ${span}-fret span` : ""}; useful for controlled rhythmic hits.`, fits: frets.length <= 4 || span <= 3 },
     { name: "Accompaniment", reason: `${open} open string${open === 1 ? "" : "s"} and ${frets.length} sounding strings provide a stable, resonant bed.`, fits: true }
   ];
@@ -157,9 +181,13 @@ export function inversionBassDegree(entry: ChordLibraryItem, tuning: ChordLabTun
 }
 
 export function voiceLeading(from: ChordLibraryItem, to: ChordLibraryItem, tuning: ChordLabTuning, capo = 0, spelling: NoteSpelling = "current", keyContext?: KeySpellingContext) {
-  return Array.from({ length: 6 }, (_, i) => {
-    const midiAt = (entry: ChordLibraryItem) => entry.chord.frets[i] < 0 ? undefined : OPEN_MIDI[i] + (tuning.semitoneOffsets[i] ?? 0) + entry.chord.frets[i] + capo;
-    const x = midiAt(from), y = midiAt(to), string = `String ${6 - i}`;
+  const stringCount = from.chord.frets.length;
+  const opens = openMidiFor(tuning, stringCount);
+  const offsets = offsetsFor(tuning, stringCount);
+  if (!opens || !offsets || to.chord.frets.length !== stringCount) return [];
+  return Array.from({ length: stringCount }, (_, i) => {
+    const midiAt = (entry: ChordLibraryItem) => entry.chord.frets[i] < 0 ? undefined : opens[i] + offsets[i] + entry.chord.frets[i] + capo;
+    const x = midiAt(from), y = midiAt(to), string = `String ${stringCount - i}`;
     const label = (n: number | undefined, entry: ChordLibraryItem) => n === undefined ? "mute" : `${noteName(n, spelling, keyContext ? chordSpellingContext(entry.root, entry.quality, keyContext, capo, spelling) : undefined)}${Math.floor(n / 12) - 1}`;
     return `${string}: ${label(x, from)} → ${label(y, to)}${x === undefined || y === undefined ? "" : x === y ? " (held)" : ` (${y > x ? "+" : ""}${y - x} semitones)`}`;
   });

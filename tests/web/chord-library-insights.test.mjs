@@ -50,7 +50,9 @@ try {
   const pitchRows = perStringPitchRows(dDrop, dropD, 2, "flats");
   assert.equal(pitchRows.supported, true);
   assert.deepEqual(pitchRows.rows[0], { string: 6, fret: 0, state: "Open", midi: 40, note: "E2", role: "Root" }, "tuning offset and capo are reflected in actual octave and chord role");
-  assert.equal(perStringPitchRows(base, { ...standard, strings: ["B", ...standard.strings], semitoneOffsets: [-5, ...standard.semitoneOffsets] }).supported, false, "adapted seven-string profiles are not mislabeled as six-string pitch rows");
+  const sevenStringUpperSix = perStringPitchRows(base, { ...standard, strings: ["B", ...standard.strings], semitoneOffsets: [-5, ...standard.semitoneOffsets] });
+  assert.equal(sevenStringUpperSix.supported, true, "standard six-string shapes remain playable on a seven-string profile");
+  assert.equal(sevenStringUpperSix.rows[0].string, 6, "upper-six-string shapes retain their physical string numbers on seven-string instruments");
 
   const known = new Set([base.id, shell.id]);
   const normalized = normalizeChartFeedback({

@@ -4,6 +4,7 @@ import { parseChordIdentity, validateSoundingHarmony } from "./chordLibraryWorkf
 import { chordSpellingContext, spellPitchClass, type KeySpellingContext, type NoteSpelling } from "./noteSpelling";
 
 const OPEN_MIDI = [40, 45, 50, 55, 59, 64] as const;
+const SEVEN_STRING_OPEN_MIDI = [35, 40, 45, 50, 55, 59, 64] as const;
 const PITCH_CLASS: Record<string, number> = { C:0,"C#":1,Db:1,D:2,"D#":3,Eb:3,E:4,F:5,"F#":6,Gb:6,G:7,"G#":8,Ab:8,A:9,"A#":10,Bb:10,B:11 };
 const INTERVAL_ROLE = new Map<number, string>([[0,"Root"],[1,"b2 / b9"],[2,"2 / 9"],[3,"Minor 3rd"],[4,"Major 3rd"],[5,"4 / 11"],[6,"b5 / #11"],[7,"5th"],[8,"#5 / b13"],[9,"6 / 13"],[10,"Minor 7th"],[11,"Major 7th"]]);
 
@@ -80,17 +81,20 @@ export function voicingCoverage(entry: ChordLibraryItem, tuning: ChordLabTuning,
 }
 
 export function perStringPitchRows(entry: ChordLibraryItem, tuning: ChordLabTuning, capo = 0, spelling: NoteSpelling = "current", keyContext?: KeySpellingContext) {
-  if (entry.chord.frets.length !== 6 || tuning.strings.length !== 6 || tuning.semitoneOffsets.length !== 6 || !Number.isInteger(capo) || capo < 0 || capo > 24 || tuning.semitoneOffsets.some((offset) => !Number.isInteger(offset) || Math.abs(offset) > 24)) {
-    return { supported: false as const, reason: "Per-string pitch inspection supports six-string charts with six validated tuning offsets." , rows: [] };
+  const stringCount = entry.chord.frets.length;
+  const offsets = tuning.semitoneOffsets.slice(-stringCount);
+  const opens = tuning.openMidi?.slice(-stringCount) ?? (stringCount === 7 ? [...SEVEN_STRING_OPEN_MIDI] : OPEN_MIDI.slice(-stringCount));
+  if (stringCount < 4 || stringCount > 7 || tuning.strings.length < stringCount || offsets.length !== stringCount || opens.length !== stringCount || !Number.isInteger(capo) || capo < 0 || capo > 24 || offsets.some((offset) => !Number.isInteger(offset) || Math.abs(offset) > 24)) {
+    return { supported: false as const, reason: "Per-string pitch inspection supports four-to-seven-string charts with validated tuning offsets.", rows: [] };
   }
   const root = PITCH_CLASS[entry.root];
   if (root === undefined) return { supported: false as const, reason: "The selected chord root cannot be interpreted safely.", rows: [] };
   const soundedRoot = (root + capo) % 12;
   const context = keyContext ? chordSpellingContext(entry.root, entry.quality, keyContext, capo, spelling) : undefined;
   const rows = entry.chord.frets.map((fret, index) => {
-    const string = 6 - index;
+    const string = stringCount - index;
     if (fret < 0) return { string, fret, state: "Muted" as const, midi: null, note: null, role: "Not sounding" };
-    const midi = OPEN_MIDI[index] + tuning.semitoneOffsets[index] + capo + fret;
+    const midi = opens[index] + offsets[index] + capo + fret;
     const interval = ((midi % 12) - soundedRoot + 12) % 12;
     return { string, fret, state: fret === 0 ? "Open" as const : "Fretted" as const, midi, note: `${spellPitchClass(midi, spelling, context)}${Math.floor(midi / 12) - 1}`, role: INTERVAL_ROLE.get(interval) ?? `+${interval} semitones` };
   });
