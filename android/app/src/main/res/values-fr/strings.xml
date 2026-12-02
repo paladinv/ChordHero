@@ -84,7 +84,7 @@
     <string name="home_start">Commencer ici</string>
     <string name="home_trainer_summary">Enchaînez les accords rapidement et progressez par niveaux.</string>
     <string name="how_feel">Comment cela s’est-il passé ?</string>
-    <string name="import">Importer</string>
+    <string name="import_action">Importer</string>
     <string name="import_saved_sets">Importer les sélections Song Coach enregistrées</string>
     <string name="install_app">Installer l’application</string>
     <string name="intermediate">Intermédiaire</string>

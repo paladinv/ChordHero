@@ -84,7 +84,7 @@
     <string name="home_start">ابدأ من هنا</string>
     <string name="home_trainer_summary">تبديل سريع للأوتار مع التقدّم عبر المستويات.</string>
     <string name="how_feel">كيف كان الأداء؟</string>
-    <string name="import">استيراد</string>
+    <string name="import_action">استيراد</string>
     <string name="import_saved_sets">استيراد مجموعات Song Coach المحفوظة</string>
     <string name="install_app">تثبيت التطبيق</string>
     <string name="intermediate">متوسط</string>

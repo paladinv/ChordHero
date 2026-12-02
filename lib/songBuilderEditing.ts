@@ -321,10 +321,6 @@ export function checkComposition(composition: SongComposition): CompositionIssue
     else routedTracks.set(channel, track);
   }
   for (const section of composition.sections) {
-    const activeKey = section.key ?? composition.key;
-    const keyRoot = CHORD_ROOTS[activeKey.replace(/m$/, "")];
-    const minorKey = /m$/.test(activeKey);
-    const keyScale = keyRoot === undefined ? [] : (minorKey ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]).map((step) => (keyRoot + step) % 12);
     const measureTotal = Math.max(0, ...composition.tracks.map((track) => section.measuresByTrack[track.id]?.length ?? 0));
     for (let measureIndex = 0; measureIndex < measureTotal; measureIndex += 1) {
       const endingPasses = composition.tracks.map((track) => section.measuresByTrack[track.id]?.[measureIndex]?.endingPasses).find((passes) => passes?.length);
@@ -332,6 +328,10 @@ export function checkComposition(composition: SongComposition): CompositionIssue
     }
   }
   for (const section of composition.sections) for (const track of composition.tracks) {
+      const activeKey = section.key ?? composition.key;
+      const keyRoot = CHORD_ROOTS[activeKey.replace(/m$/, "")];
+      const minorKey = /m$/.test(activeKey);
+      const keyScale = keyRoot === undefined ? [] : (minorKey ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]).map((step) => (keyRoot + step) % 12);
     const beats = measureQuarterBeats(section.timeSignature ?? composition.timeSignature);
     const trackMeasures = section.measuresByTrack[track.id] ?? [];
     trackMeasures.forEach((measure, measureIndex) => {

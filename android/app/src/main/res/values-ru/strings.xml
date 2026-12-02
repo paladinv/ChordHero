@@ -84,7 +84,7 @@
     <string name="home_start">Начните здесь</string>
     <string name="home_trainer_summary">Быстрая смена аккордов с переходом по уровням.</string>
     <string name="how_feel">Как прошло?</string>
-    <string name="import">Импортировать</string>
+    <string name="import_action">Импортировать</string>
     <string name="import_saved_sets">Импортировать сохранённые наборы Song Coach</string>
     <string name="install_app">Установить приложение</string>
     <string name="intermediate">Средний</string>

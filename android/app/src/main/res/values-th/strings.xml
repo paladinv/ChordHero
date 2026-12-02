@@ -84,7 +84,7 @@
     <string name="home_start">เริ่มที่นี่</string>
     <string name="home_trainer_summary">ฝึกเปลี่ยนคอร์ดให้เร็วขึ้นพร้อมไต่ระดับ</string>
     <string name="how_feel">รู้สึกอย่างไร?</string>
-    <string name="import">นำเข้า</string>
+    <string name="import_action">นำเข้า</string>
     <string name="import_saved_sets">นำเข้าชุด Song Coach ที่บันทึกไว้</string>
     <string name="install_app">ติดตั้งแอป</string>
     <string name="intermediate">ปานกลาง</string>

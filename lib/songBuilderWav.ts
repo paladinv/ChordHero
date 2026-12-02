@@ -1,4 +1,4 @@
-import type { LibrarySong, SongBackingTrack, SongSetlist } from "./songLibrary";
+import type { LibrarySong, SongBackingTrack, SongCompositionTrack, SongSetlist } from "./songLibrary";
 import { barBeatSeconds, buildSongTimeline, measureClickCount, meterParts, resolveSongMixAt } from "./songBuilder";
 import { createSongBuilderAudio } from "./songBuilderAudio";
 import { loadSongBuilderSoundFont } from "./songBuilderSoundfont";
@@ -37,7 +37,7 @@ export async function renderSongBuffer(song: LibrarySong, trackId?: string, temp
   player.updateMaster(song.composition.master);
   const tracks = song.composition.tracks.map((track) => ({ ...track, muted: trackId ? track.id !== trackId : track.muted, solo: trackId ? track.id === trackId : track.solo }));
   player.updateMix(tracks);
-  let mixedTracks = tracks;
+  let mixedTracks: SongCompositionTrack[] = tracks;
   for (const bar of timeline.bars) {
     const occurrence = song.composition.sections.find((item) => item.id === bar.sectionId);
     const source = occurrence?.linkedTo ? song.composition.sections.find((item) => item.id === occurrence.linkedTo) : undefined;

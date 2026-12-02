@@ -84,7 +84,7 @@
     <string name="home_start">Start here</string>
     <string name="home_trainer_summary">Fast chord changes with level progression.</string>
     <string name="how_feel">How did it feel?</string>
-    <string name="import">Import</string>
+    <string name="import_action">Import</string>
     <string name="import_saved_sets">Import saved Song Coach sets</string>
     <string name="install_app">Install app</string>
     <string name="intermediate">Intermediate</string>

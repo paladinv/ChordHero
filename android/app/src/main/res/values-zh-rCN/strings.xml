@@ -84,7 +84,7 @@
     <string name="home_start">从这里开始</string>
     <string name="home_trainer_summary">通过等级进阶练习快速转换和弦。</string>
     <string name="how_feel">感觉如何？</string>
-    <string name="import">导入</string>
+    <string name="import_action">导入</string>
     <string name="import_saved_sets">导入已保存的 Song Coach 曲集</string>
     <string name="install_app">安装应用</string>
     <string name="intermediate">中级</string>

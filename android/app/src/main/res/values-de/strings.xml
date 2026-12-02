@@ -84,7 +84,7 @@
     <string name="home_start">Hier starten</string>
     <string name="home_trainer_summary">Schnelle Akkordwechsel mit Stufenfortschritt.</string>
     <string name="how_feel">Wie lief es?</string>
-    <string name="import">Importieren</string>
+    <string name="import_action">Importieren</string>
     <string name="import_saved_sets">Gespeicherte Song-Coach-Sets importieren</string>
     <string name="install_app">App installieren</string>
     <string name="intermediate">Mittelstufe</string>

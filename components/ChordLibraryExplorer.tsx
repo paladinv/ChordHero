@@ -115,6 +115,8 @@ const LEARNING_PREFERENCES_STORAGE_KEY = "chord-hero-library-learning-preference
 const LEARNING_GOALS_STORAGE_KEY = "chord-hero-library-learning-goals";
 const LEARNING_COMPOSER_STORAGE_KEY = "chord-hero-library-learning-composer";
 const LEARNING_STATE_STORAGE_KEY = "chord-hero-library-learning-state";
+const STANDARD_OPEN_MIDI = [40, 45, 50, 55, 59, 64];
+const SEVEN_STRING_OPEN_MIDI = [35, 40, 45, 50, 55, 59, 64];
 const SAVED_SEARCHES_KEY = "chord-hero-library-saved-searches-v1";
 const CHART_FEEDBACK_STORAGE_KEY = "chord-hero-library-chart-feedback-v1";
 const CHART_ISSUE_REPORTS_STORAGE_KEY = "chord-hero-library-chart-issue-reports-v1";
@@ -123,8 +125,6 @@ const PARTIAL_CAPO_STORAGE_KEY = "chord-hero-library-partial-capo-v1";
 const SAMPLE_BASE_PATH = "/samples/guitar";
 const RECORDED_GUITAR_ROOTS = [37, 40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84, 86];
 const STANDARD_STRING_NOTES = ["E", "A", "D", "G", "B", "E"];
-const STANDARD_OPEN_MIDI = [40, 45, 50, 55, 59, 64];
-const SEVEN_STRING_OPEN_MIDI = [35, 40, 45, 50, 55, 59, 64];
 type TuningProfile = { id: string; label: string; strings: readonly string[]; semitoneOffsets: readonly number[]; openMidi?: readonly number[] };
 const DEFAULT_LIBRARY_ITEM = CHORD_LIBRARY[0] ?? null;
 const MAX_VISIBLE_VOICINGS = 80;
@@ -170,7 +170,7 @@ const TUNINGS: TuningProfile[] = [
     label: "7-string Standard",
     strings: ["B", "E", "A", "D", "G", "B", "E"],
     semitoneOffsets: [0, 0, 0, 0, 0, 0, 0],
-    openMidi: SEVEN_STRING_OPEN_MIDI
+    openMidi: [35, 40, 45, 50, 55, 59, 64]
   }
 ];
 const SONG_EXAMPLES = [

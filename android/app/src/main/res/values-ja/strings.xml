@@ -84,7 +84,7 @@
     <string name="home_start">ここから始める</string>
     <string name="home_trainer_summary">レベルアップしながらコードチェンジを速く練習します。</string>
     <string name="how_feel">どうでしたか？</string>
-    <string name="import">インポート</string>
+    <string name="import_action">インポート</string>
     <string name="import_saved_sets">保存したSong Coachセットを読み込む</string>
     <string name="install_app">アプリをインストール</string>
     <string name="intermediate">中級</string>

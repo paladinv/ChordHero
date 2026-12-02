@@ -83,7 +83,7 @@
     },
     {
       "id": "standard-7",
-      "label": "7-string Standard (six-string adapted)",
+      "label": "7-string Standard",
       "strings": [
         "B",
         "E",
@@ -94,13 +94,22 @@
         "E"
       ],
       "semitoneOffsets": [
-        -5,
+        0,
         0,
         0,
         0,
         0,
         0,
         0
+      ],
+      "openMidi": [
+        35,
+        40,
+        45,
+        50,
+        55,
+        59,
+        64
       ]
     }
   ],

@@ -30,25 +30,41 @@ private struct SongLibrarySearchIndex {
     }
     private let documents: [Document]
 
+    private static func fold(_ value: String) -> String {
+        value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
+    }
+
     init(songs: [SongDefinition]) {
-        let fold: (String) -> String = { $0.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased() }
-        documents = songs.map { song in
-            let title = fold(song.title); let artist = fold(song.artist); let tags = song.tags.map(fold)
-            let sourceText = ([song.title, song.artist, song.source, song.license, song.rights?.status ?? "", song.rights?.evidence ?? "", song.sourceUrl ?? "", song.key, song.timeSignature] + song.tags + song.sections.flatMap { section in [section.title] + section.blocks.flatMap { [$0.text ?? ""] + ($0.chords ?? []) + ($0.lines ?? []) } }).joined(separator: " ")
-            let content = fold(sourceText)
-            let allTerms = songSearchTerms("\(title) \(artist) \(tags.joined(separator: " ")) \(content)")
-            let chords = Set(song.chords.map { fold($0).filter { !$0.isWhitespace } })
-            return Document(song: song, title: title, artist: artist, tags: tags, content: content, terms: Set(allTerms), chords: chords)
+        let indexedDocuments: [Document] = songs.map { song in
+            let title = Self.fold(song.title)
+            let artist = Self.fold(song.artist)
+            let tags = song.tags.map { Self.fold($0) }
+            let metadata = [song.title, song.artist, song.source, song.license, song.rights?.status ?? "", song.rights?.evidence ?? "", song.sourceUrl ?? "", song.key, song.timeSignature] + song.tags
+            let sectionText: [String] = song.sections.flatMap { section in
+                let blockText: [String] = section.blocks.flatMap { block in
+                    (block.text.map { [$0] } ?? []) + (block.chords ?? []) + (block.lines ?? [])
+                }
+                return [section.title] + blockText
+            }
+            let content = Self.fold((metadata + sectionText).joined(separator: " "))
+            let termText = [title, artist, tags.joined(separator: " "), content].joined(separator: " ")
+            let allTerms = Set(songSearchTerms(termText))
+            let chords: Set<String> = Set(song.chords.map { chord in Self.fold(chord).filter { !$0.isWhitespace } })
+            return Document(song: song, title: title, artist: artist, tags: tags, content: content, terms: allTerms, chords: chords)
         }
+        documents = indexedDocuments
     }
 
     func rank(_ rawQuery: String) -> [(SongDefinition, Int)] {
-        let query = fold(rawQuery.trimmingCharacters(in: .whitespacesAndNewlines))
+        let query = Self.fold(rawQuery.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !query.isEmpty else { return documents.map { ($0.song, 0) } }
         let terms = Array(Set(songSearchTerms(query)))
         guard !terms.isEmpty else { return [] }
-        let queryChords = Set(terms.filter { $0.range(of: #"^[a-g](?:#|b)?(?:m|maj|min|dim|aug|sus|add)?\d*(?:/[a-g](?:#|b)?)?$"#, options: .regularExpression) != nil })
-        return documents.compactMap { entry in
+        let chordPattern = #"^[a-g](?:#|b)?(?:m|maj|min|dim|aug|sus|add)?\d*(?:/[a-g](?:#|b)?)?$"#
+        let queryChords: Set<String> = Set(terms.filter { term in
+            term.range(of: chordPattern, options: String.CompareOptions.regularExpression) != nil
+        })
+        let ranked: [(SongDefinition, Int)] = documents.compactMap { entry -> (SongDefinition, Int)? in
             var score = entry.title == query ? 140 : entry.title.hasPrefix(query) ? 100 : entry.title.contains(query) ? 78 : 0
             for term in terms {
                 if entry.title.contains(term) { score += 28 }
@@ -60,9 +76,13 @@ private struct SongLibrarySearchIndex {
                 else if term.count >= 5 && entry.terms.contains(where: { $0.count >= 4 && editDistanceAtMostOne(term, $0) }) { score += 3 }
                 else { return nil }
             }
-            if !queryChords.isEmpty { let matches = queryChords.filter(entry.chords.contains).count; score += matches == queryChords.count ? 50 + matches * 10 : -(queryChords.count - matches) * 14 }
+            if !queryChords.isEmpty {
+                let matches = queryChords.filter { entry.chords.contains($0) }.count
+                score += matches == queryChords.count ? 50 + matches * 10 : -(queryChords.count - matches) * 14
+            }
             return score > 0 ? (entry.song, score) : nil
-        }.sorted { $0.1 == $1.1 ? $0.0.title.localizedStandardCompare($1.0.title) == .orderedAscending : $0.1 > $1.1 }
+        }
+        return ranked.sorted { $0.1 == $1.1 ? $0.0.title.localizedStandardCompare($1.0.title) == .orderedAscending : $0.1 > $1.1 }
     }
 }
 
@@ -197,10 +217,15 @@ struct SongLibraryView: View {
     private var selectedSong: SongDefinition? { allSongs.first(where: { $0.id == selectedID }) ?? songs.first }
     private var selectedCollection: SongLibraryCollection? { collections.first(where: { $0.profileID == profile?.id }) }
     private var recommendedSongs: [SongDefinition] {
-        let recordsBySong = Dictionary(practiceRecords.filter { $0.profileID == profile?.id }.map { ($0.songID, $0) }, uniquingKeysWith: { first, _ in first })
-        return allSongs.filter { !$0.sections.isEmpty }.map { ($0, priority($0, record: recordsBySong[$0.id])) }
-            .sorted { $0.1 == $1.1 ? $0.0.title < $1.0.title : $0.1 > $1.1 }
-            .prefix(8).map { $0.0 }
+        let selectedProfileID = profile?.id
+        let matchingRecords = practiceRecords.filter { $0.profileID == selectedProfileID }
+        let recordsBySong: [String: SongPracticeRecord] = Dictionary(matchingRecords.map { ($0.songID, $0) }, uniquingKeysWith: { first, _ in first })
+        let candidates: [(SongDefinition, Int)] = allSongs.compactMap { song in
+            guard !song.sections.isEmpty else { return nil }
+            return (song, priority(song, record: recordsBySong[song.id]))
+        }
+        let ordered = candidates.sorted { $0.1 == $1.1 ? $0.0.title < $1.0.title : $0.1 > $1.1 }
+        return ordered.prefix(8).map { $0.0 }
     }
 
     private func priority(_ song: SongDefinition, record: SongPracticeRecord?) -> Int {
@@ -489,7 +514,7 @@ struct SongLibraryView: View {
         let title = manualTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
         let id = editingCustomSongID ?? "manual-\(UUID().uuidString.lowercased())"
-        let tabLines = manualTab.components(separatedBy: .newlines).prefix(32).map(String.init)
+        let tabLines = Array(manualTab.components(separatedBy: .newlines).prefix(32))
         let sections = manualSections.components(separatedBy: .newlines).prefix(64).enumerated().compactMap { index, rawLine -> SongSection? in
             let columns = rawLine.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             let name = columns.first ?? ""
@@ -506,7 +531,7 @@ struct SongLibraryView: View {
         guard !sections.isEmpty else { message = "Add at least one named section or chord progression."; return }
         let allowedPartKinds = ["lead-vocal", "harmony-vocal", "rhythm", "lead", "bass", "other"]
         let allowedPartInstruments = ["guitar", "ukulele", "bass", "piano", "vocals", "percussion"]
-        let sectionIDs = Set(sections.map(\.id))
+        let sectionIDs: Set<String> = Set(sections.map { $0.id })
         guard manualPartLanesJSON.utf8.count <= 12_000, let partLanes = try? JSONDecoder().decode([SongArrangementPart].self, from: Data(manualPartLanesJSON.utf8)), partLanes.count <= 4, Set(partLanes.map(\.id)).count == partLanes.count, partLanes.allSatisfy({ !$0.id.isEmpty && $0.id.count <= 80 && !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.name.count <= 80 && allowedPartKinds.contains($0.kind) && allowedPartInstruments.contains($0.instrument) && ($0.performer?.count ?? 0) <= 80 && ($0.notes?.count ?? 0) <= 2_000 && $0.sections.count <= 64 && $0.sections.allSatisfy({ sectionIDs.contains($0.sectionId) && $0.content.count <= 2_000 && $0.sectionId.count <= 100 }) }) else { message = "Part lanes must be valid JSON with up to 4 unique lanes, supported kinds/instruments, and section cues linked to this song."; return }
         let tuning = manualTuningID
         let tuningLabel = manualInstrument == "guitar" ? (["standard": "Standard guitar", "drop-d": "Drop D", "dadgad": "DADGAD", "half-step-down": "Half-step down"][tuning] ?? "Custom guitar") : manualInstrument == "ukulele" ? (tuning == "ukulele-low-g" ? "G–C–E–A · low G" : "G–C–E–A · high G") : (tuning == "bass-drop-d" ? "D–A–D–G" : "E–A–D–G")
