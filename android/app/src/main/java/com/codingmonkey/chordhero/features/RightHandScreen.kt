@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -33,26 +34,63 @@ import com.codingmonkey.chordhero.domain.ContentBundle
 import com.codingmonkey.chordhero.domain.stepIntervalMillis
 import com.codingmonkey.chordhero.services.AudioService
 import kotlinx.coroutines.delay
+import org.json.JSONObject
+import android.content.Context
+import android.content.SharedPreferences
+
+private data class RightHandLocalProgress(val sessions: Int = 0, val cleanSessions: Int = 0, val cleanStreak: Int = 0, val bestBpm: Int = 0, val totalSeconds: Int = 0)
+
+private const val RIGHT_HAND_PROGRESS_KEY = "chordHero.rightHand.progress.v1"
+private const val RIGHT_HAND_PROGRESS_SCHEMA = "chord-hero:right-hand-progress:v1"
+
+private fun readRightHandLocalProgress(preferences: SharedPreferences, exerciseId: String): RightHandLocalProgress {
+    return try {
+        val root = JSONObject(preferences.getString(RIGHT_HAND_PROGRESS_KEY, "{}") ?: "{}")
+        if (root.optString("schema") != RIGHT_HAND_PROGRESS_SCHEMA) return RightHandLocalProgress()
+        val item = root.optJSONObject("exercises")?.optJSONObject(exerciseId) ?: return RightHandLocalProgress()
+        RightHandLocalProgress(item.optInt("sessions"), item.optInt("cleanSessions"), item.optInt("cleanStreak"), item.optInt("bestBpm"), item.optInt("totalSeconds"))
+    } catch (_: Exception) { RightHandLocalProgress() }
+}
+
+private fun saveRightHandRating(preferences: SharedPreferences, exerciseId: String, tempo: Int, seconds: Int, clean: Boolean): RightHandLocalProgress {
+    val previous = readRightHandLocalProgress(preferences, exerciseId)
+    val next = RightHandLocalProgress(previous.sessions + 1, previous.cleanSessions + if (clean) 1 else 0, if (clean) previous.cleanStreak + 1 else 0, maxOf(previous.bestBpm, tempo), previous.totalSeconds + seconds.coerceAtLeast(0))
+    try {
+        val root = JSONObject(preferences.getString(RIGHT_HAND_PROGRESS_KEY, "{}") ?: "{}")
+        val exercises = root.optJSONObject("exercises") ?: JSONObject()
+        exercises.put(exerciseId, JSONObject().put("sessions", next.sessions).put("cleanSessions", next.cleanSessions).put("cleanStreak", next.cleanStreak).put("bestBpm", next.bestBpm).put("totalSeconds", next.totalSeconds))
+        root.put("schema", RIGHT_HAND_PROGRESS_SCHEMA).put("exercises", exercises)
+        preferences.edit().putString(RIGHT_HAND_PROGRESS_KEY, root.toString()).apply()
+    } catch (_: Exception) { /* Keep practice usable if local progress storage is full. */ }
+    return next
+}
 
 @Composable
 fun RightHandScreen(content: ContentBundle, audio: AudioService) {
-    var technique by remember { mutableStateOf("strumming") }
-    var difficulty by remember { mutableStateOf("beginner") }
+    val context = LocalContext.current
+    val preferences = remember(context) { context.getSharedPreferences("chordHero.rightHand.preferences.v1", Context.MODE_PRIVATE) }
+    var technique by remember { mutableStateOf(preferences.getString("technique", "strumming") ?: "strumming") }
+    var difficulty by remember { mutableStateOf(preferences.getString("difficulty", "beginner") ?: "beginner") }
     val exercises = content.rightHand.exercises.filter { it.technique == technique && it.difficulty == difficulty }
-    var selectedId by remember { mutableStateOf(exercises.firstOrNull()?.id) }
+    var selectedId by remember { mutableStateOf(preferences.getString("exercise", exercises.firstOrNull()?.id)) }
     val selectedIndex = exercises.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
     val exercise = exercises.getOrNull(selectedIndex)
-    var tempo by remember(exercise?.id) { mutableFloatStateOf((exercise?.bpm ?: 72).toFloat()) }
+    var tempo by remember(exercise?.id) { mutableFloatStateOf(preferences.getInt("tempo.${exercise?.id}", exercise?.bpm ?: 72).toFloat()) }
     var playing by remember { mutableStateOf(false) }
-    var sound by remember { mutableStateOf(true) }
+    var sound by remember { mutableStateOf(preferences.getBoolean("sound", true)) }
     var step by remember(exercise?.id, technique, difficulty) { mutableIntStateOf(0) }
-    var roundSeconds by remember { mutableIntStateOf(60) }
+    var roundSeconds by remember { mutableIntStateOf(preferences.getInt("roundSeconds", 60).coerceIn(30, 180)) }
     var remaining by remember { mutableIntStateOf(60) }
     var countIn by remember { mutableIntStateOf(0) }
     var loops by remember { mutableIntStateOf(0) }
     var feedback by remember { mutableStateOf(false) }
-    var autoRamp by remember { mutableStateOf(true) }
+    var autoRamp by remember { mutableStateOf(preferences.getBoolean("autoRamp", true)) }
+    var localProgress by remember(exercise?.id) { mutableStateOf(readRightHandLocalProgress(preferences, exercise?.id.orEmpty())) }
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(technique, difficulty, selectedId, exercise?.id, tempo, roundSeconds, sound, autoRamp) {
+        preferences.edit().putString("technique", technique).putString("difficulty", difficulty).putString("exercise", selectedId).putInt("tempo.${exercise?.id}", tempo.toInt()).putInt("roundSeconds", roundSeconds).putBoolean("sound", sound).putBoolean("autoRamp", autoRamp).apply()
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -136,6 +174,7 @@ fun RightHandScreen(content: ContentBundle, audio: AudioService) {
                         Text(exercise.title, style = MaterialTheme.typography.headlineSmall)
                         Text(exercise.focus, style = MaterialTheme.typography.titleMedium)
                         Text(exercise.coaching)
+                        Text(if (localProgress.sessions == 0) "No saved self-rating history on this device yet." else "This device · ${localProgress.sessions} rounds · ${localProgress.cleanSessions} clean · ${localProgress.cleanStreak} clean streak · ${localProgress.bestBpm} BPM best · ${localProgress.totalSeconds / 60} min", style = MaterialTheme.typography.bodySmall)
                         Text("${exercise.subdivision} · ${tempo.toInt()} BPM")
                         Text(
                             if (countIn > 0) "${stringResource(R.string.get_ready)}  $countIn" else exercise.pattern.mapIndexed { index, token -> if (index == step) "[$token]" else token }.joinToString("  "),
@@ -186,11 +225,13 @@ fun RightHandScreen(content: ContentBundle, audio: AudioService) {
                             Text(stringResource(R.string.how_feel), style = MaterialTheme.typography.titleMedium)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Button(onClick = {
+                                    localProgress = saveRightHandRating(preferences, exercise.id, tempo.toInt(), roundSeconds, true)
                                     if (autoRamp) tempo = (tempo + 4).coerceAtMost(180f)
                                     feedback = false; remaining = roundSeconds; step = 0; loops = 0
                                 }) { Text(stringResource(R.string.clean)) }
-                                OutlinedButton(onClick = { feedback = false; remaining = roundSeconds; step = 0; loops = 0 }) { Text(stringResource(R.string.mistakes)) }
+                                OutlinedButton(onClick = { localProgress = saveRightHandRating(preferences, exercise.id, tempo.toInt(), roundSeconds, false); feedback = false; remaining = roundSeconds; step = 0; loops = 0 }) { Text(stringResource(R.string.mistakes)) }
                                 OutlinedButton(onClick = {
+                                    localProgress = saveRightHandRating(preferences, exercise.id, tempo.toInt(), roundSeconds, false)
                                     tempo = (tempo - 6).coerceAtLeast(40f)
                                     feedback = false; remaining = roundSeconds; step = 0; loops = 0
                                 }) { Text(stringResource(R.string.too_fast)) }

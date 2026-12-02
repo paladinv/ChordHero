@@ -8999,6 +8999,19 @@ html[dir="rtl"] .accessibility-panel { right: auto; left: 0; }
 .midi-string-calibration select{min-height:36px}
 @media(max-width:620px){.right-hand-motion-trace svg{height:120px}.midi-string-calibration{align-items:stretch}.midi-string-calibration label,.midi-string-calibration button{width:100%}}
 
+.right-hand-input-latency{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),max-content));align-items:center;gap:7px;margin:8px 0;padding:10px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--surface,#fff) 94%,var(--teal,#1f7a74))}
+.right-hand-input-latency small{grid-column:1/-1;color:var(--muted);font-size:.72rem;line-height:1.45}
+.teacher-lesson-builder{display:grid;gap:9px;min-width:0;margin:8px 0;padding:10px;border:1px solid var(--line);border-radius:9px}
+.teacher-lesson-builder legend{padding:0 4px;font-size:.82rem;font-weight:800}
+.teacher-lesson-step{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));align-items:end;gap:8px;min-width:0;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--surface,#fff)}
+.teacher-lesson-step>strong{grid-column:1/-1}
+.teacher-lesson-step label{display:grid;gap:4px;min-width:0;font-size:.72rem;font-weight:700}
+.teacher-lesson-step input,.teacher-lesson-step select{width:100%;min-width:0;min-height:36px}
+.teacher-lesson-progress{display:grid;gap:5px;padding-left:22px}
+.teacher-lesson-progress li{padding:4px 0;font-size:.78rem}
+.teacher-lesson-progress small{display:block;color:var(--muted);font-size:.7rem}
+@media(max-width:620px){.right-hand-input-latency{grid-template-columns:1fr;align-items:stretch}.teacher-lesson-step{grid-template-columns:1fr}}
+
 .chord-progression-arranger{display:grid;gap:12px;margin-top:14px;padding:14px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--surface,#fff) 94%,var(--teal,#1f7a74))}
 .chord-timeline-settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr));align-items:end;gap:9px}
 .chord-timeline-settings label,.chord-timeline-steps label,.mic-timing-tools label{display:grid;gap:5px;min-width:0;font-size:.76rem;font-weight:700}

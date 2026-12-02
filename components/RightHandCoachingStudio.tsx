@@ -6,6 +6,7 @@ import { RIGHT_HAND_EXERCISES, type RightHandExercise } from "../lib/rightHandEx
 import { describeRightHandStep, type ExerciseProgress } from "../lib/rightHandPracticeRuntime";
 import type { RecordingAnalysis } from "../lib/songRecordingAnalysis";
 import { rightHandStringMidiHit, summarizeRightHandStringMidiHits } from "../lib/rightHandStringMidi";
+import { likelyRightHandStrings } from "../lib/rightHandStringMap";
 import RightHandQuickStart from "./RightHandQuickStart";
 
 export type CoachingFocus = "rhythm" | "strings" | "muting";
@@ -59,7 +60,6 @@ const RECORDING_KEY = "chord-hero:right-hand:recording-history:v2";
 const FOOTSWITCH_KEY = "chord-hero:right-hand:footswitch:v1";
 const REHEARSAL_KEY = "chord-hero:right-hand:rehearsal:v1";
 const DEFAULT_SETUP: Setup = { pick: "medium", strings: 6, tuning: "standard", guitar: "acoustic" };
-const OPEN_STRING_HZ = [329.63, 246.94, 196, 146.83, 110, 82.41];
 const STRING_MIDI_CHANNELS_KEY = "chord-hero:right-hand:string-midi-channels:v1";
 
 function readJson<T>(key: string, fallback: T): T {
@@ -76,21 +76,19 @@ function boundedSetup(value: unknown): Setup {
   };
 }
 
-function likelyStrings(analysis: RecordingAnalysis | null, targets: readonly number[]) {
+function likelyStrings(analysis: RecordingAnalysis | null, targets: readonly number[], setup: Setup) {
   const frequency = analysis?.detectedPitch?.frequencyHz;
   if (!frequency) return [];
-  const candidates = OPEN_STRING_HZ.flatMap((open, index) => frequency >= open * 0.94 && frequency <= open * 3.2 ? [index + 1] : []);
-  const targetMatches = candidates.filter((string) => targets.includes(string));
-  return (targetMatches.length ? targetMatches : candidates).slice(0, 3);
+  return likelyRightHandStrings(frequency, setup, targets);
 }
 
-function alternateRoutes(exercise: RightHandExercise, target: readonly number[]) {
-  if (exercise.technique === "strumming") return [[1, 2, 3, 4, 5, 6], [3, 4, 5, 6], [1, 2, 3, 4]];
+function alternateRoutes(exercise: RightHandExercise, target: readonly number[], stringCount: number) {
+  if (exercise.technique === "strumming") return [Array.from({ length: stringCount }, (_, index) => index + 1), Array.from({ length: Math.max(1, stringCount - 2) }, (_, index) => index + 3).filter((string) => string <= stringCount), Array.from({ length: Math.ceil(stringCount / 2) }, (_, index) => index + 1)];
   if (exercise.technique === "plectrum") {
-    const base = target[0] ?? 3;
-    return [[base], [Math.max(1, base - 1)], [Math.min(6, base + 1)]];
+    const base = Math.min(stringCount, target[0] ?? Math.ceil(stringCount / 2));
+    return [[base], [Math.max(1, base - 1)], [Math.min(stringCount, base + 1)]];
   }
-  return [target.length ? [...target] : [6, 3, 2, 1], [6, 4, 3, 2], [5, 3, 2, 1]];
+  return [target.length ? [...target] : [stringCount, 3, 2, 1].filter((string) => string <= stringCount), [stringCount, 4, 3, 2].filter((string) => string <= stringCount), [Math.max(1, stringCount - 1), 3, 2, 1].filter((string) => string <= stringCount)];
 }
 
 function downloadJson(value: unknown, name: string) {
@@ -130,9 +128,10 @@ export default function RightHandCoachingStudio(props: Props) {
 
   const described = useMemo(() => props.exercise.pattern.map((token) => describeRightHandStep(token, props.exercise.technique)), [props.exercise]);
   const current = described[props.activeStep] ?? described[0];
-  const routes = useMemo(() => alternateRoutes(props.exercise, current?.strings ?? []), [current?.strings, props.exercise]);
+  const laneCount = setup.strings === 12 ? 6 : setup.strings;
+  const routes = useMemo(() => alternateRoutes(props.exercise, current?.strings ?? [], laneCount), [current?.strings, laneCount, props.exercise]);
   const route = routes[Math.min(routeIndex, routes.length - 1)] ?? [];
-  const possibleObserved = likelyStrings(observed, route);
+  const possibleObserved = likelyStrings(observed, route, setup);
   const midiSummary = summarizeRightHandStringMidiHits(midiStringHits);
   const midiTargetRef = useRef({ strings: current?.strings ?? [], running: props.status === "running" });
   const stringChannelsRef = useRef(stringChannels);
@@ -345,7 +344,7 @@ export default function RightHandCoachingStudio(props: Props) {
 
     <details hidden={props.section !== "learn"}><summary>Alternate string routes & hit feedback</summary><div className="three-d-coach-intro"><div><strong>{props.exercise.technique === "fingerpicking" ? "Finger assignment at the soundhole" : props.exercise.technique === "plectrum" ? "Pick path across the strings" : "Strum path across the strings"}</strong><p>Choose an alternate route here. The primary player&apos;s clearly labelled 3D right-hand display follows the selected exercise step.</p></div></div>
       <div className="route-picker" aria-label="Alternate string routes">{routes.map((strings, index) => <button type="button" key={strings.join("-")} className={routeIndex === index ? "active" : ""} aria-pressed={routeIndex === index} onClick={() => setRouteIndex(index)}>Route {index + 1}: {strings.join("–")}</button>)}</div>
-      <div className="string-hit-feedback"><div><span className="label">Target strings</span><div className="string-lanes">{[1, 2, 3, 4, 5, 6].map((string) => <i key={string} className={current?.strings.includes(string) ? "target" : ""}><b>{string}</b></i>)}</div></div><div><span className="label">Possible route from latest mic pitch</span><div className="string-lanes">{[1, 2, 3, 4, 5, 6].map((string) => <i key={string} className={possibleObserved.includes(string) ? "observed" : ""}><b>{string}</b></i>)}</div></div><p>{observed?.detectedPitch ? `Estimated possible string route from ${observed.detectedPitch.note} pitch evidence (${Math.min(60, observed.detectedPitch.confidence)}% display confidence). Fretted notes are ambiguous across strings.` : "No pitch evidence yet. A microphone onset cannot identify an individual string."}</p>
+      <div className="string-hit-feedback"><div><span className="label">Target {setup.strings === 12 ? "courses" : "strings"}</span><div className="string-lanes">{Array.from({ length: laneCount }, (_, index) => index + 1).map((string) => <i key={string} className={current?.strings.includes(string) ? "target" : ""}><b>{string}</b></i>)}</div></div><div><span className="label">Possible route from latest mic pitch</span><div className="string-lanes">{Array.from({ length: laneCount }, (_, index) => index + 1).map((string) => <i key={string} className={possibleObserved.includes(string) ? "observed" : ""}><b>{string}</b></i>)}</div></div><p>{observed?.detectedPitch ? `Estimated possible ${setup.tuning === "standard" ? "standard tuning" : setup.tuning.toUpperCase()} ${setup.strings === 12 ? "course" : "string"} route from ${observed.detectedPitch.note} pitch evidence (${Math.min(60, observed.detectedPitch.confidence)}% display confidence). Fretted notes and harmonics can map to multiple strings.` : "No pitch evidence yet. A microphone onset cannot identify an individual string."}</p>
       <details className="string-midi-feedback"><summary>Optional per-string MIDI feedback · compatible hardware</summary>
         <p>For guitar-to-MIDI devices that send each string on a distinct MIDI channel, channels can be learned one string at a time. If every string shares one channel, the app cannot distinguish the strings. MIDI note/channel events are used only in this open local view.</p>
         <div className="advanced-practice-grid">{[1, 2, 3, 4, 5, 6].map((string) => <label key={string}>String {string} channel<select aria-label={`MIDI channel for string ${string}`} value={stringChannels[string] ?? 0} onChange={(event) => setStringChannel(string, Number(event.target.value))}><option value={0}>Unmapped</option>{Array.from({ length: 16 }, (_, index) => <option key={index + 1} value={index + 1}>Channel {index + 1}</option>)}</select></label>)}</div>

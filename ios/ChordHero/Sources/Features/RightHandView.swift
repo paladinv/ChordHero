@@ -1,23 +1,37 @@
 import SwiftUI
 import Foundation
 
+private struct RightHandLocalProgressEntry: Codable {
+    var sessions = 0
+    var cleanSessions = 0
+    var cleanStreak = 0
+    var bestBpm = 0
+    var totalSeconds = 0
+}
+
+private struct RightHandLocalProgressDocument: Codable {
+    var schema = "chord-hero:right-hand-progress:v1"
+    var exercises: [String: RightHandLocalProgressEntry] = [:]
+}
+
 struct RightHandView: View {
     let content: AppContent
     @EnvironmentObject private var audio: SynthAudioService
-    @State private var technique = "strumming"
-    @State private var difficulty = "beginner"
-    @State private var selectedID = "strum-quarter-downs"
-    @State private var bpm = 72
+    @AppStorage("chordHero.rightHand.technique") private var technique = "strumming"
+    @AppStorage("chordHero.rightHand.difficulty") private var difficulty = "beginner"
+    @AppStorage("chordHero.rightHand.exercise") private var selectedID = "strum-quarter-downs"
+    @AppStorage("chordHero.rightHand.tempo") private var bpm = 72
     @State private var playing = false
     @State private var activeStep = 0
-    @State private var sound = true
+    @AppStorage("chordHero.rightHand.sound") private var sound = true
     @State private var playbackTask: Task<Void, Never>?
-    @State private var roundDuration = 60
+    @AppStorage("chordHero.rightHand.roundDuration") private var roundDuration = 60
     @State private var remaining = 60
     @State private var countIn = 0
     @State private var loops = 0
     @State private var feedback = false
-    @State private var autoRamp = true
+    @AppStorage("chordHero.rightHand.autoRamp") private var autoRamp = true
+    @AppStorage("chordHero.rightHand.progress.v1") private var progressJSON = ""
 
     private var exercises: [RightHandExercise] { content.exercises.filter { $0.technique == technique && $0.difficulty == difficulty } }
     private var exercise: RightHandExercise? { exercises.first(where: { $0.id == selectedID }) ?? exercises.first }
@@ -35,6 +49,7 @@ struct RightHandView: View {
                 if let exercise {
                     StudioCard {
                         HStack { VStack(alignment: .leading) { StudioEyebrow(text: content.difficulties[difficulty]?.label ?? difficulty); Text(exercise.title).font(.title.bold()); Text(exercise.focus).foregroundStyle(.secondary) }; Spacer(); Text("\(max(0, exercises.firstIndex(of: exercise) ?? 0) + 1) / \(exercises.count)").font(.subheadline.bold().monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 6).background(.quaternary, in: Capsule()) }
+                        Text(progressText(for: exercise.id)).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                         VStack(spacing: 14) {
                             if countIn > 0 {
                                 Text("GET READY").font(.caption.bold()).foregroundStyle(.secondary)
@@ -129,12 +144,34 @@ struct RightHandView: View {
     }
 
     private func rate(_ rating: String) {
+        persistRating(rating, tempoAtRound: bpm, seconds: roundDuration)
         if rating == "clean", autoRamp { bpm = min(180, bpm + 4) }
         if rating == "fast" { bpm = max(40, bpm - 6) }
         feedback = false
         remaining = roundDuration
         activeStep = 0
         loops = 0
+    }
+
+    private func progressDocument() -> RightHandLocalProgressDocument {
+        guard let data = progressJSON.data(using: .utf8), let document = try? JSONDecoder().decode(RightHandLocalProgressDocument.self, from: data), document.schema == "chord-hero:right-hand-progress:v1" else { return RightHandLocalProgressDocument() }
+        return document
+    }
+
+    private func progressText(for exerciseID: String) -> String {
+        guard let item = progressDocument().exercises[exerciseID], item.sessions > 0 else { return "No saved self-rating history on this device yet." }
+        return "This device · \(item.sessions) rounds · \(item.cleanSessions) clean · \(item.cleanStreak) clean streak · \(item.bestBpm) BPM best · \(item.totalSeconds / 60) min"
+    }
+
+    private func persistRating(_ rating: String, tempoAtRound: Int, seconds: Int) {
+        var document = progressDocument()
+        var item = document.exercises[selectedID] ?? RightHandLocalProgressEntry()
+        item.sessions += 1
+        item.totalSeconds += max(0, seconds)
+        item.bestBpm = max(item.bestBpm, tempoAtRound)
+        if rating == "clean" { item.cleanSessions += 1; item.cleanStreak += 1 } else { item.cleanStreak = 0 }
+        document.exercises[selectedID] = item
+        if let data = try? JSONEncoder().encode(document), let encoded = String(data: data, encoding: .utf8) { progressJSON = encoded }
     }
 
     private func stepDescription(_ raw: String) -> (main: String, detail: String, accent: Bool, rest: Bool) {

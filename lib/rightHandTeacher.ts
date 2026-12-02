@@ -26,6 +26,7 @@ export function rightHandTeacherExport(assignments: readonly PracticeAssignment[
       title: assignment.title,
       instructions: assignment.instructions,
       itemId: assignment.itemId,
+      lessonSteps: assignment.lessonSteps,
       targetMinutes: assignment.targetMinutes,
       targetTempo: assignment.targetTempo,
       targetScore: assignment.targetScore,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { calibrationFreshness, legacyRightHandChordCalibrationKey, mergeSelectedCalibrationProfile, migrateLegacyMicrophoneCalibration, readRightHandCalibrationProfiles, rightHandChordCalibrationKey } from "../../lib/rightHandCalibrationProfiles.ts";
+import { calibrationFreshness, legacyRightHandChordCalibrationKey, mergeSelectedCalibrationProfile, migrateLegacyMicrophoneCalibration, normalizeRightHandCalibrationProfile, readRightHandCalibrationProfiles, rightHandChordCalibrationKey } from "../../lib/rightHandCalibrationProfiles.ts";
 
 const now = "2026-10-22T12:00:00.000Z";
 const legacy = { profile: "electric", noiseFloor: 0.0123, timingOffsetMs: 42, calibratedAt: "2026-10-01T12:00:00.000Z" };
@@ -19,6 +19,9 @@ const merged = mergeSelectedCalibrationProfile([baseProfile], { ...baseProfile, 
 assert.equal(merged[0].calibration.noiseFloor, 0.02, "parent calibration updates survive local profile persistence");
 const retained = mergeSelectedCalibrationProfile([{ ...baseProfile, calibration: { noiseFloor: 0.02, calibratedAt: now } }], { ...baseProfile, calibration: undefined });
 assert.equal(retained[0].calibration.noiseFloor, 0.02, "a stale profile selection cannot clear a newer parent calibration");
+const loopbackProfile = normalizeRightHandCalibrationProfile({ ...baseProfile, calibration: { noiseFloor: 0.02, calibratedAt: now, timingOffsetMs: 40, inputLatencyMs: 31 } });
+assert.equal(loopbackProfile?.calibration?.inputLatencyMs, 31, "speaker-to-mic loopback data survives profile persistence");
+assert.equal(normalizeRightHandCalibrationProfile({ ...baseProfile, calibration: { noiseFloor: 0.02, calibratedAt: now, inputLatencyMs: 400 } })?.calibration?.inputLatencyMs, undefined, "out-of-range loopback data is discarded");
 const defaultChordKey = rightHandChordCalibrationKey("default-acoustic", "acoustic", "E  A D G B E");
 assert.equal(defaultChordKey, rightHandChordCalibrationKey("default-acoustic", "acoustic", "e a d g b e"), "tuning spacing and case are normalized");
 assert.notEqual(defaultChordKey, rightHandChordCalibrationKey("stage-acoustic", "acoustic", "E A D G B E"), "separate guitars do not share chord signatures even with the same tuning");
@@ -31,5 +34,6 @@ assert.match(chordCalibrationSource, /Signatures are kept separately for each gu
 const coachSource = readFileSync(new URL("../../components/RightHandRecordingCoach.tsx", import.meta.url), "utf8");
 const tapCalibrationSource = readFileSync(new URL("../../components/RightHandTapCalibration.tsx", import.meta.url), "utf8");
 assert.doesNotMatch(coachSource, /inputLatencyMs:\s*(?:room\?\.)?timingOffsetMs/, "human tap-response measurements must not shift mic-recorded onset timing");
+assert.match(coachSource, /inputLatencyMs:\s*room\?\.inputLatencyMs/, "explicit loopback estimate feeds recording analysis separately from human tap response");
 assert.match(tapCalibrationSource, /does not measure microphone latency or change recorded scores/, "tap calibration clearly states its limited scope");
 console.log("Right-hand calibration profile migration/freshness passed.");

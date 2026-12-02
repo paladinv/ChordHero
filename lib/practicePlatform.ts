@@ -53,6 +53,8 @@ export type PracticeAssignment = {
   instructions: string;
   area: PracticeArea;
   itemId?: string;
+  /** Ordered Right-hand lesson steps; itemId remains the first step for legacy clients. */
+  lessonSteps?: { itemId: string; targetTempo?: number; checkpoint?: string }[];
   targetMinutes: number;
   targetTempo?: number;
   targetScore?: number;

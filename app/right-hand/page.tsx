@@ -64,6 +64,7 @@ export default function RightHandPage() {
   const [technique, setTechnique] = useState<RightHandTechnique>("strumming");
   const [difficulty, setDifficulty] = useState<RightHandDifficulty>("beginner");
   const [selectedId, setSelectedId] = useState("strum-quarter-downs");
+  const [generatedExercise, setGeneratedExercise] = useState<RightHandExercise | null>(null);
   const [bpm, setBpm] = useState(72);
   const [status, setStatus] = useState<PracticeStatus>("idle");
   const [activeStep, setActiveStep] = useState(0);
@@ -156,7 +157,7 @@ export default function RightHandPage() {
     () => filterRightHandExercises(exercises, exerciseSearch, exerciseFilter, progress),
     [exerciseFilter, exerciseSearch, exercises, progress]
   );
-  const baseExercise = exerciseById(selectedId) ?? exercises[0];
+  const baseExercise = generatedExercise?.id === selectedId ? generatedExercise : exerciseById(selectedId) ?? exercises[0];
   const selectedExercise = useMemo(() => {
     if (!baseExercise || !activeRoutine || activeRoutine.baseExerciseId !== baseExercise.id) return baseExercise;
     return { ...baseExercise, title: `${activeRoutine.title} · custom`, focus: `Custom routine based on ${baseExercise.title}`, pattern: activeRoutine.pattern };
@@ -166,7 +167,10 @@ export default function RightHandPage() {
     () => selectedExercise?.pattern.map((step) => describeStep(step, selectedExercise.technique)) ?? [],
     [selectedExercise]
   );
-  const selectedIndex = exercises.findIndex((exercise) => exercise.id === selectedExercise?.id);
+  const sessionExercises = useMemo(() => generatedExercise && generatedExercise.technique === technique && generatedExercise.difficulty === difficulty
+    ? [...exercises.filter((exercise) => exercise.id !== generatedExercise.id), generatedExercise]
+    : exercises, [difficulty, exercises, generatedExercise, technique]);
+  const selectedIndex = sessionExercises.findIndex((exercise) => exercise.id === selectedExercise?.id);
   const currentStep = describedPattern[activeStep] ?? describedPattern[0];
   const exerciseProgress = selectedExercise ? progress[selectedExercise.id] : undefined;
   const remainingSeconds = roundSeconds ? Math.max(0, roundSeconds - elapsedSeconds) : elapsedSeconds;
@@ -300,6 +304,7 @@ export default function RightHandPage() {
     setTroubleLoop(null);
     setTechnique(exercise.technique);
     setDifficulty(exercise.difficulty);
+    setGeneratedExercise(RIGHT_HAND_EXERCISES.some((item) => item.id === exercise.id) ? null : exercise);
     setSelectedId(exercise.id);
     setBpm(rememberedTempo(exercise, progress[exercise.id]?.bestBpm));
   }, [progress, resetSession]);
@@ -314,6 +319,7 @@ export default function RightHandPage() {
     setActiveRoutine(null);
     setTechnique(nextTechnique);
     setDifficulty(nextDifficulty);
+    setGeneratedExercise(null);
     const storageKey = `chord-hero:right-hand:last:${nextTechnique}:${nextDifficulty}`;
     const remembered = typeof window !== "undefined" ? exerciseById(window.localStorage.getItem(storageKey)) : undefined;
     const first = remembered?.technique === nextTechnique && remembered.difficulty === nextDifficulty
@@ -534,14 +540,14 @@ export default function RightHandPage() {
         event.preventDefault();
         setBpm((value) => Math.max(40, value - 2));
       } else if (event.key === "[" && selectedIndex > 0) {
-        selectExercise(exercises[selectedIndex - 1]);
-      } else if (event.key === "]" && selectedIndex < exercises.length - 1) {
-        selectExercise(exercises[selectedIndex + 1]);
+        selectExercise(sessionExercises[selectedIndex - 1]);
+      } else if (event.key === "]" && selectedIndex < sessionExercises.length - 1) {
+        selectExercise(sessionExercises[selectedIndex + 1]);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [exercises, pauseSession, selectExercise, selectedIndex, startSession]);
+  }, [pauseSession, selectExercise, selectedIndex, sessionExercises, startSession]);
   useEffect(() => {
     type PracticeWindow = Window & {
       render_game_to_text?: () => string;
@@ -654,7 +660,7 @@ export default function RightHandPage() {
               <p>{selectedExercise.focus}</p>
               {activePath && pathIndex >= 0 && <small>Path: {activePath.title} · step {pathIndex + 1} of {activePath.exercises.length}</small>}
             </div>
-            <span className="exercise-position">{selectedIndex + 1} / {exercises.length}</span>
+            <span className="exercise-position">{selectedIndex + 1} / {sessionExercises.length}</span>
           </header>
           <RightHandLiveCoach technique={selectedExercise.technique} step={activeStep} strings={currentStep.strings} pattern={selectedExercise.pattern} stepDurationMs={60000 / bpm / subdivisionsPerBeat(selectedExercise.subdivision)} run={status === "running"} id={selectedExercise.id} loop={loopsCompleted} chordName={chordProgression[loopsCompleted % Math.max(1, chordProgression.length)]} />
           <RightHandFollowAlong status={status} technique={technique} demoSpeed={modes.demoSpeed} noLook={modes.noLook} countIn={countIn} activeStep={activeStep} loopsCompleted={loopsCompleted} selectedExercise={selectedExercise} currentStep={currentStep} describedPattern={describedPattern} troubleLoop={troubleLoop} meter={meter} />
@@ -732,11 +738,11 @@ export default function RightHandPage() {
             {notationGuideRequested ? <RightHandNotationGuide /> : null}
           </details>
           <footer className="exercise-nav">
-            <button type="button" disabled={selectedIndex <= 0} onClick={() => selectExercise(exercises[selectedIndex - 1])}>← Previous</button>
+            <button type="button" disabled={selectedIndex <= 0} onClick={() => selectExercise(sessionExercises[selectedIndex - 1])}>← Previous</button>
             <button
               type="button"
-              disabled={selectedIndex >= exercises.length - 1}
-              onClick={() => selectExercise(exercises[selectedIndex + 1])}
+              disabled={selectedIndex >= sessionExercises.length - 1}
+              onClick={() => selectExercise(sessionExercises[selectedIndex + 1])}
             >
               Next exercise →
             </button>

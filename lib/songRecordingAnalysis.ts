@@ -249,7 +249,7 @@ export async function analyzePracticeRecording(blob: Blob, options: AnalysisOpti
       timingProfile: profile, personalizedTiming: { score: personalized.score, beatTimings: personalized.beats },
       scoringWindow: { startMs: windowStartMs, endMs: windowEndMs, sourceDurationMs, originalRecordingId: options.scoringWindow?.originalRecordingId },
       analysisOptions: structuredClone(options),
-      scoreScope: `Timing uses ${timingEvidenceCount}/${expectedAttackCount} matched attacks${options.expectedFirstOnsetMs === undefined ? " with relative first-attack alignment" : " against the recorded play cue; pre-PLAY attacks excluded"}. Intended rests are not graded as missed attacks. Chord evidence excludes low-confidence detections and never identifies individual strings.`,
+      scoreScope: `Timing uses ${timingEvidenceCount}/${expectedAttackCount} matched attacks${options.expectedFirstOnsetMs === undefined ? " with relative first-attack alignment" : " against the recorded play cue; pre-PLAY attacks excluded"}${latencyOffsetMs ? `. A ${latencyOffsetMs} ms local speaker-to-mic loopback estimate was subtracted` : ""}. Intended rests are not graded as missed attacks. Chord evidence excludes low-confidence detections and never identifies individual strings.`,
       analysisNote: signalDiagnostics.materiallyClipped
         ? `Possible clipping or strong saturation: ${signalDiagnostics.nearFullScalePercent}% near-full-scale samples, longest run ${signalDiagnostics.longestNearFullScaleMs} ms. Lower microphone/input gain and make another take. This take stays available to hear but is excluded from reliable progress scoring.`
         : scoringMode === "timing"

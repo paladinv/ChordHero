@@ -19,6 +19,8 @@ export type RoomCalibration = {
   calibratedAt: string;
   /** Legacy field name: tap-response diagnostic, not measured microphone input latency. */
   timingOffsetMs?: number;
+  /** Speaker-to-mic loopback estimate; includes output, room and browser delay. */
+  inputLatencyMs?: number;
 };
 
 export type RightHandCalibrationProfile = {
@@ -38,7 +40,7 @@ function cleanCalibration(value: unknown): RoomCalibration | undefined {
   if (!value || typeof value !== "object") return undefined;
   const item = value as Partial<RoomCalibration>;
   if (typeof item.noiseFloor !== "number" || !Number.isFinite(item.noiseFloor) || item.noiseFloor < 0 || item.noiseFloor > 1 || !isDate(item.calibratedAt)) return undefined;
-  return { noiseFloor: item.noiseFloor, calibratedAt: item.calibratedAt, ...(typeof item.timingOffsetMs === "number" && Number.isFinite(item.timingOffsetMs) && item.timingOffsetMs >= 0 && item.timingOffsetMs <= 500 ? { timingOffsetMs: item.timingOffsetMs } : {}) };
+  return { noiseFloor: item.noiseFloor, calibratedAt: item.calibratedAt, ...(typeof item.timingOffsetMs === "number" && Number.isFinite(item.timingOffsetMs) && item.timingOffsetMs >= 0 && item.timingOffsetMs <= 500 ? { timingOffsetMs: item.timingOffsetMs } : {}), ...(typeof item.inputLatencyMs === "number" && Number.isFinite(item.inputLatencyMs) && item.inputLatencyMs >= 0 && item.inputLatencyMs <= 250 ? { inputLatencyMs: item.inputLatencyMs } : {}) };
 }
 
 export function normalizeRightHandCalibrationProfile(value: unknown): RightHandCalibrationProfile | null {

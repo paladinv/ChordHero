@@ -88,7 +88,7 @@ export default function RightHandRecordingCoach({ bpm, subdivisionsPerBeat, mete
       await new Promise<void>((resolve) => { const sample = () => { if (!capture.valid(token)) { resolve(); return; } analyser.getFloatTimeDomainData(data); samples.push(Math.sqrt(data.reduce((sum, value) => sum + value * value, 0) / data.length)); if (samples.length >= 30) resolve(); else capture.later(token, sample, 50); }; sample(); });
       if (!capture.valid(token)) return;
       capture.cleanup(); samples.sort((a, b) => a - b);
-      const nextCalibration = { noiseFloor: Math.round((samples[Math.floor(samples.length * .8)] ?? 0) * 10000) / 10000, calibratedAt: new Date().toISOString(), timingOffsetMs: calibration?.timingOffsetMs };
+      const nextCalibration = { noiseFloor: Math.round((samples[Math.floor(samples.length * .8)] ?? 0) * 10000) / 10000, calibratedAt: new Date().toISOString(), timingOffsetMs: calibration?.timingOffsetMs, inputLatencyMs: calibration?.inputLatencyMs };
       if (selectedProfile) onCalibrationChange(selectedProfile.id, nextCalibration);
       setStatus("idle");
       setMessage(nextCalibration.noiseFloor > .035 ? "Room profile saved; noise is high." : "Room profile saved. Play normally.");
@@ -97,7 +97,13 @@ export default function RightHandRecordingCoach({ bpm, subdivisionsPerBeat, mete
 
   const saveTimingOffset = (timingOffsetMs?: number) => {
     if (!selectedProfile) return;
-    const nextCalibration = { noiseFloor: calibration?.noiseFloor ?? 0, calibratedAt: new Date().toISOString(), timingOffsetMs };
+    const nextCalibration = { noiseFloor: calibration?.noiseFloor ?? 0, calibratedAt: new Date().toISOString(), timingOffsetMs, inputLatencyMs: calibration?.inputLatencyMs };
+    onCalibrationChange(selectedProfile.id, nextCalibration);
+  };
+
+  const saveInputLatency = (inputLatencyMs?: number) => {
+    if (!selectedProfile) return;
+    const nextCalibration = { noiseFloor: calibration?.noiseFloor ?? 0, calibratedAt: new Date().toISOString(), timingOffsetMs: calibration?.timingOffsetMs, inputLatencyMs };
     onCalibrationChange(selectedProfile.id, nextCalibration);
   };
 
@@ -120,7 +126,7 @@ export default function RightHandRecordingCoach({ bpm, subdivisionsPerBeat, mete
           const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
           const room = calibration;
           const expectedFirstOnsetMs = Math.max(0, playCueAtRef.current - recordingStartedAtRef.current);
-          const next = await analyzePracticeRecording(blob, { referenceBpm: bpm, subdivisionsPerBeat, meter, expectedSteps, expectedPattern: practiceContext.pattern, expectedAccents, expectedChordProgression: practiceContext.chordProgression, calibrationNoiseFloor: room?.noiseFloor, instrumentProfile: profile, pitchScoringMode: scoringMode, targetSignatures: chordProfile?.signatures, expectedFirstOnsetMs, timingProfile: personalSnapshot });
+          const next = await analyzePracticeRecording(blob, { referenceBpm: bpm, subdivisionsPerBeat, meter, expectedSteps, expectedPattern: practiceContext.pattern, expectedAccents, expectedChordProgression: practiceContext.chordProgression, calibrationNoiseFloor: room?.noiseFloor, inputLatencyMs: room?.inputLatencyMs, instrumentProfile: profile, pitchScoringMode: scoringMode, targetSignatures: chordProfile?.signatures, expectedFirstOnsetMs, timingProfile: personalSnapshot });
           next.practiceContext = practiceContext;
           next.referenceVoice = { technique: targetTechnique, sound: targetSound };
           next.recordingId = `right-hand:${exerciseId}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`; next.reviewAccepted = true;
@@ -153,7 +159,7 @@ export default function RightHandRecordingCoach({ bpm, subdivisionsPerBeat, mete
   const busy = ["requesting", "recording", "analysing", "calibrating"].includes(status) || timingBusy || chordBusy;
   return <section className="recording-coach" aria-labelledby="recording-coach-title">
     <div className="recording-coach-intro"><span className="label">Listen back</span><h3 id="recording-coach-title">Timing, pitch & chord evidence</h3><p>{message}</p></div>
-    <RightHandSetupProfiles busy={busy} selectedProfile={selectedProfile} onProfileChange={onProfileChange} onCalibrateRoom={() => void calibrateRoom()} onTimingOffset={saveTimingOffset} onBeforeRecord={onBeforeRecord} status={status} timingBusy={timingBusy} chordBusy={chordBusy} onTimingBusyChange={setTimingBusy} />
+    <RightHandSetupProfiles busy={busy} selectedProfile={selectedProfile} onProfileChange={onProfileChange} onCalibrateRoom={() => void calibrateRoom()} onTimingOffset={saveTimingOffset} onInputLatency={saveInputLatency} onBeforeRecord={onBeforeRecord} status={status} timingBusy={timingBusy} chordBusy={chordBusy} onTimingBusyChange={setTimingBusy} />
     <button type="button" onClick={() => setShowChordCalibration((value) => !value)} aria-expanded={showChordCalibration} disabled={busy || !expectedChordProgression.length}>{showChordCalibration ? "Close chord setup" : "Calibrate target chords"}</button>
     {showChordCalibration ? <ChordSetup exerciseId={exerciseId} chords={expectedChordProgression} instrument={profile} setupId={selectedProfile?.id ?? `default-${profile}`} setupName={selectedProfile?.name ?? `${profile} guitar`} tuning={selectedProfile?.tuning || DEFAULT_RIGHT_HAND_TUNING} onChange={setChordProfile} onBeforeRecord={onBeforeRecord} onBusyChange={setChordBusy} /> : null}
     <div className="recording-mode-grid">
