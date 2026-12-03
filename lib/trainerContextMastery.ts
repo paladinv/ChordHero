@@ -4,6 +4,7 @@ export type TrainerMasteryContext = {
   challenge: string;
   rhythm: boolean;
   bpm: number | null;
+  meter?: string;
   instrumentProfile: string;
   position: string;
 };
@@ -21,7 +22,7 @@ function matchesContext(round: TrainerContextTransitionRound, context: TrainerMa
   const saved = round.clarity;
   return round.experimentArm !== "A" && round.experimentArm !== "B" && !round.drill?.startsWith("Voicing A/B") && saved?.setupKnown === true &&
     saved.tuning === context.tuning && saved.capo === context.capo && saved.challenge === context.challenge &&
-    saved.rhythm === context.rhythm && saved.bpm === context.bpm && saved.instrumentProfile === context.instrumentProfile &&
+    saved.rhythm === context.rhythm && saved.bpm === context.bpm && saved.meter === context.meter && saved.instrumentProfile === context.instrumentProfile &&
     saved.position === context.position;
 }
 

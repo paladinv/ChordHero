@@ -10,6 +10,9 @@ import { moveTrainerPlaylistStage, normalizeTrainerPlaylistStages, normalizeTrai
 import { buildTrainerPlaylistSession } from "../../lib/trainerPlaylistSession.ts";
 import { compareTrainerOnsetsToBeatGrid, summarizeTrainerWaveform } from "../../lib/trainerTakeWaveform.ts";
 import { compareTrainerVoicingTrial } from "../../lib/trainerVoicingTrial.ts";
+import { isTrainerMeter, trainerMeterDescription, trainerMeterUnits, TRAINER_METERS } from "../../lib/trainerRhythm.ts";
+import { estimateTrainerStringPitch, trainerMidiToNote, trainerNoteToMidi } from "../../lib/trainerStringAudit.ts";
+import { trainerGuidanceCopy } from "../../lib/trainerGuidanceCopy.ts";
 
 const driftingOffsets = Array.from({ length: 16 }, (_, beat) => beat * 10);
 assert.equal(analyzeTrainerTempoDrift(driftingOffsets)?.direction, "dragging");
@@ -126,6 +129,24 @@ assert.equal(aligned.matchedAttacks, 2);
 assert.equal(aligned.meanAbsoluteOffsetMs, 0);
 assert.equal(summarizeTrainerWaveform(new Float32Array(), 1000), null);
 
+assert.deepEqual(TRAINER_METERS, ["2/4", "3/4", "4/4", "5/4", "6/8", "7/8"]);
+assert.equal(isTrainerMeter("7/8"), true);
+assert.equal(isTrainerMeter("9/8"), false);
+assert.equal(trainerMeterUnits("6/8"), 6);
+assert.match(trainerMeterDescription("7/8"), /2 \+ 2 \+ 3/);
+assert.equal(trainerNoteToMidi("Bb2"), 46);
+assert.equal(trainerMidiToNote(46), "A♯2");
+assert.match(trainerGuidanceCopy("es").voiceTitle, /voz/i);
+assert.match(trainerGuidanceCopy("fr").stepPivot, /doigt/i);
+assert.match(trainerGuidanceCopy("ja").voiceTitle, /spoken/i, "unsupported guidance languages keep an English fallback while command tokens use the app catalog");
+const spectrum = new Float32Array(4097).fill(-120);
+for (const [midi, level] of [[40, -25], [52, -34], [59, -42]]) {
+  const bin = Math.round(440 * 2 ** ((midi - 69) / 12) * 8192 / 48000);
+  spectrum[bin] = level;
+}
+assert.equal(estimateTrainerStringPitch(spectrum, 48000, 8192, 40)?.status, "target");
+assert.equal(estimateTrainerStringPitch(new Float32Array(20), 0, 8192, 40), null);
+
 const trialRounds = Array.from({ length: 4 }, (_, index) => ({
   drill: "Voicing A/B · C → G",
   transitionResults: [
@@ -152,6 +173,12 @@ assert.equal(scopedTrialScores.b.attempts, 4);
 const page = readFileSync(new URL("../../app/trainer/page.tsx", import.meta.url), "utf8");
 const companion = readFileSync(new URL("../../components/TrainerCompanionPanel.tsx", import.meta.url), "utf8");
 const waveformUI = readFileSync(new URL("../../components/TrainerTakeWaveform.tsx", import.meta.url), "utf8");
+const chordInput = readFileSync(new URL("../../components/TrainerChordInputCheck.tsx", import.meta.url), "utf8");
+const stringAudit = readFileSync(new URL("../../components/TrainerStringAudit.tsx", import.meta.url), "utf8");
+const posture = readFileSync(new URL("../../components/TrainerPostureGuide.tsx", import.meta.url), "utf8");
+const liveCoach = readFileSync(new URL("../../components/TrainerLiveCoachRoom.tsx", import.meta.url), "utf8");
+const voiceControls = readFileSync(new URL("../../components/TrainerVoiceControls.tsx", import.meta.url), "utf8");
+const storyboard = readFileSync(new URL("../../components/TrainerTransitionStoryboard.tsx", import.meta.url), "utf8");
 assert.match(page, /const fromShapeId = from \? libraryItemForChord/);
 assert.match(page, /trainerSongContextForRound\(roundConfig\.drillLabel, selectedSongSet\?\.title/);
 assert.match(page, /TRAINER_NOTATION_KEY/);
@@ -167,5 +194,25 @@ assert.match(companion, /onStartVoicingTrial=\{a\.startVoicingTrial\}/);
 assert.match(waveformUI, /take\.blob\.size > 8_000_000/);
 assert.match(waveformUI, /take\.durationSeconds > 120/);
 assert.match(waveformUI, /onClick=\{\(\) => void analyze\(\)\}/, "audio decoding remains explicitly opt-in");
+assert.match(page, /<LazyTrainerRhythmStudio/);
+assert.match(page, /<LazyTrainerPostureGuide/);
+assert.match(page, /<LazyTrainerLiveCoachRoom/);
+assert.match(page, /meter: timeSignature/);
+assert.match(page, /LazyTrainerRhythmStudio[\s\S]*roundActive=\{settingsLocked\}/);
+assert.match(chordInput, /LazyTrainerStringAudit = dynamic/);
+assert.match(stringAudit, /getUserMedia/);
+assert.match(stringAudit, /track\.stop\(\)/);
+assert.match(stringAudit, /context\.resume\(\)/);
+assert.match(posture, /onClick=\{\(\) => void start\(\)\}/, "camera permission starts only on explicit action");
+assert.match(posture, /operationRef\.current/);
+assert.match(liveCoach, /new BroadcastChannel/);
+assert.doesNotMatch(liveCoach, /getUserMedia|fetch\(/);
+assert.match(liveCoach, /isPlayerSnapshot/);
+assert.match(liveCoach, /isCoachCue/);
+assert.match(voiceControls, /recognition\.lang = language/);
+assert.match(voiceControls, /t\("markClean"\)/);
+assert.match(voiceControls, /trainerGuidanceCopy\(language\)/);
+assert.match(storyboard, /copy\.stepPivot/);
+assert.match(storyboard, /trainerGuidanceCopy\(language\)/);
 
-console.log("Trainer tempo, swing, acoustic checks, voice leading, context mastery, playlists, take waveforms, voicing A/B, and practice-path checks passed.");
+console.log("Trainer meter, fingerstyle, string-audit, localized-cue, posture, coach-room, adaptive, and progress checks passed.");

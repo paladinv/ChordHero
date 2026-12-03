@@ -119,10 +119,10 @@ test("Trainer sound, voice-leading, and notation tools select focused checks", (
 });
 
 test("Trainer context mastery, playlist, waveform, and voicing tools select focused checks", () => {
-  for (const file of ["lib/trainerContextMastery.ts", "lib/trainerPracticePath.ts", "lib/trainerPlaylistTemplates.ts", "lib/trainerPlaylistSession.ts", "lib/trainerTakeWaveform.ts", "lib/trainerVoicingTrial.ts", "components/TrainerPlaylistBuilder.tsx", "components/TrainerTakeWaveform.tsx"]) {
+  for (const file of ["lib/trainerContextMastery.ts", "lib/trainerPracticePath.ts", "lib/trainerPlaylistTemplates.ts", "lib/trainerPlaylistSession.ts", "lib/trainerTakeWaveform.ts", "lib/trainerVoicingTrial.ts", "lib/trainerRhythm.ts", "lib/trainerStringAudit.ts", "components/TrainerPlaylistBuilder.tsx", "components/TrainerTakeWaveform.tsx", "components/TrainerRhythmStudio.tsx", "components/TrainerPostureGuide.tsx", "components/TrainerLiveCoachRoom.tsx", "components/TrainerStringAudit.tsx"]) {
     assert.deepEqual(selectGroupsForPaths([file]), ["web:trainer-adaptive", "web:types"]);
   }
-  for (const file of ["components/TrainerPlaylistBuilder.module.css", "components/TrainerTakeWaveform.module.css"]) {
+  for (const file of ["components/TrainerPlaylistBuilder.module.css", "components/TrainerTakeWaveform.module.css", "components/TrainerRhythmStudio.module.css", "components/TrainerPostureGuide.module.css", "components/TrainerLiveCoachRoom.module.css", "components/TrainerStringAudit.module.css"]) {
     assert.deepEqual(selectGroupsForPaths([file]), ["web:trainer-adaptive", "web:types", "web:build-performance"]);
   }
 });

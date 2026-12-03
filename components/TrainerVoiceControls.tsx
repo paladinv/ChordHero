@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useLocale } from "../lib/localeClient";
+import { trainerGuidanceCopy } from "../lib/trainerGuidanceCopy";
 
 type Alternative = { transcript: string; confidence: number };
 type ResultEvent = Event & { results: ArrayLike<ArrayLike<Alternative>>; resultIndex: number };
@@ -27,8 +29,10 @@ function recognitionConstructor(): RecognitionConstructor | null {
 }
 
 export default function TrainerVoiceControls({ active, onNext, onRepeat, onClean, onPause }: Props) {
+  const { language, t } = useLocale();
+  const copy = trainerGuidanceCopy(language);
   const [enabled, setEnabled] = useState(false);
-  const [status, setStatus] = useState("Voice controls are off.");
+  const [status, setStatus] = useState("");
   const recognitionRef = useRef<Recognition | null>(null);
   const restartTimerRef = useRef<number | null>(null);
   const shouldListenRef = useRef(false);
@@ -38,44 +42,50 @@ export default function TrainerVoiceControls({ active, onNext, onRepeat, onClean
   useEffect(() => {
     if (!enabled || !active) {
       shouldListenRef.current = false;
+      if (!enabled) setStatus(copy.voiceOff);
       if (enabled && !active) {
         setEnabled(false);
-        setStatus("Voice listening stopped because the round is not running.");
+        setStatus(copy.voiceStopped);
       }
       return;
     }
     const RecognitionApi = recognitionConstructor();
     if (!RecognitionApi) {
       setEnabled(false);
-      setStatus("Speech recognition is not supported in this browser.");
+      setStatus(copy.voiceUnsupported);
       return;
     }
     shouldListenRef.current = true;
+    const normalizeCommand = (value: string) => value.trim().toLocaleLowerCase(language).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[.!?]/g, "").replace(/\s+/g, " ");
     try {
       const recognition = new RecognitionApi();
       recognitionRef.current = recognition;
       recognition.continuous = true;
       recognition.interimResults = false;
       recognition.maxAlternatives = 1;
-      recognition.lang = "en-US";
+      recognition.lang = language;
       recognition.onresult = (event) => {
         const result = event.results[event.resultIndex];
         const alternative = result?.[0];
         if (!alternative) return;
-        const command = alternative.transcript.trim().toLowerCase().replace(/[.!?]/g, "").replace(/\s+/g, " ");
-        if (alternative.confidence > 0 && alternative.confidence < 0.6) { setStatus("Command unclear; try again."); return; }
+        const command = normalizeCommand(alternative.transcript);
+        const nextCommand = normalizeCommand(t("next"));
+        const repeatCommand = normalizeCommand(t("repeat"));
+        const cleanCommand = normalizeCommand(t("markClean"));
+        const pauseCommand = normalizeCommand(t("pause"));
+        if (alternative.confidence > 0 && alternative.confidence < 0.6) { setStatus(copy.voiceUnclear); return; }
         if (!shouldListenRef.current) return;
-        if (command === "next" || command === "next chord") { callbacksRef.current.onNext(); setStatus("Heard: next."); }
-        else if (command === "repeat" || command === "repeat chord" || command === "again") { callbacksRef.current.onRepeat(); setStatus("Heard: repeat."); }
-        else if (command === "mark clean" || command === "mark as clean") { callbacksRef.current.onClean(); setStatus("Heard: mark clean."); }
-        else if (command === "pause" || command === "pause round") { callbacksRef.current.onPause(); setStatus("Heard: pause."); }
-        else setStatus(`No action for “${command.slice(0, 48)}”.`);
+        if (command === nextCommand || (language === "en" && command === "next chord")) { callbacksRef.current.onNext(); setStatus(copy.voiceHeard(t("next"))); }
+        else if (command === repeatCommand || (language === "en" && ["repeat chord", "again"].includes(command))) { callbacksRef.current.onRepeat(); setStatus(copy.voiceHeard(t("repeat"))); }
+        else if (command === cleanCommand || (language === "en" && command === "mark as clean")) { callbacksRef.current.onClean(); setStatus(copy.voiceHeard(t("markClean"))); }
+        else if (command === pauseCommand || (language === "en" && command === "pause round")) { callbacksRef.current.onPause(); setStatus(copy.voiceHeard(t("pause"))); }
+        else setStatus(copy.voiceNoAction(command.slice(0, 48)));
       };
       recognition.onerror = (event) => {
         if (event.error === "no-speech") return;
         shouldListenRef.current = false;
         setEnabled(false);
-        setStatus(event.error === "not-allowed" ? "Microphone or speech-recognition permission was declined." : `Voice controls stopped (${event.error ?? "recognition error"}).`);
+        setStatus(event.error === "not-allowed" ? copy.voicePermissionDenied : copy.voiceStartError);
       };
       recognition.onend = () => {
         if (!shouldListenRef.current) return;
@@ -83,15 +93,15 @@ export default function TrainerVoiceControls({ active, onNext, onRepeat, onClean
         restartTimerRef.current = window.setTimeout(() => {
           restartTimerRef.current = null;
           try { if (shouldListenRef.current) recognition.start(); }
-          catch { setStatus("Voice recognition ended. Turn it off and on to reconnect."); }
+          catch { setStatus(copy.voiceStartError); }
         }, 250);
       };
       recognition.start();
-      setStatus("Listening for next, repeat, mark clean, or pause.");
+      setStatus(copy.voiceListeningFor({ next: t("next"), repeat: t("repeat"), clean: t("markClean"), pause: t("pause") }));
     } catch {
       shouldListenRef.current = false;
       setEnabled(false);
-      setStatus("Voice recognition could not start. Check browser permissions and try again.");
+      setStatus(copy.voiceStartError);
     }
     return () => {
       shouldListenRef.current = false;
@@ -101,13 +111,12 @@ export default function TrainerVoiceControls({ active, onNext, onRepeat, onClean
       recognitionRef.current = null;
       if (recognition) { recognition.onend = null; recognition.onresult = null; try { recognition.abort(); } catch { /* The browser may already have stopped it. */ } }
     };
-  }, [active, enabled]);
+  }, [active, copy, enabled, language, t]);
 
-  return <div className="trainer-growth-box" aria-label="Optional voice controls">
-    <strong>Spoken round controls</strong>
-    <p>Say “next,” “repeat,” “mark clean,” or “pause.” Commands act only during a running round; they never infer whether a chord sounds clean.</p>
-    <button className="btn" type="button" onClick={() => setEnabled((value) => !value)} disabled={!active && !enabled}>{enabled ? "Turn off voice controls" : "Enable voice controls"}</button>
-    <small role="status">{status}</small>
-    <small>Started only after you enable it. Speech may be processed by the browser or its recognition provider; this app does not save voice audio or transcripts. Recognition is English-only in this version.</small>
+  return <div className="trainer-growth-box" aria-label={copy.voiceTitle}>
+    <strong>{copy.voiceTitle}</strong>
+    <p>{copy.voiceListeningFor({ next: t("next"), repeat: t("repeat"), clean: t("markClean"), pause: t("pause") })} {copy.voiceNotice}</p>
+    <button className="btn" type="button" onClick={() => setEnabled((value) => !value)} disabled={!active && !enabled}>{enabled ? t("stop") : t("start")}</button>
+    <small role="status">{status || copy.voiceOff}</small>
   </div>;
 }

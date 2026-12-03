@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import type { Chord } from "./ChordDiagram";
 import { chordTemplate } from "../lib/rightHandPitchAnalysis";
+
+const LazyTrainerStringAudit = dynamic(() => import("./TrainerStringAudit"), { ssr: false });
 
 const NOTE_NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 type Result = { source: string; notes: string[]; coverage: number; confidence: "low" | "medium" | "high"; detail: string };
@@ -26,11 +30,12 @@ function micCoverage(analyser: AnalyserNode, chord: string) {
   return { notes: present.map((tone) => NOTE_NAMES[tone]), coverage: Math.round(100 * present.length / template.tones.length) };
 }
 
-export default function TrainerChordInputCheck({ chord }: { chord: string }) {
+export default function TrainerChordInputCheck({ chord, shape, openStrings, capo }: { chord: string; shape: Chord; openStrings: string[]; capo: number }) {
   const [busy, setBusy] = useState<"mic" | "midi" | null>(null);
   const [message, setMessage] = useState("");
   const [result, setResult] = useState<Result | null>(null);
   const [midiAvailable, setMidiAvailable] = useState(false);
+  const [stringAuditOpen, setStringAuditOpen] = useState(false);
   const streamRef = useRef<MediaStream | null>(null);
   const contextRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
@@ -108,5 +113,6 @@ export default function TrainerChordInputCheck({ chord }: { chord: string }) {
     {result && <p role="status"><strong>{result.source} · {result.coverage}% template-tone coverage · {result.confidence} confidence.</strong> {result.notes.length ? `Detected pitch classes: ${result.notes.join(", ")}.` : "No target tones confidently detected."} {result.detail}</p>}
     {message && <small role="status">{message}</small>}
     <small>Only the live microphone stream or incoming MIDI events are held briefly in memory. Nothing is recorded, saved, or uploaded. Alternate guidance remains textual; this check does not assess fingering.</small>
+    <details onToggle={(event) => setStringAuditOpen(event.currentTarget.open)}><summary>Check sounding strings one by one</summary>{stringAuditOpen && <LazyTrainerStringAudit shape={shape} openStrings={openStrings} capo={capo} />}</details>
   </section>;
 }

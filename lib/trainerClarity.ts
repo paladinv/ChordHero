@@ -16,6 +16,7 @@ export type ComparableRoundContext = {
   adaptivePace: string;
   rhythm: boolean;
   bpm: number | null;
+  meter?: string;
   tuning: string;
   capo: number;
 };
@@ -63,6 +64,7 @@ export function comparableRoundContext(input: Partial<ComparableRoundContext> & 
     adaptivePace: typeof input.adaptivePace === "string" ? input.adaptivePace.slice(0, 160) : "",
     rhythm: input.rhythm === true,
     bpm: typeof input.bpm === "number" ? input.bpm : null,
+    meter: input.meter ?? "4/4",
     tuning: input.tuning ?? "standard",
     capo: typeof input.capo === "number" ? input.capo : 0
   };
@@ -75,7 +77,7 @@ export function compareRoundContexts(left: ComparableRound, right: ComparableRou
   const a = comparableRoundContext({ ...leftContext, sequence: left.sequence, shapeIds: left.shapeIds, pace: left.pace });
   const b = comparableRoundContext({ ...rightContext, sequence: right.sequence, shapeIds: right.shapeIds, pace: right.pace });
   if (!a.shapeSignature || !b.shapeSignature || a.shapeSignature.startsWith("legacy:") || b.shapeSignature.startsWith("legacy:") || a.shapeSignature !== b.shapeSignature || a.assistance === "unknown" || b.assistance === "unknown" || a.assistance === "legacy" || b.assistance === "legacy" || !a.assistanceTrail || !b.assistanceTrail || a.assistanceTrail.startsWith("legacy:") || b.assistanceTrail.startsWith("legacy:")) return false;
-  return a.pace === b.pace && a.assistance === b.assistance && a.assistanceTrail === b.assistanceTrail && a.challenge === b.challenge && a.diagram === b.diagram && a.diagramVisibility === b.diagramVisibility && a.preview === b.preview && a.landing === b.landing && a.warmUp === b.warmUp && a.adaptive === b.adaptive && a.adaptivePace === b.adaptivePace && a.rhythm === b.rhythm && a.bpm === b.bpm && a.tuning === b.tuning && a.capo === b.capo;
+  return a.pace === b.pace && a.assistance === b.assistance && a.assistanceTrail === b.assistanceTrail && a.challenge === b.challenge && a.diagram === b.diagram && a.diagramVisibility === b.diagramVisibility && a.preview === b.preview && a.landing === b.landing && a.warmUp === b.warmUp && a.adaptive === b.adaptive && a.adaptivePace === b.adaptivePace && a.rhythm === b.rhythm && a.bpm === b.bpm && a.meter === b.meter && a.tuning === b.tuning && a.capo === b.capo;
 }
 
 export function evidenceLabel(rated: number, total: number, clean: number, pace: number | "manual") {

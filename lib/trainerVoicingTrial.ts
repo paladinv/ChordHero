@@ -4,6 +4,7 @@ export type TrainerVoicingTrialContext = {
   challenge: string;
   rhythm: boolean;
   bpm: number | null;
+  meter?: string;
   instrumentProfile: string;
   position: string;
   pace: number | "manual";
@@ -21,7 +22,7 @@ export function compareTrainerVoicingTrial(rounds: TrainerVoicingTrialRound[], t
   const scores = { a: [] as number[], b: [] as number[] };
   for (const round of rounds.slice(0, 100)) {
     if (!round.drill.startsWith("Voicing A/B") || round.experimentArm === "A" || round.experimentArm === "B") continue;
-    if (context && (round.pace !== context.pace || round.clarity?.setupKnown !== true || round.clarity.tuning !== context.tuning || round.clarity.capo !== context.capo || round.clarity.challenge !== context.challenge || round.clarity.rhythm !== context.rhythm || round.clarity.bpm !== context.bpm || round.clarity.instrumentProfile !== context.instrumentProfile || round.clarity.position !== context.position)) continue;
+    if (context && (round.pace !== context.pace || round.clarity?.setupKnown !== true || round.clarity.tuning !== context.tuning || round.clarity.capo !== context.capo || round.clarity.challenge !== context.challenge || round.clarity.rhythm !== context.rhythm || round.clarity.bpm !== context.bpm || round.clarity.meter !== context.meter || round.clarity.instrumentProfile !== context.instrumentProfile || round.clarity.position !== context.position)) continue;
     for (const result of round.transitionResults ?? []) {
       if (result.key !== transition) continue;
       if (result.shapeKey === shapeA) scores.a.push(result.rating === "clean" ? 1 : 0);

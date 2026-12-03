@@ -1,0 +1,10 @@
+.root { display: grid; gap: 0.85rem; padding: 1rem; border: 1px solid var(--border); border-radius: 1rem; background: var(--surface, rgba(255,255,255,.03)); }
+.modes, .controls, .slots, .answer { display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; }
+.mode[aria-pressed="true"], .slot.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.slots { display: grid; grid-template-columns: repeat(8, minmax(2.4rem, 1fr)); }
+.slot { min-height: 3.5rem; padding: .4rem; border: 1px solid var(--border); border-radius: .6rem; text-align: center; }
+.slot small { display: block; opacity: .72; }
+.current { padding: .8rem; border-radius: .75rem; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.answer label { display: grid; gap: .25rem; }
+.answer input, .controls input, .controls select { max-width: 9rem; }
+@media (max-width: 600px) { .slots { grid-template-columns: repeat(4, minmax(2.4rem, 1fr)); } }

@@ -52,6 +52,31 @@ try {
         }
         optionalGzipBytes += gzipSync(await readFile(resolve(buildDir, relativeFile))).length;
       }
+      const deferredTrainerFeatures = [
+        ["fingerstyle and meter studio", "TrainerRhythmStudio", 20000],
+        ["posture mirror", "TrainerPostureGuide", 12000],
+        ["live coach room", "TrainerLiveCoachRoom", 12000]
+      ];
+      for (const [label, match, maximumBytes] of deferredTrainerFeatures) {
+        const entries = Object.entries(loadable).filter(([key]) => key.includes(match));
+        const files = [...new Set(entries.flatMap(([, item]) => item.files ?? []))];
+        if (!files.length) {
+          failed = true;
+          console.error(`FAIL /trainer ${label} was not emitted as a deferred feature chunk`);
+          continue;
+        }
+        const eager = files.filter((file) => routeFiles.includes(file));
+        if (eager.length) {
+          failed = true;
+          console.error(`FAIL /trainer ${label} must remain lazy: ${eager.join(", ")}`);
+          continue;
+        }
+        let bytes = 0;
+        for (const file of files) bytes += gzipSync(await readFile(resolve(buildDir, String(file).replace(/^\/+/, "")))).length;
+        const featureStatus = bytes <= maximumBytes ? "PASS" : "FAIL";
+        console.log(`${featureStatus} lazy /trainer ${label}: ${bytes} / ${maximumBytes} gzip bytes`);
+        if (bytes > maximumBytes) failed = true;
+      }
     } catch {
       // Older builds may not emit a loadable manifest; the initial route budget remains valid.
     }

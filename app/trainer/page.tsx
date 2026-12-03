@@ -29,6 +29,7 @@ import { decodeTrainerChallengeCode, encodeTrainerChallengeCode } from "../../li
 import { hasValidCustomTrainerTuning, trainerTuningNotes } from "../../lib/trainerTuning";
 import { formatTrainerChordName, type TrainerNotationMode } from "../../lib/trainerNotation";
 import type { TrainerVoicingTrialContext, TrainerVoicingTrialRound } from "../../lib/trainerVoicingTrial";
+import { isTrainerMeter, trainerMeterDescription, trainerMeterUnits, TRAINER_METERS, type TrainerMeter } from "../../lib/trainerRhythm";
 const DeferredDetails = dynamic(() => import("../../components/DeferredDetails"), { ssr: false });
 const TrainerEnhancementPanel = dynamic(() => import("../../components/TrainerEnhancementPanel"));
 const LazyTrainerDisplayPreferences = dynamic(() => import("../../components/TrainerDisplayPreferences"), { ssr: false });
@@ -53,12 +54,16 @@ const LazyTrainerTransitionStoryboard = dynamic(() => import("../../components/T
 const LazyTrainerTransitionCoachNotes = dynamic(() => import("../../components/TrainerTransitionCoachNotes"), { ssr: false });
 const LazyTrainerPlaylistBuilder = dynamic(() => import("../../components/TrainerPlaylistBuilder"), { ssr: false });
 const LazyTrainerTakeWaveform = dynamic(() => import("../../components/TrainerTakeWaveform"), { ssr: false });
+const LazyTrainerRhythmStudio = dynamic(() => import("../../components/TrainerRhythmStudio"), { ssr: false });
+const LazyTrainerPostureGuide = dynamic(() => import("../../components/TrainerPostureGuide"), { ssr: false });
+const LazyTrainerLiveCoachRoom = dynamic(() => import("../../components/TrainerLiveCoachRoom"), { ssr: false });
 
 type TrainerStatus = "idle" | "preview" | "countIn" | "running" | "paused" | "complete";
 type FeedbackRating = "clean" | "missed" | "needsWork";
 type DrillMode = "random" | "barre" | "pair" | "progression" | "song" | "family" | "keepFingers" | "genre" | "surprise" | "rhythmOnly" | "neckLadder";
 type Pace = number | "manual";
 type Subdivision = "change" | "quarter" | "eighth";
+type MeterSignature = TrainerMeter;
 type Handedness = "right" | "left";
 type ChallengeMode = "standard" | "nameOnly" | "diagramOnly" | "recall";
 type ProgressionId = "oneFiveSixFour" | "blues" | "folk" | "pop" | "jazz";
@@ -150,6 +155,7 @@ type TrainerSetup = {
   length: number;
   rhythm: boolean;
   bpm: number;
+  meter: MeterSignature;
   strum: StrummingPrompt;
   genre: GenrePackId;
   randomKey: boolean;
@@ -163,7 +169,7 @@ type TrainerSetup = {
   customNeckMax: number;
   landingCheckpoint: boolean;
 };
-type RoundClarityContext = { version: 1; shapeSignature: string; assistance: "off" | "stage1" | "stage2" | "legacy"; assistanceTrail: string; challenge: ChallengeMode; diagram: "full" | "light"; diagramVisibility: "visible" | "minimal"; preview: boolean; landing: boolean; warmUp: boolean; adaptive: boolean; adaptivePace: string; rhythm: boolean; bpm: number | null; tuning: string; capo: number; instrumentProfile?: string; position?: string; setupKnown?: boolean };
+type RoundClarityContext = { version: 1; shapeSignature: string; assistance: "off" | "stage1" | "stage2" | "legacy"; assistanceTrail: string; challenge: ChallengeMode; diagram: "full" | "light"; diagramVisibility: "visible" | "minimal"; preview: boolean; landing: boolean; warmUp: boolean; adaptive: boolean; adaptivePace: string; rhythm: boolean; bpm: number | null; meter?: MeterSignature; tuning: string; capo: number; instrumentProfile?: string; position?: string; setupKnown?: boolean };
 type CompletedRound = GrowthRound & { id: string; date: string; drill: string; song: string; pace: Pace; note: string; sequence: string[]; ratings: { clean: number; missed: number; needsWork: number }; sessionId?: string; effort?: EffortRating | null; freshCount?: number | null; repeatCount?: number | null; freshClean?: number | null; repeatClean?: number | null; ratedCoverage?: number; skippedIndices?: number[]; experimentArm?: "A" | "B"; tensionChecks?: Record<number, TransitionTension>; missTags?: Record<number, MissTag[]>; retentionSourceId?: string; retentionIntervalDays?: 1 | 7; clarity?: RoundClarityContext; setupSnapshot?: TrainerSetup };
 type RetentionEntry = { id: string; due: string; label: string; setup: TrainerSetup; sourceId?: string; intervalDays?: 1 | 7; sequence?: string[]; shapeIds?: string[]; pace?: number; pinned?: boolean };
 type InterruptedRound = { sequence: string[]; shapeIds?: string[]; currentIndex: number; feedback: Record<number, FeedbackRating>; skippedIndices?: number[]; experimentArm?: "A" | "B"; secondsLeft: number; remainingMs: number; elapsedSeconds: number; config: RoundConfig; setup: TrainerSetup; roundId: string; savedAt: number; pausedFrom: "countIn" | "running"; countInBeat: number; exposureTransitions?: string[]; exposureRecovered?: number[]; exposureKinds?: Record<number, "fresh" | "repeat">; freshCount?: number; repeatCount?: number; freshClean?: number; repeatClean?: number; effort?: EffortRating | null; placementConfirmed?: boolean };
@@ -387,7 +393,7 @@ function sanitizeTrainerSetup(raw: unknown, fallback: TrainerSetup): TrainerSetu
     songId: typeof value.songId === "string" ? value.songId.slice(0, 100) : fallback.songId,
     pace: value.pace === "manual" ? "manual" : clampNumber(value.pace, 2, 8, typeof fallback.pace === "number" ? fallback.pace : 3),
     length: [5, 10, 20].includes(Number(value.length)) ? Number(value.length) : fallback.length,
-    rhythm: value.rhythm === true, bpm: clampNumber(value.bpm, 40, 120, fallback.bpm),
+    rhythm: value.rhythm === true, bpm: clampNumber(value.bpm, 40, 120, fallback.bpm), meter: isTrainerMeter(value.meter) ? value.meter : fallback.meter,
     strum: Object.prototype.hasOwnProperty.call(STRUMMING_PROMPTS, String(value.strum)) ? value.strum as StrummingPrompt : fallback.strum,
     genre: ["acousticPop", "blues", "rock", "jazz", "worship"].includes(String(value.genre)) ? value.genre as GenrePackId : fallback.genre,
     randomKey: value.randomKey === true,
@@ -612,6 +618,7 @@ function parsePersistence(raw: string | null): TrainerPersistence {
           length: [5, 10, 20].includes(Number(setupSource.length)) ? Number(setupSource.length) : 10,
           rhythm: setupSource.rhythm === true,
           bpm: clampNumber(setupSource.bpm, 40, 120, 60),
+          meter: isTrainerMeter(setupSource.meter) ? setupSource.meter : "4/4",
           strum: Object.prototype.hasOwnProperty.call(STRUMMING_PROMPTS, String(setupSource.strum)) ? setupSource.strum as StrummingPrompt : "none",
           genre: ["acousticPop", "blues", "rock", "jazz", "worship"].includes(String(setupSource.genre)) ? setupSource.genre as GenrePackId : "acousticPop",
           randomKey: setupSource.randomKey === true,
@@ -626,7 +633,7 @@ function parsePersistence(raw: string | null): TrainerPersistence {
           landingCheckpoint: setupSource.landingCheckpoint === true
         }
       : null;
-    const fallbackSetup: TrainerSetup = setup ?? { level: 0, drill: "random", pairFrom: "", pairTo: "", keepFrom: "", keepTo: "", progression: "oneFiveSixFour", family: "majorMinor", songId: "", pace: 3, length: 10, rhythm: false, bpm: 60, strum: "none", genre: "acousticPop", randomKey: false, warmUp: false, tuning: "standard", customTuning: "My tuning", capo: 0, orientation: "right", neckLock: "off", customNeckMin: 0, customNeckMax: 12, landingCheckpoint: false };
+    const fallbackSetup: TrainerSetup = setup ?? { level: 0, drill: "random", pairFrom: "", pairTo: "", keepFrom: "", keepTo: "", progression: "oneFiveSixFour", family: "majorMinor", songId: "", pace: 3, length: 10, rhythm: false, bpm: 60, meter: "4/4", strum: "none", genre: "acousticPop", randomKey: false, warmUp: false, tuning: "standard", customTuning: "My tuning", capo: 0, orientation: "right", neckLock: "off", customNeckMin: 0, customNeckMax: 12, landingCheckpoint: false };
     const completedRounds: CompletedRound[] = Array.isArray(source.completedRounds) ? source.completedRounds.slice(0, 100).flatMap((entry) => {
       if (!entry || typeof entry !== "object") return [];
       const item = entry as Partial<CompletedRound>;
@@ -651,6 +658,7 @@ function parsePersistence(raw: string | null): TrainerPersistence {
           adaptivePace: typeof rawClarity.adaptivePace === "string" ? rawClarity.adaptivePace.slice(0, 160) : "",
         rhythm: rawClarity.rhythm === true,
         bpm: typeof rawClarity.bpm === "number" ? clampNumber(rawClarity.bpm, 40, 120, 60) : null,
+        meter: isTrainerMeter(rawClarity.meter) ? rawClarity.meter : "4/4",
         tuning: typeof rawClarity.tuning === "string" ? rawClarity.tuning.slice(0, 40) : "standard",
         capo: clampNumber(rawClarity.capo, 0, 12, 0),
         instrumentProfile: typeof rawClarity.instrumentProfile === "string" ? rawClarity.instrumentProfile.slice(0, 32) : undefined,
@@ -990,6 +998,7 @@ export default function TrainerPage() {
   const [dailyGoalMinutes, setDailyGoalMinutes] = useState(5);
   const [rhythmAware, setRhythmAware] = useState(false);
   const [rhythmBpm, setRhythmBpm] = useState(60);
+  const [timeSignature, setTimeSignature] = useState<MeterSignature>("4/4");
   const [changeBeat, setChangeBeat] = useState(1);
   const [strummingPrompt, setStrummingPrompt] = useState<StrummingPrompt>("none");
   const [backingGroove, setBackingGroove] = useState(false);
@@ -1192,7 +1201,7 @@ export default function TrainerPage() {
   const effortRef = useRef<EffortRating | null>(null);
   const roundIdRef = useRef("");
   const metronomeRef = useRef({ on: true, subdivision: "change" as Subdivision, volume: 0.25, offsetMs: 0, applyCalibration: undefined as ((milliseconds: number) => void) | undefined });
-  const rhythmRef = useRef({ aware: false, bpm: 60, changeBeat: 1, groove: false });
+  const rhythmRef = useRef({ aware: false, bpm: 60, changeBeat: 1, meter: "4/4" as MeterSignature, groove: false });
   const challengeFileRef = useRef<HTMLInputElement | null>(null);
   const offlinePackFileRef = useRef<HTMLInputElement | null>(null);
   const setlistFileRef = useRef<HTMLInputElement | null>(null);
@@ -1258,10 +1267,10 @@ export default function TrainerPage() {
   const availableLevelChords = useMemo(() => constrainedLevelChords(activeLevel.chords, excludedShapeKeys, persistence.preferredShapes, neckLock, customNeckMin, customNeckMax), [activeLevel.chords, customNeckMax, customNeckMin, excludedShapeKeys, neckLock, persistence.preferredShapes]);
   const currentSetup = useMemo<TrainerSetup>(() => ({
     level: levelIndex, drill: drillMode, pairFrom: effectivePairFrom, pairTo: effectivePairTo, keepFrom: effectiveKeepFrom, keepTo: effectiveKeepTo, progression: progressionId,
-    family: chordFamily, songId: songSetId, pace, length: roundLength, rhythm: rhythmAware, bpm: rhythmBpm,
+    family: chordFamily, songId: songSetId, pace, length: roundLength, rhythm: rhythmAware, bpm: rhythmBpm, meter: timeSignature,
     strum: strummingPrompt, genre: genrePack, randomKey, warmUp, tuning: tuningId, customTuning: customTuningLabel, capo: capoFret, orientation: handedness,
     neckLock, customNeckMin, customNeckMax, landingCheckpoint
-  }), [capoFret, chordFamily, customNeckMax, customNeckMin, customTuningLabel, drillMode, effectiveKeepFrom, effectiveKeepTo, effectivePairFrom, effectivePairTo, genrePack, handedness, landingCheckpoint, levelIndex, neckLock, pace, progressionId, randomKey, rhythmAware, rhythmBpm, roundLength, songSetId, strummingPrompt, tuningId, warmUp]);
+  }), [capoFret, chordFamily, customNeckMax, customNeckMin, customTuningLabel, drillMode, effectiveKeepFrom, effectiveKeepTo, effectivePairFrom, effectivePairTo, genrePack, handedness, landingCheckpoint, levelIndex, neckLock, pace, progressionId, randomKey, rhythmAware, rhythmBpm, roundLength, songSetId, strummingPrompt, timeSignature, tuningId, warmUp]);
   const currentClarityContext = useMemo<RoundClarityContext>(() => ({
     version: 1,
     shapeSignature: shapeSignature(sequence, sequence.map((chord) => libraryItemForChord(chord)?.id ?? "")),
@@ -1277,9 +1286,10 @@ export default function TrainerPage() {
     adaptivePace: adaptivePacing && !matchedVoicingTrial ? adaptivePaceHistoryRef.current.slice(0, 40).join(",") : "",
     rhythm: rhythmAware,
     bpm: rhythmAware ? rhythmBpm : null,
+    meter: timeSignature,
     tuning: tuningId === "custom" ? customTuningLabel : tuningId,
     capo: capoFret
-  }), [adaptivePacing, assistanceEnabled, challengeMode, capoFret, customTuningLabel, diagramVisibility, displayPreference, feedback, landingCheckpoint, matchedVoicingTrial, previewEnabled, rhythmAware, rhythmBpm, sequence, tuningId, warmUp]);
+  }), [adaptivePacing, assistanceEnabled, challengeMode, capoFret, customTuningLabel, diagramVisibility, displayPreference, feedback, landingCheckpoint, matchedVoicingTrial, previewEnabled, rhythmAware, rhythmBpm, sequence, timeSignature, tuningId, warmUp]);
   const cleanRatedChanges = useMemo(() => Object.values(feedback).filter((rating) => rating === "clean").length, [feedback]);
   const missedRatedChanges = useMemo(() => Object.values(feedback).filter((rating) => rating === "missed").length, [feedback]);
   const assistanceCleanStreak = useMemo(() => Object.entries(feedback).sort(([left], [right]) => Number(left) - Number(right)).reduce((streak, [, rating]) => rating === "clean" ? streak + 1 : 0, 0), [feedback]);
@@ -1346,9 +1356,10 @@ export default function TrainerPage() {
     challenge: challengeMode,
     rhythm: rhythmAware,
     bpm: rhythmAware ? rhythmBpm : null,
+    meter: timeSignature,
     instrumentProfile: persistence.instrumentProfile,
     position: neckLock,
-  }), [capoFret, challengeMode, customTuningLabel, neckLock, persistence.instrumentProfile, rhythmAware, rhythmBpm, tuningId]);
+  }), [capoFret, challengeMode, customTuningLabel, neckLock, persistence.instrumentProfile, rhythmAware, rhythmBpm, timeSignature, tuningId]);
   const contextualMastery = useMemo(() => buildTrainerContextTransitions(persistence.completedRounds, masteryContext, shapeByTransition), [masteryContext, persistence.completedRounds, shapeByTransition]);
   const transitionRecordSource = adaptiveEvidenceScope === "setup" ? contextualMastery.records : persistence.transitions;
   const transitionMap = useMemo(() => {
@@ -1588,8 +1599,8 @@ export default function TrainerPage() {
   useEffect(() => { silentPracticeRef.current = silentPractice; }, [silentPractice]);
 
   useEffect(() => {
-    rhythmRef.current = { aware: rhythmAware, bpm: rhythmBpm, changeBeat, groove: backingGroove };
-  }, [backingGroove, changeBeat, rhythmAware, rhythmBpm]);
+    rhythmRef.current = { aware: rhythmAware, bpm: rhythmBpm, changeBeat, meter: timeSignature, groove: backingGroove };
+  }, [backingGroove, changeBeat, rhythmAware, rhythmBpm, timeSignature]);
 
   const ensurePersistenceLoaded = useCallback(() => {
     if (persistenceLoadedRef.current) return persistenceRef.current;
@@ -1819,6 +1830,7 @@ export default function TrainerPage() {
     setRoundLength(setup.length);
     setRhythmAware(setup.rhythm);
     setRhythmBpm(setup.bpm);
+    setTimeSignature(setup.meter);
     setStrummingPrompt(setup.strum);
     setGenrePack(setup.genre);
     setRandomKey(setup.randomKey);
@@ -2107,10 +2119,11 @@ export default function TrainerPage() {
   useEffect(() => {
     clearTimer();
     if (status === "countIn") {
-      const duration = resumeRemainingRef.current ?? 1000;
+      const countInLength = rhythmRef.current.aware ? trainerMeterUnits(rhythmRef.current.meter) : rehearsalMode ? 4 : 3;
+      const duration = resumeRemainingRef.current ?? (rhythmRef.current.aware ? 60_000 / rhythmRef.current.bpm : 1000);
       resumeRemainingRef.current = null;
       deadlineRef.current = Date.now() + duration;
-      void playClick(countInBeat === 3, 0);
+      void playClick(countInBeat === countInLength, 0);
       if (countInBeat === 1 && currentIndex < 0 && metronomeRef.current.on && !silentPracticeRef.current && metronomeRef.current.offsetMs < 0) {
         const lead = Math.min(200, -metronomeRef.current.offsetMs);
         earlyClickTimerRef.current = window.setTimeout(() => {
@@ -2172,7 +2185,8 @@ export default function TrainerPage() {
     const plannedPace = roundConfig.pacePlan[currentIndex] ?? runtimePaceRef.current;
     const rhythmSettings = rhythmRef.current;
     const musicalBeatDuration = 60_000 / rhythmSettings.bpm;
-    const duration = resumeRemainingRef.current ?? (rhythmSettings.aware ? musicalBeatDuration * 4 : Math.max(runtimePaceRef.current, plannedPace) * 1000);
+    const unitsPerBar = trainerMeterUnits(rhythmSettings.meter);
+    const duration = resumeRemainingRef.current ?? (rhythmSettings.aware ? musicalBeatDuration * unitsPerBar : Math.max(runtimePaceRef.current, plannedPace) * 1000);
     resumeRemainingRef.current = null;
     const startedAt = Date.now();
     deadlineRef.current = startedAt + duration;
@@ -2200,10 +2214,11 @@ export default function TrainerPage() {
         const beat = shiftedTrainerBeatIndex(now - startedAt, beatDuration, metronomeRef.current.offsetMs);
         if (beat > lastSubdivisionBeat) {
           lastSubdivisionBeat = beat;
-          const beatInBar = beat % 4 + 1;
-          void playClick(rhythmSettings.aware && beatInBar === rhythmSettings.changeBeat, 0);
+          const beatInBar = beat % unitsPerBar + 1;
+          const downbeat = beatInBar === 1;
+          void playClick(downbeat || (rhythmSettings.aware && beatInBar === rhythmSettings.changeBeat), 0);
           pulseHaptic();
-          void playGroove(beatInBar === 1);
+          void playGroove(downbeat);
         }
       }
 
@@ -2223,7 +2238,7 @@ export default function TrainerPage() {
     };
     timerRef.current = setTimeout(tick, Math.min(TICK_MS, duration));
     return clearTimer;
-  }, [benchmarkActive, classifyExposure, clearTimer, countInBeat, currentIndex, finishRound, landingCheckpoint, placementConfirmed, playClick, playGroove, pulseHaptic, recoveryNonce, roundConfig.pace, roundConfig.pacePlan, sequence.length, status]);
+  }, [benchmarkActive, classifyExposure, clearTimer, countInBeat, currentIndex, finishRound, landingCheckpoint, placementConfirmed, playClick, playGroove, pulseHaptic, recoveryNonce, rehearsalMode, roundConfig.pace, roundConfig.pacePlan, sequence.length, status]);
 
   useEffect(() => () => {
     clearTimer();
@@ -2236,9 +2251,9 @@ export default function TrainerPage() {
 
   const beginCountIn = useCallback(() => {
     resumeRemainingRef.current = null;
-    setCountInBeat(rehearsalMode ? 4 : 3);
+    setCountInBeat(rhythmAware ? trainerMeterUnits(timeSignature) : rehearsalMode ? 4 : 3);
     setStatus("countIn");
-  }, [rehearsalMode]);
+  }, [rehearsalMode, rhythmAware, timeSignature]);
 
   const startRound = useCallback(async (explicitSetup?: Partial<TrainerSetup>, reviewOnly = false, sectionOverride?: { section: RehearsalSection; chunkSize: 4 | 8 }, exactRoute?: Chord[], coldTransfer = false, experimentOverride?: ExperimentArm, roundLabelOverride?: string) => {
     if (!roundLabelOverride?.startsWith("Focused segment")) fullRouteReturnRef.current = null;
@@ -3010,9 +3025,9 @@ export default function TrainerPage() {
       const nextBpm = Math.max(40, currentBpm - 10);
       rhythmRef.current = { ...rhythmRef.current, bpm: nextBpm };
       setRhythmBpm(nextBpm);
-      resumeRemainingRef.current = (60_000 / nextBpm) * 4;
+      resumeRemainingRef.current = (60_000 / nextBpm) * trainerMeterUnits(rhythmRef.current.meter);
       setRecoveryNonce((nonce) => nonce + 1);
-      setShareMessage(nextBpm < currentBpm ? `Slowed the current four-beat bar to ${nextBpm} BPM.` : `Rhythm pace is already at the 40 BPM floor; finish early or keep the current bar.`);
+      setShareMessage(nextBpm < currentBpm ? `Slowed the current ${rhythmRef.current.meter} bar to ${nextBpm} BPM.` : `Rhythm pace is already at the 40 BPM floor; finish early or keep the current bar.`);
       return;
     }
     const nextPace = Math.min(8, Math.max(2, Math.ceil(runtimePaceRef.current + 1)));
@@ -4039,9 +4054,10 @@ export default function TrainerPage() {
         </div>
 
         <div className="trainer-rhythm-settings">
-          <label><input type="checkbox" checked={rhythmAware} onChange={(event) => setRhythmAware(event.target.checked)} disabled={settingsLocked || pace === "manual"} /> Rhythm-aware four-beat bars</label>
-          <label>BPM<input type="number" min="40" max="120" value={rhythmBpm} onChange={(event) => setRhythmBpm(clampNumber(Number(event.target.value), 40, 120, 60))} disabled={!rhythmAware || settingsLocked} /></label>
-          <label><LocalizedCopy id="beat" /> <select value={changeBeat} onChange={(event) => setChangeBeat(Number(event.target.value))} disabled={!rhythmAware || settingsLocked}>{[1, 2, 3, 4].map((beat) => <option key={beat} value={beat}>Beat {beat}</option>)}</select></label>
+          <label><input type="checkbox" checked={rhythmAware} onChange={(event) => setRhythmAware(event.target.checked)} disabled={settingsLocked || pace === "manual"} /> Rhythm-aware meter bars</label>
+          <label>Time signature<select value={timeSignature} onChange={(event) => { const next = event.target.value as MeterSignature; setTimeSignature(next); setChangeBeat((beat) => Math.min(beat, trainerMeterUnits(next))); }} disabled={settingsLocked}>{TRAINER_METERS.map((meter) => <option key={meter} value={meter}>{meter}</option>)}</select><small>{trainerMeterDescription(timeSignature)}</small></label>
+          <label>Pulse BPM<input type="number" min="40" max="120" value={rhythmBpm} onChange={(event) => setRhythmBpm(clampNumber(Number(event.target.value), 40, 120, 60))} disabled={!rhythmAware || settingsLocked} /><small>One pulse is the denominator note shown by the time signature.</small></label>
+          <label><LocalizedCopy id="beat" /> <select value={changeBeat} onChange={(event) => setChangeBeat(Number(event.target.value))} disabled={!rhythmAware || settingsLocked}>{Array.from({ length: trainerMeterUnits(timeSignature) }, (_, index) => index + 1).map((beat) => <option key={beat} value={beat}>Pulse {beat}</option>)}</select></label>
           <label><LocalizedCopy id="strummingCue" /><select value={strummingPrompt} onChange={(event) => setStrummingPrompt(event.target.value as StrummingPrompt)}>{Object.entries(STRUMMING_PROMPTS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
           <label><input type="checkbox" checked={backingGroove} onChange={(event) => setBackingGroove(event.target.checked)} /> <LocalizedCopy id="backingGroove" /></label>
         </div>
@@ -4104,7 +4120,7 @@ export default function TrainerPage() {
           {breakdownVisible && <ol>{transitionBreakdown(previousChord, currentChord).map((step) => <li key={step}>{step}</li>)}</ol>}
         </div>}
         {displayPreference === "full" && diagramVisibility === "visible" && targetGuideVisible && currentChord && guideVisible && status === "running" && assistanceLevel < 2 && <><p className="trainer-growth-box">Preferred cue: {preferredFingering === "diagrammed" ? "diagrammed fingering" : "alternate textual cue"}{preferredFingering === "alternate-text" && <span> · {alternateFingering}</span>}</p><LazyFingerPlacementGuide chord={currentChord} orientation={displayHandedness} /></>}
-        {currentChord && status === "running" && <LazyChordInputCheck chord={currentChord.name} />}
+        {currentChord && status === "running" && <LazyChordInputCheck chord={currentChord.name} shape={currentChord} openStrings={trainerTuningNotes(tuningId, customTuningLabel)} capo={capoFret} />}
         {landingCheckpoint && currentChord && status === "running" && !placementConfirmed && <div className="trainer-placement-check" role="status"><strong>Place {displayChordName(currentChord.name)} before the timer starts.</strong><p>Silent fret → check placement → strum or begin the pace.</p><button className="btn primary" type="button" onClick={() => { setPlacementConfirmed(true); setRecoveryNonce((nonce) => nonce + 1); }}>Placement confirmed · start pace</button></div>}
 
         {currentChord && status !== "preview" && status !== "countIn" && (
@@ -4181,7 +4197,7 @@ export default function TrainerPage() {
           </article>
           <DeferredDetails className="trainer-advanced-tools" summary={<>Save a cue to a transition <span>Local notes and an import/export loop for coach review</span></>}><LazyTrainerTransitionCoachNotes transitions={Object.keys(persistence.transitions).filter((key) => !key.startsWith("Start ")).concat(transitionFromForPreview && transitionTargetForPreview && transitionFromForPreview.name !== transitionTargetForPreview.name ? [transitionKey(transitionFromForPreview, transitionTargetForPreview)] : [])} songTitle={selectedSongSet?.title ?? ""} roundSummary={(sequence.length ? sequence : activeLevel.chords).slice(0, 40).slice(1).map((chord, index) => ({ from: (sequence.length ? sequence : activeLevel.chords)[index].name, to: chord.name, rating: feedback[index + 1] ?? "unrated" }))} /></DeferredDetails>
           <article>
-            <span className="label">Rhythmic displacement</span><p>Practice the same change on a different beat without rebuilding the round.</p><div className="trainer-beat-buttons">{[1, 2, 3, 4].map((beat) => <button key={beat} type="button" className={rhythmAware && changeBeat === beat ? "active" : ""} onClick={() => { setRhythmAware(true); setChangeBeat(beat); }} disabled={settingsLocked}>Beat {beat}</button>)}</div>
+            <span className="label">Rhythmic displacement</span><p>Practice the same change on a different pulse in {timeSignature} without rebuilding the round.</p><div className="trainer-beat-buttons">{Array.from({ length: trainerMeterUnits(timeSignature) }, (_, index) => index + 1).map((beat) => <button key={beat} type="button" className={rhythmAware && changeBeat === beat ? "active" : ""} onClick={() => { setRhythmAware(true); setChangeBeat(beat); }} disabled={settingsLocked}>Pulse {beat}</button>)}</div>
           </article>
           <article>
             <span className="label">Hand-relaxation score</span><div className="trainer-score-pair"><label>Before<select value={relaxationBefore} onChange={(event) => setRelaxationBefore(Number(event.target.value))}>{[1, 2, 3, 4, 5].map((score) => <option key={score} value={score}>{score}/5 relaxed</option>)}</select></label><label>After<select value={relaxationAfter} onChange={(event) => setRelaxationAfter(Number(event.target.value))}>{[1, 2, 3, 4, 5].map((score) => <option key={score} value={score}>{score}/5 relaxed</option>)}</select></label></div><p>{relaxationAfter > relaxationBefore ? `Relaxation improved by ${relaxationAfter - relaxationBefore}.` : relaxationAfter < relaxationBefore ? "Tension increased; shorten the next round or rest." : "Relaxation is unchanged; keep the next goal small."}</p>
@@ -4327,6 +4343,9 @@ export default function TrainerPage() {
         <summary>Songs <span>Transitions, progression transfer, and rehearsal lab</span></summary>
       <section className="panel trainer-practice-lab" aria-label="Practice lab">
         <div className="panel-header"><div><p className="eyebrow">Practice lab</p><h2>See the pattern, then solve the movement.</h2></div></div>
+        <DeferredDetails className="trainer-advanced-tools" summary={<>Fingerstyle &amp; meter lab <span>Compound/odd meter, picking patterns, articulation, and ear response</span></>}><LazyTrainerRhythmStudio route={sequence.length > 1 ? sequence : availableLevelChords} roundActive={settingsLocked} meter={timeSignature} onMeterChange={(next) => { setTimeSignature(next); setChangeBeat((beat) => Math.min(beat, trainerMeterUnits(next))); }} bpm={rhythmBpm} onBpmChange={(next) => setRhythmBpm(clampNumber(next, 40, 120, 60))} /></DeferredDetails>
+        <DeferredDetails className="trainer-advanced-tools" summary={<>Posture mirror <span>Optional private camera guide; no recording or pose upload</span></>}><LazyTrainerPostureGuide /></DeferredDetails>
+        <DeferredDetails className="trainer-advanced-tools" summary={<>Live coach room <span>Sync a second Trainer tab in this browser profile</span></>}><LazyTrainerLiveCoachRoom status={status} index={currentIndex} length={sequence.length} current={currentChord?.name} next={nextChord?.name} rating={feedback[currentIndex]} tuning={tuningLabel} capo={capoFret} /></DeferredDetails>
         <div className="trainer-transfer-card"><strong>Transfer a mastered pair</strong><p>Keep the strongest available adjacent pair together while adding up to two existing chords from this level.</p><button className="btn" type="button" onClick={transferMasteredPair} disabled={settingsLocked}>Load pair inside progression</button></div>
         <DeferredDetails className="trainer-advanced-tools" summary={<>Transition map <span>Mark unrelated changes to keep them out of adaptive practice</span></>}><label className="trainer-evidence-scope">Mastery evidence<select value={adaptiveEvidenceScope} onChange={(event) => setAdaptiveEvidenceScope(event.target.value as "setup" | "all")} disabled={settingsLocked}><option value="setup">This setup and physical shapes</option><option value="all">All saved setups</option></select></label><p>{adaptiveEvidenceScope === "setup" ? `${contextualMastery.ratedAttempts} rated physical-shape transitions across ${contextualMastery.matchingRounds} rounds match the current tuning, capo, challenge, rhythm, instrument, and position.` : "All saved transition summaries are shown together; they can combine different tunings, tempos, and physical chord shapes."}{adaptiveEvidenceScope === "setup" && contextualMastery.ratedAttempts === 0 ? " Rate a round in this setup to seed context-specific mastery; existing summaries remain available under All saved setups." : ""}</p><LazyTrainerTransitionMap groups={transitionMap} ignored={persistence.ignoredTransitions} chordNames={CHORD_LOOKUP} disabled={settingsLocked} onReplay={(key) => { setReplayKey(key); setReplayStep(0); }} onUpdate={updateIgnoredTransitions} /></DeferredDetails>
         <LazyTrainerEvidence rounds={persistence.completedRounds} transitions={persistence.transitions} />

@@ -1,0 +1,4 @@
+.root { display: grid; gap: .65rem; padding: .75rem; }
+.row { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: .5rem; align-items: center; padding: .45rem; border-bottom: 1px solid var(--border); }
+.muted { opacity: .7; }
+@media (max-width: 560px) { .row { grid-template-columns: 1fr auto; } .row small { grid-column: 1 / -1; } }
