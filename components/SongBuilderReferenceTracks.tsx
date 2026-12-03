@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { LibrarySong, SongBackingTrack, SongComposition, SongLibraryState } from "@/lib/songLibrary";
 import type { SongTimeline } from "@/lib/songBuilder";
 import { deleteRecording, loadRecording, saveRecording } from "@/lib/songRecording";
+import { audioBufferToWavBlob, pitchShiftAudioBuffer, pitchShiftFactor } from "@/lib/songBuilderPitch";
 
 type Props = {
   song: LibrarySong;
@@ -89,6 +90,8 @@ export default function SongBuilderReferenceTracks({ song, composition, library,
   const tracks = useMemo(() => library.backingTracks.filter((item) => item.songId === song.id).slice(0, 16), [library.backingTracks, song.id]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
+  const [playbackUrls, setPlaybackUrls] = useState<Record<string, string>>({});
+  const [pitchShiftFallbacks, setPitchShiftFallbacks] = useState<Record<string, boolean>>({});
   const [waveforms, setWaveforms] = useState<Record<string, WaveformData>>({});
   const [waveformPoints, setWaveformPoints] = useState<Record<string, number>>({});
   const [busyId, setBusyId] = useState("");
@@ -107,6 +110,44 @@ export default function SongBuilderReferenceTracks({ song, composition, library,
 
   useEffect(() => () => Object.values(urlsRef.current).forEach((url) => URL.revokeObjectURL(url)), []);
   useEffect(() => { setAnchorSectionId(sectionId); }, [sectionId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const generated: string[] = [];
+    const fallbackIds: string[] = [];
+    setPlaybackUrls({});
+    setPitchShiftFallbacks({});
+    async function preparePlaybackSources() {
+      const next: Record<string, string> = {};
+      for (const track of tracks) {
+        const sourceUrl = urls[track.id];
+        if (!sourceUrl) continue;
+        const semitones = track.pitchShiftSemitones ?? 0;
+        if (!semitones) { next[track.id] = sourceUrl; continue; }
+        let context: AudioContext | undefined;
+        try {
+          const response = await fetch(sourceUrl);
+          const blob = await response.blob();
+          if (blob.size > 30_000_000) throw new Error("Pitch shifting is limited to reference files under 30 MB.");
+          context = new AudioContext();
+          const decoded = await context.decodeAudioData(await blob.arrayBuffer());
+          const shifted = await pitchShiftAudioBuffer(decoded, semitones);
+          const shiftedUrl = URL.createObjectURL(audioBufferToWavBlob(shifted));
+          generated.push(shiftedUrl);
+          next[track.id] = shiftedUrl;
+        } catch (error) {
+          fallbackIds.push(track.id);
+          onMessage(error instanceof Error ? `${track.name}: ${error.message} Original pitch will be used.` : `${track.name}: could not prepare pitch-shifted playback.`);
+        } finally { await context?.close().catch(() => undefined); }
+      }
+      if (cancelled) generated.forEach((url) => URL.revokeObjectURL(url));
+      else { setPlaybackUrls(next); setPitchShiftFallbacks(Object.fromEntries(fallbackIds.map((id) => [id, true]))); }
+    }
+    void preparePlaybackSources();
+    return () => { cancelled = true; generated.forEach((url) => URL.revokeObjectURL(url)); };
+  }, [urls, tracks, onMessage]);
+
+  const playbackPitchFactor = (track: SongBackingTrack) => pitchShiftFallbacks[track.id] ? 1 : pitchShiftFactor(track.pitchShiftSemitones ?? 0);
 
   async function loadTrack(track: SongBackingTrack) {
     if (urls[track.id] || busyId) return;
@@ -145,14 +186,16 @@ export default function SongBuilderReferenceTracks({ song, composition, library,
   }
 
   function applyClipEnvelope(track: SongBackingTrack, audio: HTMLAudioElement) {
+    const factor = playbackPitchFactor(track);
+    const sourceTime = audio.currentTime * factor;
     const start = Math.max(0, track.trimStartSeconds ?? 0);
-    const end = track.trimEndSeconds ?? (Number.isFinite(audio.duration) ? audio.duration : Infinity);
-    if (audio.currentTime < start) audio.currentTime = start;
-    if (audio.currentTime >= end) { audio.pause(); if (Number.isFinite(end)) audio.currentTime = end; }
+    const end = track.trimEndSeconds ?? (Number.isFinite(audio.duration) ? audio.duration * factor : Infinity);
+    if (sourceTime < start) audio.currentTime = start / factor;
+    if (sourceTime >= end) { audio.pause(); if (Number.isFinite(end)) audio.currentTime = end / factor; }
     const fadeIn = Math.max(0, track.fadeInSeconds ?? 0);
     const fadeOut = Math.max(0, track.fadeOutSeconds ?? 0);
-    const fadeInGain = fadeIn ? Math.min(1, Math.max(0, (audio.currentTime - start) / fadeIn)) : 1;
-    const fadeOutGain = fadeOut && Number.isFinite(end) ? Math.min(1, Math.max(0, (end - audio.currentTime) / fadeOut)) : 1;
+    const fadeInGain = fadeIn ? Math.min(1, Math.max(0, (sourceTime - start) / fadeIn)) : 1;
+    const fadeOutGain = fadeOut && Number.isFinite(end) ? Math.min(1, Math.max(0, (end - sourceTime) / fadeOut)) : 1;
     audio.volume = Math.min(1, Math.pow(10, (track.gainDb ?? 0) / 20) * Math.min(fadeInGain, fadeOutGain));
   }
 
@@ -193,7 +236,9 @@ export default function SongBuilderReferenceTracks({ song, composition, library,
     const audio = elements.current[trackId];
     if (audio && playbackState !== "playing") {
       audio.pause();
-      const seek = () => { try { audio.currentTime = seconds; } catch { /* media metadata may still be loading */ } };
+      const selectedTrack = tracks.find((track) => track.id === trackId);
+      const factor = selectedTrack ? playbackPitchFactor(selectedTrack) : 1;
+      const seek = () => { try { audio.currentTime = seconds / factor; } catch { /* media metadata may still be loading */ } };
       if (audio.readyState >= 1) seek(); else audio.addEventListener("loadedmetadata", seek, { once: true });
     }
   }
@@ -215,6 +260,7 @@ export default function SongBuilderReferenceTracks({ song, composition, library,
         if (audio && !audio.paused && playbackState !== "playing") audio.pause();
         continue;
       }
+      if ((track.pitchShiftSemitones ?? 0) !== 0 && !playbackUrls[track.id] && !pitchShiftFallbacks[track.id]) { audio.pause(); continue; }
       if (track.sectionId && position.sectionId !== track.sectionId) { audio.pause(); continue; }
       const startIndex = timeline.bars.findIndex((bar) => (!track.sectionId || bar.sectionId === track.sectionId) && (!track.measure || bar.measureIndex + 1 === track.measure));
       const currentIndex = position.barIndex;
@@ -222,7 +268,8 @@ export default function SongBuilderReferenceTracks({ song, composition, library,
       const activeStart = startIndex >= 0 ? startIndex : 0;
       const elapsedBars = timeline.bars.slice(activeStart, currentIndex).filter((bar) => !track.sectionId || bar.sectionId === track.sectionId);
       const trimStart = Math.max(0, track.trimStartSeconds ?? 0);
-      const trimEnd = track.trimEndSeconds ?? (Number.isFinite(audio.duration) ? audio.duration : Infinity);
+      const pitchFactor = playbackPitchFactor(track);
+      const trimEnd = track.trimEndSeconds ?? (Number.isFinite(audio.duration) ? audio.duration * pitchFactor : Infinity);
       let sourceSeconds = track.offsetMs / 1000;
       for (const bar of elapsedBars) sourceSeconds += bar.measureBeats * 60 / referenceTempo(track, bar.measureIndex + 1, composition.bpm);
       const currentBar = timeline.bars[currentIndex];
@@ -235,14 +282,15 @@ export default function SongBuilderReferenceTracks({ song, composition, library,
       const fadeOutGain = fadeOut && Number.isFinite(trimEnd) ? Math.min(1, Math.max(0, (trimEnd - sourceSeconds) / fadeOut)) : 1;
       audio.volume = Math.min(1, Math.pow(10, (track.gainDb ?? 0) / 20) * Math.min(fadeInGain, fadeOutGain));
       const nativeBpm = referenceTempo(track, currentBar.measureIndex + 1, composition.bpm);
-      audio.playbackRate = Math.max(0.5, Math.min(2, currentBpm / nativeBpm));
-      if (audio.readyState >= 1 && Math.abs(audio.currentTime - sourceSeconds) > 0.4) {
-        const safeTime = Number.isFinite(audio.duration) ? Math.min(sourceSeconds, Math.max(0, Math.min(audio.duration - 0.03, trimEnd - 0.03))) : sourceSeconds;
+      audio.playbackRate = Math.max(0.5, Math.min(2, currentBpm / nativeBpm)) / pitchFactor;
+      const playbackSeconds = sourceSeconds / pitchFactor;
+      if (audio.readyState >= 1 && Math.abs(audio.currentTime - playbackSeconds) > 0.4 / pitchFactor) {
+        const safeTime = Number.isFinite(audio.duration) ? Math.min(playbackSeconds, Math.max(0, Math.min(audio.duration - 0.03, trimEnd / pitchFactor - 0.03))) : playbackSeconds;
         audio.currentTime = safeTime;
       }
       if (audio.paused) void audio.play().catch(() => { if (!errorReported.current.has(track.id)) { errorReported.current.add(track.id); onMessage(`Could not sync ${track.name}. Press play on its audio control to allow playback.`); } });
     }
-  }, [tracks, selectedIds, playbackState, position, timeline, currentBpm, composition.bpm, onMessage]);
+  }, [tracks, selectedIds, playbackState, position, timeline, currentBpm, composition.bpm, playbackUrls, pitchShiftFallbacks, onMessage]);
 
   return <section className="song-builder-card card builder-reference-tracks" aria-label="Reference audio tracks">
     <h2>Reference audio</h2>
@@ -259,8 +307,8 @@ export default function SongBuilderReferenceTracks({ song, composition, library,
         <span className="song-builder-muted">{track.instrument} · {track.sectionId ? composition.sections.find((item) => item.id === track.sectionId)?.title ?? "Section" : "Whole song"} · start bar {track.measure ?? 1} · offset {track.offsetMs} ms · {track.alignmentBpm ?? composition.bpm} BPM</span>
         <label>Tempo map · bar:BPM<input aria-label={`Tempo map for ${track.name}`} value={tempoMapDrafts[track.id] ?? (track.tempoMap ?? []).map((point) => `${point.measure}:${point.bpm}`).join(", ")} placeholder="1:92, 5:104" onChange={(event) => setTempoMapDrafts((current) => ({ ...current, [track.id]: event.target.value }))} /></label>
         <div className="builder-inline-actions"><button className="text-button" type="button" onClick={() => saveTempoMap(track)}>Save tempo map</button><button className="text-button" type="button" onClick={() => void removeTrack(track)}>Remove reference</button></div>
-        {urls[track.id] ? <audio ref={(element) => { elements.current[track.id] = element; }} controls preload="metadata" src={urls[track.id]} aria-label={`${track.name} reference audio`} onLoadedMetadata={(event) => applyClipEnvelope(track, event.currentTarget)} onPlay={(event) => { if (event.currentTarget.currentTime >= (track.trimEndSeconds ?? Infinity)) event.currentTarget.currentTime = track.trimStartSeconds ?? 0; applyClipEnvelope(track, event.currentTarget); }} onTimeUpdate={(event) => applyClipEnvelope(track, event.currentTarget)} onSeeked={(event) => applyClipEnvelope(track, event.currentTarget)} /> : <button className="btn" type="button" disabled={busyId === track.id} onClick={() => void loadTrack(track)}>{busyId === track.id ? "Loading…" : "Load audio and waveform"}</button>}
-        <details className="builder-audio-clip-tools"><summary>Edit audio clip and export mix</summary><p>Trim and shape this audio lane. Enable export to blend it into full-song WAV and compressed audio; it stays separate from instrument stems.</p><div className="song-builder-fields"><label>Trim start · seconds<input type="number" min={0} max={waveform?.duration || 3600} step={0.05} value={track.trimStartSeconds ?? 0} onChange={(event) => updateTrack(track.id, { trimStartSeconds: Math.max(0, Math.min(waveform?.duration || 3600, Number(event.target.value) || 0)) })}/></label><label>Trim end · seconds<input type="number" min={0} max={waveform?.duration || 3600} step={0.05} value={track.trimEndSeconds ?? waveform?.duration ?? ""} placeholder="End of clip" onChange={(event) => updateTrack(track.id, { trimEndSeconds: Number(event.target.value) > 0 ? Math.max((track.trimStartSeconds ?? 0) + 0.05, Number(event.target.value)) : undefined })}/></label><label>Gain · {track.gainDb ?? 0} dB<input type="range" min={-24} max={12} step={1} value={track.gainDb ?? 0} onChange={(event) => updateTrack(track.id, { gainDb: Number(event.target.value) })}/></label><label>Fade in · seconds<input type="number" min={0} max={30} step={0.1} value={track.fadeInSeconds ?? 0} onChange={(event) => updateTrack(track.id, { fadeInSeconds: Math.max(0, Math.min(30, Number(event.target.value) || 0)) })}/></label><label>Fade out · seconds<input type="number" min={0} max={30} step={0.1} value={track.fadeOutSeconds ?? 0} onChange={(event) => updateTrack(track.id, { fadeOutSeconds: Math.max(0, Math.min(30, Number(event.target.value) || 0)) })}/></label><label className="song-builder-check"><input type="checkbox" checked={track.includeInExport ?? false} onChange={(event) => updateTrack(track.id, { includeInExport: event.target.checked })}/>Include in full-song exports</label></div></details>
+        {urls[track.id] ? <audio ref={(element) => { elements.current[track.id] = element; if (element) { const media = element as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean; mozPreservesPitch?: boolean }; media.preservesPitch = true; media.webkitPreservesPitch = true; media.mozPreservesPitch = true; } }} controls preload="metadata" src={playbackUrls[track.id] ?? urls[track.id]} aria-label={`${track.name} reference audio`} onLoadedMetadata={(event) => applyClipEnvelope(track, event.currentTarget)} onPlay={(event) => { const factor = playbackPitchFactor(track); if (event.currentTarget.currentTime >= (track.trimEndSeconds ?? Infinity) / factor) event.currentTarget.currentTime = (track.trimStartSeconds ?? 0) / factor; applyClipEnvelope(track, event.currentTarget); }} onTimeUpdate={(event) => applyClipEnvelope(track, event.currentTarget)} onSeeked={(event) => applyClipEnvelope(track, event.currentTarget)} /> : <button className="btn" type="button" disabled={busyId === track.id} onClick={() => void loadTrack(track)}>{busyId === track.id ? "Loading…" : "Load audio and waveform"}</button>}
+        <details className="builder-audio-clip-tools"><summary>Edit audio clip and export mix</summary><p>Tempo matching preserves source pitch. Pitch shift resamples the reference and compensates playback speed to keep score alignment; processing is limited to files under 30 MB and ten minutes. Enabled clips are blended into full-song WAV and compressed audio.</p><div className="song-builder-fields"><label>Trim start · seconds<input type="number" min={0} max={waveform?.duration || 3600} step={0.05} value={track.trimStartSeconds ?? 0} onChange={(event) => updateTrack(track.id, { trimStartSeconds: Math.max(0, Math.min(waveform?.duration || 3600, Number(event.target.value) || 0)) })}/></label><label>Trim end · seconds<input type="number" min={0} max={waveform?.duration || 3600} step={0.05} value={track.trimEndSeconds ?? waveform?.duration ?? ""} placeholder="End of clip" onChange={(event) => updateTrack(track.id, { trimEndSeconds: Number(event.target.value) > 0 ? Math.max((track.trimStartSeconds ?? 0) + 0.05, Number(event.target.value)) : undefined })}/></label><label>Pitch shift · {(track.pitchShiftSemitones ?? 0) > 0 ? "+" : ""}{track.pitchShiftSemitones ?? 0} semitones<input aria-label={`Pitch shift for ${track.name} in semitones`} type="range" min={-12} max={12} step={1} value={track.pitchShiftSemitones ?? 0} onChange={(event) => updateTrack(track.id, { pitchShiftSemitones: Number(event.target.value) })}/></label><label>Gain · {track.gainDb ?? 0} dB<input type="range" min={-24} max={12} step={1} value={track.gainDb ?? 0} onChange={(event) => updateTrack(track.id, { gainDb: Number(event.target.value) })}/></label><label>Fade in · seconds<input type="number" min={0} max={30} step={0.1} value={track.fadeInSeconds ?? 0} onChange={(event) => updateTrack(track.id, { fadeInSeconds: Math.max(0, Math.min(30, Number(event.target.value) || 0)) })}/></label><label>Fade out · seconds<input type="number" min={0} max={30} step={0.1} value={track.fadeOutSeconds ?? 0} onChange={(event) => updateTrack(track.id, { fadeOutSeconds: Math.max(0, Math.min(30, Number(event.target.value) || 0)) })}/></label><label className="song-builder-check"><input type="checkbox" checked={track.includeInExport ?? false} onChange={(event) => updateTrack(track.id, { includeInExport: event.target.checked })}/>Include in full-song exports</label></div></details>
         {waveform?.peaks.length ? <>
           <div className="builder-reference-waveform" role="img" aria-label={`${track.name} waveform with ${markers.length} beat markers and ${waveform.transients.length} detected transients`}>
             <svg viewBox={`0 0 ${waveform.peaks.length} 100`} preserveAspectRatio="none" onClick={(event) => { if (playbackState === "playing") return; const rect = event.currentTarget.getBoundingClientRect(); const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)); chooseWaveformPoint(track.id, ratio * waveform.duration); }}>

@@ -1,5 +1,5 @@
 import { buildSongTimeline } from "./songBuilder";
-import { transposeChord, type LibrarySong, type SongRecordingMeasureFeedback, type SongRehearsalOutcome, type SongSetlist, type SongSetlistEntry, type SongSetlistRunReview, type SongVariation } from "./songLibrary";
+import { transposeChord, type LibrarySong, type SongRecordingChordFeedback, type SongRecordingMeasureFeedback, type SongRehearsalOutcome, type SongSetlist, type SongSetlistEntry, type SongSetlistRunReview, type SongVariation } from "./songLibrary";
 import { auditSongArrangement } from "./songLibraryLearning";
 
 const PITCH_CLASS: Record<string, number> = { C: 0, "B#": 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, Fb: 4, "E#": 5, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11, Cb: 11 };
@@ -53,6 +53,36 @@ export type MedleySeamPlan = {
   sharedChordTones: number;
   note: string;
 };
+
+/** Expected chord per bar for opt-in local harmonic review. Text-only charts are marked as estimates. */
+export function expectedChordProgressionForSection(song: LibrarySong, sectionId: string | undefined, maxMeasures = 16): { chords: string[]; source: "score-bars" | "text-progression" | "unavailable" } {
+  const limit = Math.max(1, Math.min(16, Math.round(maxMeasures) || 16));
+  if (song.composition && sectionId && song.composition.sections.some((section) => section.id === sectionId)) {
+    const timeline = buildSongTimeline(song, sectionId, 1, limit);
+    const chords = timeline.bars.slice(0, limit).map((bar) => bar.events
+      .filter((event) => event.event.kind === "chord" && event.event.chord)
+      .sort((left, right) => left.at - right.at)[0]?.event.chord ?? "").filter(Boolean);
+    return { chords, source: chords.length ? "score-bars" : "unavailable" };
+  }
+  const section = song.sections.find((item) => item.id === sectionId);
+  const chords = (section?.blocks ?? []).filter((block) => block.type === "chords").flatMap((block) => block.chords ?? []).map((chord) => chord.trim()).filter(Boolean).slice(0, limit);
+  return { chords, source: chords.length ? "text-progression" : "unavailable" };
+}
+
+/** Performs a user-requested, bounded local harmonic estimate; no raw audio leaves this browser. */
+export async function analyzeRecordingChordFeedback(song: LibrarySong, sectionId: string | undefined, tempoBpm: number, meter: string, blob: Blob): Promise<{ analysis: import("./songRecordingAnalysis").RecordingAnalysis; evidence: SongRecordingChordFeedback[]; score?: number; note: string } | undefined> {
+  const expected = expectedChordProgressionForSection(song, sectionId, 16);
+  if (!expected.chords.length || blob.size > 25 * 1024 * 1024) return undefined;
+  const { analyzePracticeRecording } = await import("./songRecordingAnalysis");
+  const analysis = await analyzePracticeRecording(blob, { referenceBpm: Math.max(40, Math.min(240, tempoBpm)), expectedChordProgression: expected.chords, subdivisionsPerBeat: 1, pitchScoringMode: "quality", meter, maxDurationMs: 120_000 }, 96);
+  const match = meter.match(/^(\d{1,2})\/(\d{1,2})$/);
+  const beatsPerMeasure = Math.max(1, Math.min(16, Number(match?.[1]) || 4));
+  const evidence = analysis.harmonicEvidence.slice(0, 16).map((item) => ({ measureIndex: Math.floor(item.step / beatsPerMeasure) + 1, beatIndex: item.step % beatsPerMeasure + 1, expectedChord: item.expectedChord, detectedChord: item.detectedChord, confidence: Math.max(0, Math.min(100, Math.round(item.confidence))), signatureMatch: item.signatureMatch }));
+  if (!evidence.length) return { analysis, evidence: [], note: "No sufficiently clear chord sample was available. Try a quieter room or a closer microphone; this is only a harmonic-template estimate." };
+  const sourceNote = expected.source === "text-progression" ? " Plain-text chord lists are provisionally treated as one chord per bar." : " Score bars supply the expected chord.";
+  const reliability = analysis.scoreReliability === "reliable" && analysis.chordAccuracyScore !== null;
+  return { analysis, evidence, score: reliability ? analysis.chordAccuracyScore ?? undefined : undefined, note: `Local harmonic-template estimates sampled at most 16 beats. ${reliability ? "Signal quality was adequate for a rough score." : "Signal quality or timing coverage was too limited for an aggregate score."} These estimates are not guaranteed polyphonic chord recognition; listen back to verify.${sourceNote}` };
+}
 
 /** Analyze the selected written bars; this reports musical candidates, not an automatic arrangement edit. */
 export function createMedleySeamPlan(fromSong: LibrarySong, fromEntry: SongSetlistEntry, fromSectionId: string, fromMeasure: number, toSong: LibrarySong, toEntry: SongSetlistEntry, toSectionId: string, toMeasure: number): MedleySeamPlan {

@@ -1,12 +1,15 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { estimateSetlistTimeline, type LibrarySong, type SongLibraryState, type SongRehearsalOutcome, type SongSetlist } from "../lib/songLibrary";
+import { addRehearsalEvent, estimateSetlistTimeline, toggleChecklistItem, type LibrarySong, type SongLibraryState, type SongRehearsalOutcome, type SongSetlist } from "../lib/songLibrary";
 import { buildArrangementReadiness, createMedleySeamPlan, createSetlistRunReview, previewPitchForChord, reviewRecordingByMeasure, saveMedleySeamNote, sectionMeasureCount, setlistRunResult, summarizeSetlistRunReviews, type MedleySeamPlan } from "../lib/songLibraryRehearsalTools";
 import styles from "./SongLibraryRehearsalHub.module.css";
 
-type HubProps = { state: SongLibraryState; songs: LibrarySong[]; song?: LibrarySong; canManage: boolean; builderAvailable: boolean; onChange: (state: SongLibraryState, description: string) => void };
+const SharedRehearsalClock = dynamic(() => import("./SongLibraryRehearsalClock"), { ssr: false, loading: () => <p className="muted" role="status">Preparing shared count-in…</p> });
+
+type HubProps = { state: SongLibraryState; songs: LibrarySong[]; song?: LibrarySong; canManage: boolean; builderAvailable: boolean; onChange: (state: SongLibraryState, description: string) => void; onLaunchSong: (songId: string) => void };
 
 export default function SongLibraryRehearsalHub(props: HubProps) {
   const { state, songs } = props;
@@ -22,10 +25,49 @@ export default function SongLibraryRehearsalHub(props: HubProps) {
     <div className="card-heading"><div><span className="label">Rehearsal workshop</span><h2>Plan the seam, run the set, review the arrangement</h2></div></div>
     <p className="muted">Medley previews are synthesized guides. Run timing and recording feedback stay local to this library unless you explicitly sync it.</p>
     <label className={styles.setlistSelect}>Setlist for seam planning and run review<select value={setlistId} onChange={(event) => setSetlistId(event.target.value)}><option value="">Choose a setlist</option>{availableSetlists.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+    <GuidedSessionFlow state={state} songs={songs} setlist={setlist} canManage={props.canManage} onChange={props.onChange} onLaunchSong={props.onLaunchSong} />
     <div className={styles.bandLink}><span><strong>Synchronized band playback</strong><small>Song Builder supports calibrated shared transport, count-in, section loops, playback position, and assigned part lanes.</small></span>{props.song && props.builderAvailable ? <Link className="btn" href={`/song-builder?songId=${encodeURIComponent(props.song.id)}`}>Open {props.song.title} in shared workspace</Link> : <span className="muted">{props.song ? "Save an editable copy of this bundled song before opening a shared score workspace." : "Select a song to open its arrangement."}</span>}</div>
     <MedleyWorkbench state={state} songs={songs} setlist={setlist} canManage={props.canManage} onChange={props.onChange} />
     <SetlistRunReview state={state} songs={songs} setlist={setlist} plannedSeconds={(timeline?.totalMinutes ?? 0) * 60} onChange={props.onChange} />
     {props.song ? <><ArrangementReadiness song={props.song} builderAvailable={props.builderAvailable} /><RecordingMeasureMap song={props.song} recordings={state.recordings.filter((item) => item.songId === props.song?.id && !item.archivedAt)} /></> : <p className="muted">Select a song to review its arrangement and recordings.</p>}
+  </section>;
+}
+
+function GuidedSessionFlow({ state, songs, setlist, canManage, onChange, onLaunchSong }: { state: SongLibraryState; songs: LibrarySong[]; setlist?: SongSetlist; canManage: boolean; onChange: HubProps["onChange"]; onLaunchSong: HubProps["onLaunchSong"] }) {
+  const [songIndex, setSongIndex] = useState(0);
+  const [active, setActive] = useState(false);
+  const [clockOpen, setClockOpen] = useState(false);
+  const [status, setStatus] = useState("");
+  const sessionId = useRef("");
+  useEffect(() => { setSongIndex(0); setActive(false); setClockOpen(false); sessionId.current = ""; setStatus(""); }, [setlist?.id]);
+  const entry = setlist?.entries[songIndex];
+  const song = songs.find((item) => item.id === entry?.songId);
+  const checklist = state.rehearsalChecklists[0];
+  const checked = state.checklistProgress.find((item) => item.checklistId === checklist?.id && item.setlistId === setlist?.id)?.checkedItemIds ?? [];
+  const cues = state.stageCues.filter((cue) => cue.setlistId === setlist?.id || cue.songId === song?.id).slice(0, 8);
+  const assignments = state.rehearsalAssignments.filter((item) => !item.completedAt && (item.resourceType === "setlist" && item.resourceId === setlist?.id || item.resourceType === "song" && item.resourceId === song?.id)).slice(0, 8);
+  const begin = () => { sessionId.current = crypto.randomUUID(); setSongIndex(0); setActive(true); setStatus(`Guided run started for ${setlist?.name}.`); };
+  const completeCurrent = () => {
+    if (!setlist || !entry || !song) return;
+    onChange(addRehearsalEvent(state, { kind: "rehearsed", songId: song.id, setlistId: setlist.id, summary: `Guided pass complete · ${song.title}`, note: `Entry ${songIndex + 1} of ${setlist.entries.length}${sessionId.current ? ` · session ${sessionId.current.slice(0, 8)}` : ""}` }), `Logged guided pass for ${song.title}`);
+    if (songIndex >= setlist.entries.length - 1) { setActive(false); setStatus("Final entry logged. Save the measured run review below when ready."); }
+    else { setSongIndex((index) => index + 1); setStatus(`Completed ${song.title}; next up: ${songs.find((item) => item.id === setlist.entries[songIndex + 1]?.songId)?.title ?? "next song"}.`); }
+  };
+  return <section className={`${styles.card} ${styles.guidedSession}`} aria-label="Guided setlist rehearsal">
+    <span className="label">Guided rehearsal session</span><h3>{setlist ? setlist.name : "Choose a setlist to start"}</h3>
+    {!setlist ? <p className="muted">The session view brings its run order, cues, assignments, checklist, shared count-in, and measured run review together.</p> : !setlist.entries.length ? <p className="muted">This setlist has no songs yet.</p> : <>
+      <div className={styles.guidedReadout}><strong>{song ? `${songIndex + 1} / ${setlist.entries.length} · ${song.title}` : `Entry ${songIndex + 1} / ${setlist.entries.length}`}</strong><span>{entry?.performance?.notes || entry?.changeNotes || (song ? `${entry?.capo ?? 0} capo · ${entry?.tuningId ?? "song tuning"}` : "Song is missing from this catalogue")}</span></div>
+      <div className="chip-row">{!active ? <button className="btn primary" type="button" onClick={begin}>Start guided session</button> : <><button className="btn" type="button" disabled={!song} onClick={() => song && onLaunchSong(song.id)}>Open current song in practice focus</button><button className="btn primary" type="button" disabled={!song} onClick={completeCurrent}>Mark song complete · continue</button><button className="text-button" type="button" onClick={() => { setActive(false); setStatus("Guided session paused; your place remains selected until this workshop closes."); }}>Pause session</button></>}</div>
+      {active && song && <div className="chip-row"><button className="btn" type="button" aria-expanded={clockOpen} onClick={() => setClockOpen((open) => !open)}>{clockOpen ? "Hide shared count-in" : "Set up shared count-in"}</button></div>}
+      {clockOpen && song && <SharedRehearsalClock songTitle={song.title} bpm={entry?.performance?.tempo ?? song.bpm} meter={song.variations.find((variation) => variation.id === entry?.variationId)?.timeSignature ?? song.timeSignature} />}
+      <div className={styles.guidedColumns}>
+        <section><h4>Upcoming cues</h4>{cues.length ? cues.map((cue) => <p key={cue.id}><strong>{cue.kind.replace("-", " ")}</strong> · {cue.text}{cue.atSeconds !== undefined ? ` · ${Math.round(cue.atSeconds)}s` : ""}</p>) : <p className="muted">No stage cues for this setlist/song.</p>}</section>
+        <section><h4>Assigned roles</h4>{assignments.length ? assignments.map((assignment) => <p key={assignment.id}>{state.rehearsalRoles.find((role) => role.id === assignment.roleId)?.name ?? "Role"}{assignment.dueAt ? ` · due ${new Date(assignment.dueAt).toLocaleDateString()}` : ""}</p>) : <p className="muted">No open role assignments for this entry.</p>}</section>
+      </div>
+      <div className={styles.guidedChecklist}><strong>{checklist?.name ?? "Rehearsal checklist"}</strong>{checklist ? checklist.items.map((item) => <label key={item.id}><input type="checkbox" checked={checked.includes(item.id)} disabled={!canManage} onChange={() => onChange(toggleChecklistItem(state, checklist.id, item.id, { setlistId: setlist.id }), `Updated ${item.label}`)} />{item.label}</label>) : <p className="muted">Create a reusable checklist in Setlists to include it in the guided session.</p>}</div>
+      <ol className={styles.guidedOrder} aria-label="Guided setlist order">{setlist.entries.slice(0, 100).map((item, index) => <li key={`${item.songId}-${index}`} aria-current={index === songIndex ? "step" : undefined}><button className="text-button" type="button" onClick={() => setSongIndex(index)}>{index + 1}. {songs.find((candidate) => candidate.id === item.songId)?.title ?? "Missing song"}</button></li>)}</ol>
+    </>}
+    <p className="muted" role="status" aria-live="polite">{status}</p>
   </section>;
 }
 

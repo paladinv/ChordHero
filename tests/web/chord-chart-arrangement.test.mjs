@@ -43,6 +43,19 @@ test("normalizes meters and derives beats per bar", () => {
   assert.equal(beatsPerBar("3/4"), 3);
 });
 
+test("song roadmap follows D.S. and To Coda markers once while preserving bounded repeats", () => {
+  const events = expandArrangementSequence({ songId: "form", songTitle: "Form", key: "C", sections: [
+    { id: "a", title: "A", roadmap: "segno", chords: ["C"] },
+    { id: "b", title: "B", chords: ["F"] },
+    { id: "bridge", title: "Bridge", roadmap: "to-coda", chords: ["G"] },
+    { id: "ds", title: "D.S.", roadmap: "dal-segno", chords: ["Am"] },
+    { id: "fine", title: "Fine", roadmap: "fine", chords: ["Dm"] },
+    { id: "coda", title: "Coda", roadmap: "coda", chords: ["G7"] },
+  ] });
+  assert.deepEqual(events.map((event) => event.sectionId), ["a", "b", "bridge", "ds", "a", "b", "bridge", "coda"]);
+  assert.equal(normalizeArrangement({ sections: [{ title: "Verse", key: "D", roadmap: "dal-segno", chords: ["D"] }] }).sections[0].key, "D");
+});
+
 test("normalizes legacy chord arrays and bounds section playback settings", () => {
   const arrangement = normalizeArrangement({
     songId: "  song-1 ",

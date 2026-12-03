@@ -3,6 +3,7 @@ import { barBeatSeconds, buildSongTimeline, measureClickCount, meterParts, resol
 import { createSongBuilderAudio } from "./songBuilderAudio";
 import { loadSongBuilderSoundFont } from "./songBuilderSoundfont";
 import { loadRecording } from "./songRecording";
+import { pitchShiftAudioBuffer, pitchShiftFactor } from "./songBuilderPitch";
 export function encodeWav(buffer: AudioBuffer) {
   const channels = buffer.numberOfChannels;
   const frames = buffer.length;
@@ -78,18 +79,21 @@ export async function renderSongMixBufferWithBackingTracks(song: LibrarySong, ba
     for (const track of selected) {
       const blob = await loadRecording(`backing-track:${track.id}`);
       if (!blob) throw new Error(`${track.name} is not available on this device. Relink it before exporting the full mix.`);
-      const media = await decoder.decodeAudioData(await blob.arrayBuffer());
+      if ((track.pitchShiftSemitones ?? 0) !== 0 && blob.size > 30_000_000) throw new Error(`${track.name}: pitch shifting is limited to reference files under 30 MB.`);
+      const decoded = await decoder.decodeAudioData(await blob.arrayBuffer());
+      const pitchFactor = pitchShiftFactor(track.pitchShiftSemitones ?? 0);
+      const media = pitchFactor === 1 ? decoded : await pitchShiftAudioBuffer(decoded, track.pitchShiftSemitones ?? 0);
       const anchorIndex = timeline.bars.findIndex((bar) => (!track.sectionId || bar.sectionId === track.sectionId) && (!track.measure || bar.measureIndex + 1 === track.measure));
       if (anchorIndex < 0) continue;
       const anchor = timeline.bars[anchorIndex];
       const anchorAt = anchor.startsAt + barBeatSeconds(anchor, Math.max(0, Math.min(anchor.measureBeats, (track.beat ?? 1) - 1)));
-      const trimStart = Math.max(0, Math.min(media.duration, track.trimStartSeconds ?? 0));
-      const trimEnd = Math.max(trimStart, Math.min(media.duration, track.trimEndSeconds ?? media.duration));
-      const offset = track.offsetMs / 1000;
+      const trimStart = Math.max(0, Math.min(media.duration, (track.trimStartSeconds ?? 0) / pitchFactor));
+      const trimEnd = Math.max(trimStart, Math.min(media.duration, (track.trimEndSeconds ?? decoded.duration) / pitchFactor));
+      const offset = track.offsetMs / 1000 / pitchFactor;
       const referenceBpm = (measure: number) => [...(track.tempoMap ?? [])].filter((point) => point.measure <= measure).sort((left, right) => left.measure - right.measure).at(-1)?.bpm ?? track.alignmentBpm ?? song.composition!.bpm;
       const rateAt = (barIndex: number) => {
         const bar = timeline.bars[barIndex];
-        return Math.max(0.5, Math.min(2, bar.bpm / referenceBpm(bar.measureIndex + 1)));
+        return Math.max(0.5, Math.min(2, bar.bpm / referenceBpm(bar.measureIndex + 1))) / pitchFactor;
       };
       const startAt = anchorAt + (offset < 0 ? -offset / rateAt(anchorIndex) : 0);
       const mediaStart = trimStart + Math.max(0, offset);
@@ -148,9 +152,12 @@ export async function renderClickTrackWav(song: LibrarySong) {
   for (const bar of timeline.bars) {
     const { denominator } = meterParts(bar.meter);
     const pulse = 4 / denominator;
+    const groupStarts = new Set<number>();
+    let groupOffset = 0;
+    for (const group of bar.beatGrouping) { groupStarts.add(groupOffset); groupOffset += group; }
     for (let index = 0; index < measureClickCount(bar.meter); index += 1) {
       const at = bar.startsAt + barBeatSeconds(bar, index * pulse);
-      if (at < bar.startsAt + bar.duration) player.click(at, index === 0);
+      if (at < bar.startsAt + bar.duration) player.click(at, groupStarts.has(index));
     }
   }
   return encodeWav(await context.startRendering());

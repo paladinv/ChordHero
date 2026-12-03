@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { LibrarySong, SongArrangementPart, SongArrangementPartKind, SongInstrument } from "../lib/songLibrary";
+import { SONG_INSTRUMENTS, type LibrarySong, type SongArrangementPart, type SongArrangementPartKind, type SongInstrument } from "../lib/songLibrary";
 
-const instruments: SongInstrument[] = ["guitar", "ukulele", "bass", "piano", "vocals", "percussion"];
+const instruments: SongInstrument[] = SONG_INSTRUMENTS;
+const instrumentLabel = (instrument: SongInstrument) => instrument === "alto-sax" ? "Alto sax" : instrument[0].toUpperCase() + instrument.slice(1);
 const kinds: SongArrangementPartKind[] = ["lead-vocal", "harmony-vocal", "rhythm", "lead", "bass", "other"];
 
 export default function SongLibraryPartLanes({ song, defaultInstrument, editable, onSave }: { song: LibrarySong; defaultInstrument: SongInstrument; editable: boolean; onSave: (lanes: SongArrangementPart[]) => void }) {
@@ -23,7 +24,7 @@ export default function SongLibraryPartLanes({ song, defaultInstrument, editable
     {draft.map((part) => <fieldset className="song-part-lane" key={part.id}>
       <legend>{part.name} · {part.instrument}</legend>
       <div className="two-inputs"><label>Lane name<input maxLength={80} value={part.name} disabled={!editable} onChange={(event) => change(part.id, { name: event.target.value })} /></label><label>Part type<select value={part.kind} disabled={!editable} onChange={(event) => change(part.id, { kind: event.target.value as SongArrangementPartKind })}>{kinds.map((kind) => <option value={kind} key={kind}>{kind.replace(/-/g, " ")}</option>)}</select></label></div>
-      <div className="two-inputs"><label>Instrument<select value={part.instrument} disabled={!editable} onChange={(event) => change(part.id, { instrument: event.target.value as SongInstrument })}>{instruments.map((instrument) => <option value={instrument} key={instrument}>{instrument}</option>)}</select></label><label>Performer<input maxLength={80} value={part.performer ?? ""} disabled={!editable} placeholder="Name or band role" onChange={(event) => change(part.id, { performer: event.target.value })} /></label></div>
+      <div className="two-inputs"><label>Instrument<select value={part.instrument} disabled={!editable} onChange={(event) => change(part.id, { instrument: event.target.value as SongInstrument })}>{instruments.map((instrument) => <option value={instrument} key={instrument}>{instrumentLabel(instrument)}</option>)}</select></label><label>Performer<input maxLength={80} value={part.performer ?? ""} disabled={!editable} placeholder="Name or band role" onChange={(event) => change(part.id, { performer: event.target.value })} /></label></div>
       {song.sections.map((section) => <label className="song-part-section" key={section.id}>{section.title}<textarea rows={2} maxLength={1200} disabled={!editable} value={part.sections.find((entry) => entry.sectionId === section.id)?.content ?? ""} placeholder="Lyrics, chords, tab, cue, or arrangement note for this part" onChange={(event) => changeSection(part.id, section.id, event.target.value)} /></label>)}
       <label>Part notes<textarea rows={2} maxLength={600} value={part.notes ?? ""} disabled={!editable} onChange={(event) => change(part.id, { notes: event.target.value })} /></label>
       {editable && <button className="text-button" type="button" onClick={() => { setDraft((items) => items.filter((item) => item.id !== part.id)); setDirty(true); }}>Remove part lane</button>}

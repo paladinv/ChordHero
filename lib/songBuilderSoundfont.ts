@@ -4,6 +4,12 @@ export type SoundFontSample = { start: number; end: number; loopStart: number; l
 export type SoundFontZone = { program: number; keyLow: number; keyHigh: number; velocityLow: number; velocityHigh: number; sampleIndex: number; rootKey?: number; coarseTune: number; fineTune: number; sampleModes: number };
 export type ParsedSoundFont = { samples: SoundFontSample[]; zones: SoundFontZone[]; pcm: Int16Array };
 export function defaultSongBuilderSoundFontProgram(instrument: SongInstrument) {
+  if (instrument === "violin") return 40;
+  if (instrument === "cello") return 42;
+  if (instrument === "flute") return 73;
+  if (instrument === "clarinet") return 71;
+  if (instrument === "trumpet") return 56;
+  if (instrument === "alto-sax") return 65;
   return instrument === "bass" ? 33 : instrument === "piano" ? 0 : instrument === "vocals" ? 54 : instrument === "percussion" ? 0 : 24;
 }
 

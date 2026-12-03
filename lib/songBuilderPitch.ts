@@ -280,3 +280,44 @@ export function analyzeSongAudio(frames: AudioAnalysisFrame[], bpm: number): Aud
   const meterConfidence = Math.max(0, Math.min(1, (meterScores[0].score - meterScores[1].score) / Math.max(1e-6, meterScores[0].score) * 2.5));
   return { key: keyScores[0].key, keyConfidence, meter, meterConfidence, downbeatSeconds, chords: chords.map((item) => ({ ...item, startSeconds: Math.max(0, item.startSeconds - downbeatSeconds) })) };
 }
+
+/** Resample a decoded reference clip to a new pitch. Playback compensates the
+ * shorter/longer buffer duration, so pitch changes do not move the score sync. */
+export async function pitchShiftAudioBuffer(buffer: AudioBuffer, semitones: number): Promise<AudioBuffer> {
+  const shift = Math.max(-12, Math.min(12, Math.round(semitones)));
+  if (!shift) return buffer;
+  const factor = 2 ** (shift / 12);
+  const channels = Math.max(1, Math.min(2, buffer.numberOfChannels));
+  const frames = Math.ceil(buffer.length / factor);
+  if (buffer.duration > 600) throw new Error("Pitch shifting is limited to ten-minute clips.");
+  if (frames * channels * Float32Array.BYTES_PER_ELEMENT > 120_000_000) throw new Error("Pitch-shifted audio would exceed the 120 MB processing limit. Use a shorter reference clip.");
+  const offline = new OfflineAudioContext(channels, Math.max(1, frames), buffer.sampleRate);
+  const source = offline.createBufferSource();
+  source.buffer = buffer;
+  source.playbackRate.value = factor;
+  source.connect(offline.destination);
+  source.start(0);
+  return offline.startRendering();
+}
+
+export function pitchShiftFactor(semitones: number) {
+  return 2 ** (Math.max(-12, Math.min(12, Math.round(semitones))) / 12);
+}
+
+export function audioBufferToWavBlob(buffer: AudioBuffer) {
+  const channels = Math.max(1, Math.min(2, buffer.numberOfChannels));
+  const bytes = new ArrayBuffer(44 + buffer.length * channels * 2);
+  const view = new DataView(bytes);
+  const writeText = (offset: number, value: string) => [...value].forEach((character, index) => view.setUint8(offset + index, character.charCodeAt(0)));
+  const dataBytes = buffer.length * channels * 2;
+  writeText(0, "RIFF"); view.setUint32(4, dataBytes + 36, true); writeText(8, "WAVE"); writeText(12, "fmt ");
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, channels, true);
+  view.setUint32(24, buffer.sampleRate, true); view.setUint32(28, buffer.sampleRate * channels * 2, true);
+  view.setUint16(32, channels * 2, true); view.setUint16(34, 16, true); writeText(36, "data"); view.setUint32(40, dataBytes, true);
+  const data = Array.from({ length: channels }, (_, index) => buffer.getChannelData(index));
+  for (let frame = 0; frame < buffer.length; frame += 1) for (let channel = 0; channel < channels; channel += 1) {
+    const sample = Math.max(-1, Math.min(1, data[channel][frame]));
+    view.setInt16(44 + (frame * channels + channel) * 2, Math.round(sample * (sample < 0 ? 32768 : 32767)), true);
+  }
+  return new Blob([bytes], { type: "audio/wav" });
+}

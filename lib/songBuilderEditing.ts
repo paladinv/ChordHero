@@ -284,7 +284,7 @@ export function alignSectionLyrics(composition: SongComposition, sectionId: stri
 export type CompositionIssue = { sectionId: string; trackId: string; measureIndex: number; message: string };
 export function checkComposition(composition: SongComposition): CompositionIssue[] {
   const issues: CompositionIssue[] = [];
-  const ranges: Record<SongCompositionTrack["instrument"], [number, number]> = { guitar: [40, 88], ukulele: [60, 88], bass: [28, 67], piano: [21, 108], vocals: [36, 84], percussion: [35, 81] };
+  const ranges: Record<SongCompositionTrack["instrument"], [number, number]> = { guitar: [40, 88], ukulele: [60, 88], bass: [28, 67], piano: [21, 108], vocals: [36, 84], percussion: [35, 81], violin: [55, 103], cello: [36, 81], flute: [60, 98], clarinet: [50, 94], trumpet: [54, 86], "alto-sax": [49, 81] };
   const firstSection = composition.sections[0];
   const segnoCount = composition.sections.filter((section) => section.navigationMark === "segno").length;
   const codaCount = composition.sections.filter((section) => section.navigationMark === "coda").length;

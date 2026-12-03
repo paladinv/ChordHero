@@ -25,16 +25,25 @@ export type ChordOccurrence = {
   beat?: number;
   /** Optional occurrence-level tempo override used for bar-by-bar tempo maps. */
   tempoBpm?: number;
+  /** Short player-authored picking pattern, e.g. 6 3 2 1. */
+  pickingPattern?: string[];
+  /** Optional player-entered melody pitch for a local chord-tone check. */
+  melodyNote?: string;
   /** Additional fermata duration in quarter-note beats. */
   fermataQuarterBeats?: number;
   lyricLanes?: { lead?: string; harmony?: string; backing?: string };
 };
 
 export type TempoUnit = "quarter" | "eighth" | "dotted-quarter";
+export type RoadmapDirective = "none" | "segno" | "dal-segno" | "to-coda" | "coda" | "fine";
 
 export type ArrangementSection = {
   id?: string;
   title: string;
+  /** Optional local key override for section-level modulation context. */
+  key?: string;
+  /** One bounded navigation marker used by the song-form roadmap. */
+  roadmap?: RoadmapDirective;
   meter: string;
   bpm: number;
   repeats: number;
@@ -92,6 +101,7 @@ export function moveArrangementSection<T>(sections: readonly T[], fromIndex: num
 export type ExpandedOccurrence = ChordOccurrence & {
   sectionId: string;
   sectionTitle: string;
+  key?: string;
   repeat: number;
   occurrenceIndex: number;
   startBeat: number;
@@ -160,6 +170,12 @@ const normalizeOccurrence = (value: unknown, index: number, defaultBeats: number
     const lyricSyllables = candidate.lyricSyllables.filter((item): item is string => typeof item === "string").map((item) => item.trim().replace(/\s+/g, " ").slice(0, 48)).filter(Boolean).slice(0, 32);
     if (lyricSyllables.length) result.lyricSyllables = lyricSyllables;
   }
+  if (Array.isArray(candidate.pickingPattern)) {
+    const pickingPattern = candidate.pickingPattern.filter((item): item is string => typeof item === "string").map((item) => item.trim().slice(0, 8)).filter(Boolean).slice(0, 16);
+    if (pickingPattern.length) result.pickingPattern = pickingPattern;
+  }
+  const melodyNote = text(candidate.melodyNote, "", 4);
+  if (/^[A-G](?:#|b)?$/.test(melodyNote)) result.melodyNote = melodyNote;
   const boundedNumber = (value: unknown, minimum: number, maximum: number) => Number.isFinite(Number(value)) ? Math.max(minimum, Math.min(maximum, Number(value))) : null;
   for (const [key, minimum, maximum] of [["line", 1, 2000], ["column", 1, 2000], ["occurrence", 1, 10000], ["bar", 1, 10000], ["beat", 1, 64]] as const) {
     const number = boundedNumber(candidate[key], minimum, maximum);
@@ -190,7 +206,10 @@ const normalizeSection = (value: unknown, index: number, defaultBpm = 80): Arran
   }) : undefined;
   const tempoUnit: TempoUnit = candidate.tempoUnit === "eighth" || candidate.tempoUnit === "dotted-quarter" ? candidate.tempoUnit : "quarter";
   return {
-    id: text(candidate.id, `section-${index + 1}`, 80), title, meter,
+    id: text(candidate.id, `section-${index + 1}`, 80), title,
+    key: text(candidate.key, "", 12) || undefined,
+    roadmap: ["segno", "dal-segno", "to-coda", "coda", "fine"].includes(String(candidate.roadmap)) ? candidate.roadmap as RoadmapDirective : "none",
+    meter,
     bpm: Math.max(30, Math.min(300, Math.round(finite(candidate.bpm, defaultBpm)))),
     repeats: Math.max(1, Math.min(MAX_REPEATS, Math.round(finite(candidate.repeats, 1)))), occurrences,
     firstEnding: ending("firstEnding"), secondEnding: ending("secondEnding"), cue: text(candidate.cue), lyrics: text(candidate.lyrics, "", 4_000) || undefined, chordProSource: text(candidate.chordProSource, "", 1_000) || undefined, chordPositions,
@@ -263,10 +282,19 @@ export const expandArrangementSequence = (value: unknown): (ExpandedOccurrence[]
   let beat = 0;
   let output: ExpandedOccurrence[] = [];
   let truncated = false;
-  arrangement.sections.forEach((section) => {
+  const sections = arrangement.sections;
+  const segnoIndex = sections.findIndex((section) => section.roadmap === "segno");
+  const codaIndex = sections.findIndex((section) => section.roadmap === "coda");
+  let sectionIndex = 0;
+  let visitedDalSegno = false;
+  let jumpedToCoda = false;
+  let sectionVisits = 0;
+  while (sectionIndex < sections.length && output.length < MAX_EXPANDED_OCCURRENCES && sectionVisits < MAX_SECTIONS * 3) {
+    const section = sections[sectionIndex];
+    sectionVisits += 1;
     const sectionId = section.id ?? section.title;
     for (let repeat = 1; repeat <= section.repeats; repeat += 1) {
-      if (output.length >= MAX_EXPANDED_OCCURRENCES) { truncated = true; return; }
+      if (output.length >= MAX_EXPANDED_OCCURRENCES) { truncated = true; break; }
       let sectionBeat = 0;
       const ending = repeat === 1 ? section.firstEnding : repeat === section.repeats && section.repeats > 1 ? section.secondEnding : undefined;
       const source = [...section.occurrences.filter((occurrence) => !occurrence.ending || occurrence.ending === "none" || (occurrence.ending === "first" && repeat === 1) || (occurrence.ending === "second" && repeat === section.repeats)), ...((ending ?? []).map((occurrence) => ({ ...occurrence, ending: repeat === 1 ? "first" as const : "second" as const })))];
@@ -279,12 +307,25 @@ export const expandArrangementSequence = (value: unknown): (ExpandedOccurrence[]
         const bpm = occurrence.tempoBpm ?? section.bpm;
         const pulseQuarterBeats = tempoPulseQuarterBeats(section.tempoUnit);
         const durationMs = durationQuarterBeats * 60000 / (bpm * pulseQuarterBeats);
-        output.push({ ...occurrence, sectionId, sectionTitle: section.title, repeat, occurrenceIndex, startBeat, endBeat: startBeat + occurrence.beats, startMs: 0, endMs: durationMs, durationQuarterBeats, meter: section.meter, bpm, tempoUnit: section.tempoUnit ?? "quarter", bar: Math.floor(sectionBeat / beatsPerBar(section.meter)) + 1, pickupBeats: repeat === 1 && occurrenceIndex === 0 ? section.pickupBeats ?? 0 : 0, ...(repeat === 1 && occurrenceIndex === 0 ? { manualPageBreakBefore: section.manualPageBreakBefore } : {}) });
+        output.push({ ...occurrence, sectionId, sectionTitle: section.title, key: section.key, repeat, occurrenceIndex, startBeat, endBeat: startBeat + occurrence.beats, startMs: 0, endMs: durationMs, durationQuarterBeats, meter: section.meter, bpm, tempoUnit: section.tempoUnit ?? "quarter", bar: Math.floor(sectionBeat / beatsPerBar(section.meter)) + 1, pickupBeats: repeat === 1 && occurrenceIndex === 0 ? section.pickupBeats ?? 0 : 0, ...(repeat === 1 && occurrenceIndex === 0 ? { manualPageBreakBefore: section.manualPageBreakBefore } : {}) });
         beat += occurrence.beats;
         sectionBeat += occurrence.beats;
       });
     }
-  });
+    if (section.roadmap === "dal-segno" && !visitedDalSegno) {
+      visitedDalSegno = true;
+      sectionIndex = segnoIndex >= 0 ? segnoIndex : 0;
+      continue;
+    }
+    if (section.roadmap === "to-coda" && visitedDalSegno && !jumpedToCoda && codaIndex >= 0) {
+      jumpedToCoda = true;
+      sectionIndex = codaIndex;
+      continue;
+    }
+    if (section.roadmap === "fine" && visitedDalSegno) break;
+    sectionIndex += 1;
+  }
+  if (sectionIndex < sections.length && sectionVisits >= MAX_SECTIONS * 3) truncated = true;
   // Timings above are section-local; recompute a continuous timeline when BPM
   // changes between sections while preserving exact beat boundaries.
   let elapsedMs = 0;

@@ -9,10 +9,26 @@ import { mergeHistoryAdditions } from "../../lib/chordChartHistoryMerge.ts";
 import { compareTakeToChart } from "../../lib/chordChartTakeReview.ts";
 import { estimateMonophonicPitch, nearestMidiForPitchClass, notePitchClass } from "../../lib/chordChartTuner.ts";
 import { optimizeVoicingSequence } from "../../lib/chordChartVoiceLeading.ts";
+import { checkMelodyNoteFit, keyRootShift, normalizePickingPattern, parseChartVoiceCommand, selectOccurrencePhrase } from "../../lib/chordChartWorkflowPlus.ts";
 
 function containsSequence(bytes, sequence) {
   return bytes.some((_, index) => sequence.every((byte, offset) => bytes[index + offset] === byte));
 }
+
+test("local section-key, melody-fit, picking-cue, phrase-loop, and voice-command helpers are bounded", () => {
+  assert.equal(keyRootShift("G", "Bb"), 3);
+  assert.equal(keyRootShift("not a key", "D"), null);
+  assert.deepEqual(checkMelodyNoteFit("C", "G"), { status: "chord-tone", interval: 7, note: "G" });
+  assert.equal(checkMelodyNoteFit("C", "F").status, "non-chord-tone");
+  assert.equal(checkMelodyNoteFit("C13", "E").status, "unknown", "unsupported formulas are not guessed");
+  assert.deepEqual(normalizePickingPattern("6 3 2 1 x 5 invalid"), ["6", "3", "2", "1", "rest", "5"]);
+  assert.deepEqual(normalizePickingPattern(Array(20).fill("1")).length, 16);
+  assert.deepEqual(selectOccurrencePhrase(["a", "b", "c", "d"], 2, 99), ["c", "d"]);
+  assert.deepEqual(selectOccurrencePhrase(["a", "b", "c"], -5, 1), ["a", "b"]);
+  assert.equal(parseChartVoiceCommand("Next chord!"), "next");
+  assert.equal(parseChartVoiceCommand("repeat section"), "repeat-section");
+  assert.equal(parseChartVoiceCommand("sing louder"), null);
+});
 
 test("MIDI export makes bounded type-1 files with chord tones, meter, and tempo map", () => {
   assert.deepEqual(chordSymbolMidiNotes("C"), [48, 52, 55]);

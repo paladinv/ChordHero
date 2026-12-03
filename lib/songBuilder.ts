@@ -14,6 +14,12 @@ export const SONG_BUILDER_TUNINGS: Record<SongInstrument, { label: string; midi:
   piano: [{ label: "MIDI range · C2–C6", midi: [36, 48, 60, 72, 84] }],
   vocals: [{ label: "MIDI range · C3–C6", midi: [48, 60, 72, 84] }],
   percussion: [{ label: "General MIDI drum map", midi: [36, 38, 42, 45, 46, 49, 51] }],
+  violin: [{ label: "Concert pitch · G3–E7", midi: [55] }],
+  cello: [{ label: "Concert pitch · C2–A5", midi: [36] }],
+  flute: [{ label: "Concert pitch · C4–D7", midi: [60] }],
+  clarinet: [{ label: "Concert pitch · D3–Bb6", midi: [50] }],
+  trumpet: [{ label: "Concert pitch · F#3–D6", midi: [54] }],
+  "alto-sax": [{ label: "Concert pitch · Db3–A5", midi: [49] }],
 };
 
 const DEFAULT_TUNING: Record<SongInstrument, number[]> = {
@@ -23,7 +29,68 @@ const DEFAULT_TUNING: Record<SongInstrument, number[]> = {
   piano: SONG_BUILDER_TUNINGS.piano[0].midi,
   vocals: SONG_BUILDER_TUNINGS.vocals[0].midi,
   percussion: SONG_BUILDER_TUNINGS.percussion[0].midi,
+  violin: SONG_BUILDER_TUNINGS.violin[0].midi,
+  cello: SONG_BUILDER_TUNINGS.cello[0].midi,
+  flute: SONG_BUILDER_TUNINGS.flute[0].midi,
+  clarinet: SONG_BUILDER_TUNINGS.clarinet[0].midi,
+  trumpet: SONG_BUILDER_TUNINGS.trumpet[0].midi,
+  "alto-sax": SONG_BUILDER_TUNINGS["alto-sax"][0].midi,
 };
+
+/** Semitones from concert pitch to the printed note for common transposing instruments. */
+export function writtenPitchSemitones(instrument: SongInstrument) {
+  return instrument === "clarinet" || instrument === "trumpet" ? 2 : instrument === "alto-sax" ? 9 : 0;
+}
+
+/** Written pitch includes guitar and bass octave conventions plus wind transposition. */
+export function writtenPitchOffset(instrument: SongInstrument) {
+  return writtenPitchSemitones(instrument) + (instrument === "guitar" || instrument === "bass" ? 12 : 0);
+}
+
+function transposeKeyBySemitones(key: string, semitones: number) {
+  if (!semitones) return key;
+  const match = key.match(/^([A-G](?:#|b)?)(m?)$/);
+  if (!match) return key;
+  const root = PITCH_CLASS[match[1]];
+  if (root === undefined) return key;
+  const major = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+  const minor = ["Am", "Bbm", "Bm", "Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m"];
+  const pitch = (root + semitones + 12) % 12;
+  return match[2] ? minor[pitch] : major[pitch];
+}
+
+export function transposeKeyForWrittenPart(key: string, instrument: SongInstrument) {
+  return transposeKeyBySemitones(key, writtenPitchSemitones(instrument));
+}
+
+export function transposeKeyFromWrittenPart(key: string, instrument: SongInstrument) {
+  return transposeKeyBySemitones(key, -writtenPitchSemitones(instrument));
+}
+
+/** Default beat groupings are expressed in denominator-note units. */
+export function defaultBeatGrouping(meter: string, measureBeats?: number): number[] {
+  const { numerator, denominator } = meterParts(meter);
+  if (measureBeats !== undefined) {
+    const units = Math.max(1, Math.round(measureBeats * denominator / 4));
+    if (Math.abs(units * 4 / denominator - measureBeats) > 0.001) return [units];
+    if (units !== numerator) return [units];
+  }
+  if (denominator === 8 && numerator === 6) return [3, 3];
+  if (denominator === 8 && numerator === 9) return [3, 3, 3];
+  if (denominator === 8 && numerator === 12) return [3, 3, 3, 3];
+  if (numerator === 5) return [3, 2];
+  if (numerator === 7) return [2, 2, 3];
+  return [numerator];
+}
+
+export function parseBeatGrouping(value: string, meter: string, measureBeats?: number): number[] | null | undefined {
+  if (!value.trim()) return undefined;
+  const groups = value.trim().split(/[+\s]+/).map(Number);
+  if (groups.length > 8 || groups.some((group) => !Number.isInteger(group) || group < 1 || group > 16)) return null;
+  const { numerator, denominator } = meterParts(meter);
+  const units = measureBeats === undefined ? numerator : measureBeats * denominator / 4;
+  return Math.abs(groups.reduce((sum, group) => sum + group, 0) - units) < 0.001 ? groups : null;
+}
 
 export const SONG_BUILDER_KEYS = ["C", "G", "D", "A", "E", "B", "F#", "C#", "F", "Bb", "Eb", "Ab", "Am", "Em", "Bm", "F#m", "C#m", "G#m", "Dm", "Gm", "Cm", "Fm", "Bbm", "Ebm"];
 export const SONG_BUILDER_METERS = ["2/4", "3/4", "4/4", "5/4", "6/8", "7/8", "12/8"];
@@ -90,7 +157,7 @@ export function createSongComposition(key = "C", bpm = 90, timeSignature = "4/4"
 
 export function addCompositionTrack(composition: SongComposition, instrument: SongInstrument): SongComposition {
   const tuning = SONG_BUILDER_TUNINGS[instrument][0];
-  const baseName = instrument === "ukulele" ? "Ukulele" : instrument === "vocals" ? "Vocals" : instrument === "percussion" ? "Percussion" : instrument[0].toUpperCase() + instrument.slice(1);
+  const baseName = ({ "alto-sax": "Alto sax", ukulele: "Ukulele", vocals: "Vocals", percussion: "Percussion" } as Partial<Record<SongInstrument, string>>)[instrument] ?? instrument[0].toUpperCase() + instrument.slice(1);
   let name = baseName; let number = 1; while (composition.tracks.some((track) => track.name === name)) name = `${baseName} ${++number}`;
   const track: SongCompositionTrack = { id: uid("track"), name, instrument, tuning: [...tuning.midi], tuningLabel: tuning.label, capo: 0 };
   return { ...composition, tracks: [...composition.tracks, track], sections: composition.sections.map((section) => {
@@ -227,6 +294,7 @@ export type TimelineBar = {
   measurePass?: number;
   measureIndex: number;
   meter: string;
+  beatGrouping: number[];
   key: string;
   bpm: number;
   measureBeats: number;
@@ -396,7 +464,7 @@ export function buildSongTimeline(song: LibrarySong, sectionId?: string, tempoSc
       for (const measureVisit of measureOrder) {
         if (bars.length >= barLimit) break;
         const measureIndex = measureVisit.measureIndex;
-        const timing = Object.values(section.measuresByTrack).find((measures) => measures[measureIndex]?.beats || measures[measureIndex]?.tempoChanges?.length || measures[measureIndex]?.tempoRamps?.length || measures[measureIndex]?.endingPasses?.length)?.[measureIndex];
+        const timing = Object.values(section.measuresByTrack).find((measures) => measures[measureIndex]?.beats || measures[measureIndex]?.beatGrouping?.length || measures[measureIndex]?.tempoChanges?.length || measures[measureIndex]?.tempoRamps?.length || measures[measureIndex]?.endingPasses?.length)?.[measureIndex];
         const measureBeats = timing?.beats ?? beats;
         const tempoChanges = timing?.tempoChanges?.map((mark) => ({ beat: mark.beat, bpm: mark.bpm * tempoScale })).filter((mark) => mark.beat < measureBeats).sort((a,b)=>a.beat-b.beat);
         const tempoRamps = timing?.tempoRamps?.map((ramp) => ({ ...ramp, startBpm: ramp.startBpm * tempoScale, endBpm: ramp.endBpm * tempoScale })).filter((ramp) => ramp.startBeat < measureBeats && ramp.endBeat > 0).sort((a, b) => a.startBeat - b.startBeat);
@@ -404,7 +472,8 @@ export function buildSongTimeline(song: LibrarySong, sectionId?: string, tempoSc
         const startingBpm=tempoChanges?.find(mark=>mark.beat===0)?.bpm??startRamp?.startBpm??runningBpm;
         const duration = barBeatSeconds({ bpm: startingBpm, tempoChanges, tempoRamps }, measureBeats);
         const index = bars.length;
-        const bar: TimelineBar = { index, sectionId: section.id, sectionTitle: section.title, sectionKind: section.kind, repeat, measurePass: measureVisit.pass, measureIndex, meter, key: section.key ?? composition.key, bpm: startingBpm, tempoChanges, tempoRamps, measureBeats, startsAt: cursor, duration, events: [] };
+        const beatGrouping = timing?.beatGrouping?.length ? timing.beatGrouping : defaultBeatGrouping(meter, measureBeats);
+        const bar: TimelineBar = { index, sectionId: section.id, sectionTitle: section.title, sectionKind: section.kind, repeat, measurePass: measureVisit.pass, measureIndex, meter, beatGrouping, key: section.key ?? composition.key, bpm: startingBpm, tempoChanges, tempoRamps, measureBeats, startsAt: cursor, duration, events: [] };
         for (const track of composition.tracks) {
           const measure = section.measuresByTrack[track.id]?.[measureIndex];
           for (const event of measure?.events ?? []) {

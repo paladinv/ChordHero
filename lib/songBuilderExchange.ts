@@ -1,6 +1,7 @@
 import type { LibrarySong, SongComposition, SongCompositionEvent, SongCompositionTrack, SongInstrument } from "./songLibrary";
-import { barBeatSeconds, barSecondsBeat, buildSongTimeline, createSongComposition, eventMidiPitches, measureQuarterBeats, meterParts } from "./songBuilder";
+import { barBeatSeconds, barSecondsBeat, buildSongTimeline, createSongComposition, eventMidiPitches, measureQuarterBeats, meterParts, transposeKeyForWrittenPart, transposeKeyFromWrittenPart, writtenPitchOffset, writtenPitchSemitones, SONG_BUILDER_TUNINGS } from "./songBuilder";
 import { songTrackMidiChannel } from "./songBuilderMidi";
+import { defaultSongBuilderSoundFontProgram } from "./songBuilderSoundfont";
 
 const uid = () => crypto.randomUUID();
 const supportedMeter = (value: string) => /^(?:[1-9]|1[0-6])\/(?:2|4|8|16)$/.test(value);
@@ -90,7 +91,7 @@ export function exportMidi(song: LibrarySong): Blob {
   });
   const tracks = song.composition.tracks.map((track) => {
     const channel = songTrackMidiChannel(track, song.composition!.tracks);
-    const program = track.soundfontProgram ?? (track.instrument === "bass" ? 33 : track.instrument === "ukulele" ? 24 : track.instrument === "piano" ? 0 : track.instrument === "vocals" ? 54 : 27);
+    const program = track.soundfontProgram ?? defaultSongBuilderSoundFontProgram(track.instrument);
     const events: Array<{ tick: number; bytes: number[]; priority?: number }> = [{ tick: 0, bytes: meta(3, [...new TextEncoder().encode(track.name)]), priority: -3 }, ...(track.instrument === "percussion" ? [] : [{ tick: 0, bytes: [192 | channel, program], priority: -2 }, { tick: 0, bytes: [176 | channel, 101, 0], priority: -2 }, { tick: 0, bytes: [176 | channel, 100, 0], priority: -2 }, { tick: 0, bytes: [176 | channel, 6, 12], priority: -2 }, { tick: 0, bytes: [176 | channel, 38, 0], priority: -2 }, { tick: 0, bytes: [176 | channel, 101, 127], priority: -2 }, { tick: 0, bytes: [176 | channel, 100, 127], priority: -2 }]), { tick: 0, bytes: [176 | channel, 7, Math.round((track.muted || song.composition!.tracks.some((item) => item.solo) && !track.solo ? 0 : track.volume ?? 1) * 127)], priority: -1 }, { tick: 0, bytes: [176 | channel, 10, Math.round(((track.pan ?? 0) + 1) * 63.5)], priority: -1 }];
     const controllerNumber: Record<string, number> = { volume: 7, pan: 10, expression: 11, modulation: 1, sustain: 64, reverb: 91 };
     timeline.bars.forEach((bar) => {
@@ -219,7 +220,7 @@ export function importMidi(buffer: ArrayBuffer): { title: string; artist: string
   if (tempos.some((change) => change.bpm < 40 || change.bpm > 240)) warnings.push("Tempos outside 40–240 BPM were adjusted to the supported composition range.");
   const initialKey = keys.sort((a, b) => a.at - b.at)[0]?.value ?? "C";
   const composition = createSongComposition(initialKey, importedTempo(tempos[0]?.bpm ?? 120), meters[0]?.value ?? "4/4");
-  composition.tracks = parts.map((part) => { const instrument: SongInstrument = part.channel === 9 ? "percussion" : part.program >= 32 && part.program <= 39 ? "bass" : part.program <= 7 ? "piano" : part.program >= 52 && part.program <= 55 ? "vocals" : "guitar"; const tuning = instrument === "bass" ? [28, 33, 38, 43] : instrument === "piano" ? [36, 48, 60, 72, 84] : instrument === "vocals" ? [48, 60, 72, 84] : instrument === "percussion" ? [36, 38, 42, 45, 46, 49, 51] : [40, 45, 50, 55, 59, 64]; return { ...composition.tracks[0], id: uid(), name: part.name, instrument, tuning, tuningLabel: instrument === "piano" ? "MIDI range · C2–C6" : instrument === "vocals" ? "MIDI range · C3–C6" : instrument === "percussion" ? "General MIDI drum map" : "Standard", soundfontProgram: part.channel === 9 ? undefined : part.program, midiChannel: part.channel }; });
+  composition.tracks = parts.map((part) => { const instrument: SongInstrument = part.channel === 9 ? "percussion" : part.program >= 32 && part.program <= 39 ? "bass" : part.program <= 7 ? "piano" : part.program === 40 || part.program === 41 ? "violin" : part.program === 42 || part.program === 43 ? "cello" : part.program === 73 ? "flute" : part.program === 71 ? "clarinet" : part.program === 56 ? "trumpet" : part.program === 65 ? "alto-sax" : part.program >= 52 && part.program <= 55 ? "vocals" : "guitar"; return { ...composition.tracks[0], id: uid(), name: part.name, instrument, tuning: [...SONG_BUILDER_TUNINGS[instrument][0].midi], tuningLabel: SONG_BUILDER_TUNINGS[instrument][0].label, soundfontProgram: part.channel === 9 ? undefined : part.program, midiChannel: part.channel }; });
   composition.sections = [];
   tempos.sort((a, b) => a.at - b.at); meters.sort((a, b) => a.at - b.at); keys.sort((a, b) => a.at - b.at);
   const maxBeat = parts.reduce((end, part) => Math.max(part.notes.reduce((last, note) => Math.max(last, note.start + note.duration), end), ...part.automation.map((point) => point.at)), 0);
@@ -256,7 +257,12 @@ export function exportMusicXml(song: LibrarySong) {
       const { numerator, denominator } = meterParts(bar.meter);
       const fretted = ["guitar", "ukulele", "bass"].includes(track.instrument);
       const keyChange = barIndex === 0 || bars[barIndex - 1]?.key !== bar.key;
-      let body = `<attributes><divisions>6720</divisions>${keyChange ? musicXmlKey(bar.key) : ""}<time><beats>${numerator}</beats><beat-type>${denominator}</beat-type></time><clef><sign>${track.instrument === "bass" ? "F" : track.instrument === "percussion" ? "percussion" : "G"}</sign><line>${track.instrument === "bass" ? 4 : 2}</line></clef>${barIndex === 0 && fretted ? `<staff-details>${track.tuning.map((midi, string) => `<staff-tuning line="${string + 1}">${pitchXml(midi, "tuning-")}</staff-tuning>`).join("")}<capo>${track.capo}</capo></staff-details>` : ""}${track.instrument === "guitar" ? "<transpose><diatonic>0</diatonic><chromatic>0</chromatic><octave-change>-1</octave-change></transpose>" : ""}</attributes><direction><direction-type><words>${escapeXml(`${bar.sectionTitle}${keyChange ? ` · ${bar.key}` : ""}`)}</words></direction-type><sound tempo="${bar.bpm}"/></direction>`;
+      const writtenKey = transposeKeyForWrittenPart(bar.key, track.instrument);
+      const bassClef = track.instrument === "bass" || track.instrument === "cello";
+      const octaveTransposing = track.instrument === "guitar" || track.instrument === "bass";
+      const transposeTag = octaveTransposing ? "<transpose><diatonic>0</diatonic><chromatic>0</chromatic><octave-change>-1</octave-change></transpose>" : writtenPitchSemitones(track.instrument) ? `<transpose><chromatic>${-writtenPitchSemitones(track.instrument)}</chromatic></transpose>` : "";
+      const additiveBeats = bar.beatGrouping.length > 1 ? bar.beatGrouping.join("+") : String(numerator);
+      let body = `<attributes><divisions>6720</divisions>${keyChange ? musicXmlKey(writtenKey) : ""}<time><beats>${additiveBeats}</beats><beat-type>${denominator}</beat-type></time><clef><sign>${bassClef ? "F" : track.instrument === "percussion" ? "percussion" : "G"}</sign><line>${bassClef ? 4 : 2}</line></clef>${barIndex === 0 && fretted ? `<staff-details>${track.tuning.map((midi, string) => `<staff-tuning line="${string + 1}">${pitchXml(midi, "tuning-")}</staff-tuning>`).join("")}<capo>${track.capo}</capo></staff-details>` : ""}${barIndex === 0 ? transposeTag : ""}</attributes><direction><direction-type><words>${escapeXml(`${bar.sectionTitle}${keyChange ? ` · ${writtenKey}` : ""}`)}</words></direction-type><sound tempo="${bar.bpm}"/></direction>`;
       for(const mark of bar.tempoChanges??[]) body += `<direction><offset sound="yes">${Math.round(mark.beat*6720)}</offset><sound tempo="${mark.bpm}"/></direction>`;
       for (const ramp of bar.tempoRamps ?? []) {
         const steps = Math.max(1, Math.ceil((ramp.endBeat - ramp.startBeat) * 4));
@@ -282,8 +288,8 @@ export function exportMusicXml(song: LibrarySong) {
         const pitches = eventMidiPitches(track, event);
         if (!pitches.length) body += rest(event.durationBeats);
         pitches.forEach((midi, i) => {
-          const written = midi + (track.instrument === "guitar" ? 12 : 0);
-          const pitch = musicXmlNotePitch(written, bar.key);
+          const written = midi + writtenPitchOffset(track.instrument);
+          const pitch = musicXmlNotePitch(written, writtenKey);
           const previousBar = bars[barIndex - 1];
           const tiedFrom = [...(previousBar?.events ?? []), ...events].some((other) => other !== cue && other.track.id === track.id && other.event.tie && Math.abs(other.at + other.duration - cue.at) < 0.01 && other.pitches.includes(midi));
           const voicingIndex = event.voicing?.findIndex((fret, string) => fret !== null && track.tuning[string] + track.capo + fret === midi) ?? -1;
@@ -330,13 +336,20 @@ export function importMusicXml(text: string) {
     const piano = /piano|keyboard/i.test(instrumentName);
     const vocals = /vocal|voice/i.test(instrumentName);
     const percussion = part.querySelector("clef > sign")?.textContent?.toLowerCase() === "percussion" || /drum|percussion/i.test(instrumentName);
+    const violin = /violin|fiddle/i.test(instrumentName);
+    const cello = /cello/i.test(instrumentName);
+    const flute = /flute|piccolo/i.test(instrumentName);
+    const clarinet = /clarinet/i.test(instrumentName);
+    const trumpet = /trumpet|cornet/i.test(instrumentName);
+    const altoSax = /alto\s*sax|alto saxophone/i.test(instrumentName);
     const tuning = [...part.querySelectorAll("measure:first-child staff-tuning")].sort((a, b) => Number(a.getAttribute("line")) - Number(b.getAttribute("line"))).map((entry) => {
       const step = entry.querySelector("tuning-step")?.textContent ?? "C";
       return (Number(entry.querySelector("tuning-octave")?.textContent) + 1) * 12 + ({ C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[step] ?? 0) + Number(entry.querySelector("tuning-alter")?.textContent ?? 0);
     });
-    const instrument: SongInstrument = percussion ? "percussion" : bass ? "bass" : ukulele ? "ukulele" : piano ? "piano" : vocals ? "vocals" : "guitar";
-    const fallback = instrument === "bass" ? [28, 33, 38, 43] : instrument === "ukulele" ? [67, 60, 64, 69] : instrument === "piano" ? [36, 48, 60, 72, 84] : instrument === "vocals" ? [48, 60, 72, 84] : instrument === "percussion" ? [36, 38, 42, 45, 46, 49, 51] : [40, 45, 50, 55, 59, 64];
-    return { ...composition.tracks[0], id: uid(), name: definition?.querySelector("part-name")?.textContent || "Imported track", instrument, tuning: instrument === "piano" || instrument === "vocals" || instrument === "percussion" ? fallback : tuning.length >= 4 && tuning.length <= 7 ? tuning : fallback, tuningLabel: tuning.length ? "Imported tuning" : instrument === "piano" ? "MIDI range · C2–C6" : instrument === "vocals" ? "MIDI range · C3–C6" : instrument === "percussion" ? "General MIDI drum map" : "Standard", capo: Number(part.querySelector("staff-details > capo")?.textContent) || 0 };
+    const instrument: SongInstrument = percussion ? "percussion" : cello ? "cello" : bass ? "bass" : violin ? "violin" : flute ? "flute" : clarinet ? "clarinet" : trumpet ? "trumpet" : altoSax ? "alto-sax" : ukulele ? "ukulele" : piano ? "piano" : vocals ? "vocals" : "guitar";
+    const fallback = SONG_BUILDER_TUNINGS[instrument][0].midi;
+    const fretted = ["guitar", "ukulele", "bass"].includes(instrument);
+    return { ...composition.tracks[0], id: uid(), name: definition?.querySelector("part-name")?.textContent || "Imported track", instrument, tuning: fretted && tuning.length >= 4 && tuning.length <= 7 ? tuning : [...fallback], tuningLabel: fretted && tuning.length ? "Imported tuning" : SONG_BUILDER_TUNINGS[instrument][0].label, capo: Number(part.querySelector("staff-details > capo")?.textContent) || 0 };
   });
   composition.tracks = tracks; composition.sections = [];
   const partMeasures = parts.map(expandedMeasures);
@@ -350,9 +363,9 @@ export function importMusicXml(text: string) {
     const first = partMeasures[0][measureIndex];
     const keyAttributes = first?.querySelector("attributes > key");
     const fifthsValue = keyAttributes?.querySelector("fifths")?.textContent;
-    if (fifthsValue !== undefined && fifthsValue !== null && Number.isFinite(Number(fifthsValue))) key = keyFromFifths(Math.max(-7, Math.min(7, Number(fifthsValue))), keyAttributes?.querySelector("mode")?.textContent === "minor");
+    if (fifthsValue !== undefined && fifthsValue !== null && Number.isFinite(Number(fifthsValue))) key = transposeKeyFromWrittenPart(keyFromFifths(Math.max(-7, Math.min(7, Number(fifthsValue))), keyAttributes?.querySelector("mode")?.textContent === "minor"), tracks[0]?.instrument ?? "guitar");
     const beats = first?.querySelector("time > beats")?.textContent; const beatType = first?.querySelector("time > beat-type")?.textContent;
-    if (beats && beatType) { meter = `${beats}/${beatType}`; if (!supportedMeter(meter)) throw new Error("This MusicXML meter is unsupported. Use 1–16 beats and a half, quarter, eighth, or sixteenth-note denominator."); }
+    if (beats && beatType) { const numerator = beats.split("+").map(Number).reduce((sum, value) => sum + value, 0); meter = `${numerator}/${beatType}`; if (!supportedMeter(meter)) throw new Error("This MusicXML meter is unsupported. Use 1–16 beats and a half, quarter, eighth, or sixteenth-note denominator."); }
     const firstChildren=first?[...first.children]:[];const firstNoteIndex=firstChildren.findIndex(child=>child.tagName==="note");
     const header=firstChildren.slice(0,firstNoteIndex<0?firstChildren.length:firstNoteIndex).find(child=>child.tagName==="direction"&&child.querySelector("sound[tempo]")&&Number(child.querySelector("offset")?.textContent??0)===0);
     const original=first?originalTiming.get(first):undefined;
@@ -421,7 +434,10 @@ export function importMusicXml(text: string) {
 
       }
       if (events.length > 128) throw new Error("This MusicXML measure has more than 128 events. Simplify the part before importing.");
-      section.measuresByTrack[track.id].push({ id: uid(), events, beats: measure?.getAttribute("implicit")==="yes"&&maxCursor>0?maxCursor:undefined, tempoChanges:tempoChanges.filter(mark=>mark.beat>=0&&mark.beat<(maxCursor||measureQuarterBeats(meter))) });
+      const groupingText = measure?.querySelector("time > beats")?.textContent;
+      const grouping = groupingText?.split("+").map(Number);
+      const beatGrouping = grouping && grouping.length > 1 && grouping.every((value) => Number.isInteger(value) && value > 0) && grouping.reduce((sum, value) => sum + value, 0) === Number(meter.split("/")[0]) ? grouping : undefined;
+      section.measuresByTrack[track.id].push({ id: uid(), events, beats: measure?.getAttribute("implicit")==="yes"&&maxCursor>0?maxCursor:undefined, beatGrouping, tempoChanges:tempoChanges.filter(mark=>mark.beat>=0&&mark.beat<(maxCursor||measureQuarterBeats(meter))) });
     });
     bpm=section.measuresByTrack[tracks[0].id].at(-1)?.tempoChanges?.at(-1)?.bpm??bpm;
   }

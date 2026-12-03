@@ -1,5 +1,6 @@
 import type { LibrarySong } from "./songLibrary";
-import { buildSongTimeline, measureQuarterBeats, meterParts, type TimelineBar } from "./songBuilder";
+import { buildSongTimeline, measureQuarterBeats, meterParts, transposeKeyForWrittenPart, writtenPitchOffset, type TimelineBar } from "./songBuilder";
+import { displayChordForLeadSheet, displayKeyForLeadSheet, type NashvilleChartMode } from "./songBuilderNashville";
 
 export type NotationView = "tab" | "staff" | "both";
 export type NotationLayout = { barsPerLine?: number; trackId?: string; diagrams?: boolean; sectionBreaks?: boolean };
@@ -106,7 +107,8 @@ function drawNotationSystem(song: LibrarySong, bars: TimelineBar[], view: Notati
     context.fillText(track.name, 62, top + 17, 220);
     context.font = "12px Arial, sans-serif";
     context.fillStyle = muted;
-    context.fillText(`${track.instrument} · ${track.tuningLabel}${track.capo ? ` · capo ${track.capo}` : ""}`, 300, top + 17, 820);
+    const transpositionLabel = track.instrument === "clarinet" || track.instrument === "trumpet" ? " · in B♭" : track.instrument === "alto-sax" ? " · in E♭" : "";
+    context.fillText(`${track.instrument} · ${track.tuningLabel}${track.capo ? ` · capo ${track.capo}` : ""}${transpositionLabel}`, 300, top + 17, 820);
 
     if (view === "tab") {
       const tabTop = top + 68;
@@ -134,7 +136,7 @@ function drawNotationSystem(song: LibrarySong, bars: TimelineBar[], view: Notati
         context.fillText(`${bar.index + 1} · ${bar.sectionTitle}${tabKeyLabel}${passLabel}`, x1 + 7, top + 42, barWidth - 14);
         context.font = "11px Arial, sans-serif";
         context.fillStyle = muted;
-        context.textAlign = "right"; context.fillText(bar.meter, x2 - 9, top + 42); context.textAlign = "left";
+        context.textAlign = "right"; context.fillText(`${bar.meter}${bar.beatGrouping.length > 1 ? ` · ${bar.beatGrouping.join("+")}` : ""}`, x2 - 9, top + 42); context.textAlign = "left";
         for (const cue of bar.events.filter((item) => item.track.id === track.id)) {
           const x = x1 + 7 + (cue.event.startBeat / bar.measureBeats) * Math.max(1, barWidth - 15);
           if (cue.event.kind === "rest") { context.fillStyle = ink; context.font = "18px serif"; context.fillText("𝄽", x, tabTop + 20); }
@@ -170,15 +172,16 @@ function drawNotationSystem(song: LibrarySong, bars: TimelineBar[], view: Notati
       for (let line = 0; line < 5; line += 1) { const y = staffTop + line * lineGap; context.beginPath(); context.moveTo(left, y); context.lineTo(right, y); context.stroke(); }
       context.fillStyle = teal;
       context.font = "38px serif";
-      context.fillText(track.instrument === "bass" ? "𝄢" : track.instrument === "percussion" ? "Perc." : "𝄞", 65, staffTop + 42);
+      const bassClef = track.instrument === "bass" || track.instrument === "cello";
+      context.fillText(bassClef ? "𝄢" : track.instrument === "percussion" ? "Perc." : "𝄞", 65, staffTop + 42);
       if (track.instrument === "guitar") {
         context.font = "700 12px Arial, sans-serif";
         context.fillText("8", 81, staffTop + 65);
       }
-      const initialKey=pageBars[0]?.key??song.composition?.key??song.key; const fifths=keyFifths(initialKey); context.font="17px serif";context.fillStyle=ink;
+      const initialKey=transposeKeyForWrittenPart(pageBars[0]?.key??song.composition?.key??song.key, track.instrument); const fifths=keyFifths(initialKey); context.font="17px serif";context.fillStyle=ink;
       const offsets=fifths>=0?[0,3,-1,2,5,1,4]:[4,1,5,2,6,3,7];
-      if (track.instrument !== "percussion") for(let i=0;i<Math.abs(fifths);i++)context.fillText(fifths>0?"♯":"♭",106+i*7,staffTop+(track.instrument==="bass"?(offsets[i]+10)%7:offsets[i])*6+3);
-      const baseMidi = track.instrument === "bass" ? 43 : 64;
+      if (track.instrument !== "percussion") for(let i=0;i<Math.abs(fifths);i++)context.fillText(fifths>0?"♯":"♭",106+i*7,staffTop+(bassClef?(offsets[i]+10)%7:offsets[i])*6+3);
+      const baseMidi = bassClef ? 43 : 64;
       const baseStep = staffStep(baseMidi);
       pageBars.forEach((bar, localIndex) => {
         const x1 = left + localIndex * barWidth;
@@ -188,22 +191,24 @@ function drawNotationSystem(song: LibrarySong, bars: TimelineBar[], view: Notati
         context.beginPath(); context.moveTo(x1, staffTop - 5); context.lineTo(x1, staffBottom + 7); context.stroke();
         context.fillStyle = teal;
         context.font = "700 11px Arial, sans-serif";
-        const keyLabel = localIndex === 0 || pageBars[localIndex - 1]?.key !== bar.key ? ` · ${bar.key}` : "";
+        const scoreKey = transposeKeyForWrittenPart(bar.key || song.composition?.key || song.key, track.instrument);
+        const previousScoreKey = localIndex > 0 ? transposeKeyForWrittenPart(pageBars[localIndex - 1]?.key ?? bar.key, track.instrument) : "";
+        const keyLabel = localIndex === 0 || previousScoreKey !== scoreKey ? ` · ${scoreKey}` : "";
         const passLabel = `${bar.repeat > 1 ? ` · repeat ${bar.repeat}` : ""}${bar.measurePass ? ` · inner ${bar.measurePass}` : ""}`;
         context.fillText(`${bar.index + 1} · ${bar.sectionTitle}${keyLabel}${passLabel}`, x1 + 7, top + 42, barWidth - 12);
-        const keyChanged = localIndex === 0 || pageBars[localIndex - 1]?.key !== bar.key;
-        if (localIndex > 0 && keyChanged) { context.fillStyle = teal; context.font = "10px Arial, sans-serif"; context.fillText(`Key ${bar.key}`, x1 + 6, staffTop - 12, Math.max(24, barWidth - 12)); }
+        const keyChanged = localIndex === 0 || previousScoreKey !== scoreKey;
+        if (localIndex > 0 && keyChanged) { context.fillStyle = teal; context.font = "10px Arial, sans-serif"; context.fillText(`Key ${scoreKey}`, x1 + 6, staffTop - 12, Math.max(24, barWidth - 12)); }
         context.fillStyle = muted;
         context.font = "11px Arial, sans-serif";
-        context.textAlign = "right"; context.fillText(bar.meter, x2 - 9, top + 42); context.textAlign = "left";
+        context.textAlign = "right"; context.fillText(`${bar.meter}${bar.beatGrouping.length > 1 ? ` · ${bar.beatGrouping.join("+")}` : ""}`, x2 - 9, top + 42); context.textAlign = "left";
         const accidentalState=new Map<string,number>();
-        const scoreKey = bar.key || song.composition?.key || song.key;
         const barFifths = keyFifths(scoreKey);
         const barOffsets=barFifths>=0?[0,3,-1,2,5,1,4]:[4,1,5,2,6,3,7];
         const keyPadding=track.instrument!="percussion"&&keyChanged?12+Math.abs(barFifths)*7:0;
-        if (track.instrument !== "percussion" && localIndex > 0 && keyChanged) for (let i = 0; i < Math.abs(barFifths); i += 1) { context.font="17px serif";context.fillStyle=ink;context.fillText(barFifths>0?"♯":"♭",x1+5+i*7,staffTop+(track.instrument==="bass"?(barOffsets[i]+10)%7:barOffsets[i])*6+3); }
+        if (track.instrument !== "percussion" && localIndex > 0 && keyChanged) for (let i = 0; i < Math.abs(barFifths); i += 1) { context.font="17px serif";context.fillStyle=ink;context.fillText(barFifths>0?"♯":"♭",x1+5+i*7,staffTop+(bassClef?(barOffsets[i]+10)%7:barOffsets[i])*6+3); }
         const partEvents=bar.events.filter(item=>item.track.id===track.id);
-        const groupSize=/^(6|9|12)\/8$/.test(bar.meter)?1.5:1;
+        const groupLengths = bar.beatGrouping.map((units) => units * 4 / meterParts(bar.meter).denominator);
+        const beatGroupAt = (beat: number) => { let end = 0; for (let index = 0; index < groupLengths.length; index += 1) { end += groupLengths[index]; if (beat < end - 0.0001) return index; } return Math.max(0, groupLengths.length - 1); };
         const beamGroups: typeof partEvents[] = [];
         let beamRun: typeof partEvents = [];
         let beamGroup = -1;
@@ -212,7 +217,7 @@ function drawNotationSystem(song: LibrarySong, bars: TimelineBar[], view: Notati
         for (const cue of partEvents.slice().sort((a, b) => a.event.startBeat - b.event.startBeat)) {
           const { startBeat, durationBeats } = cue.event;
           if (cue.event.kind === "rest" || cue.event.grace || durationBeats >= 1) { finishBeamRun(); continue; }
-          const nextGroup = Math.floor((startBeat + 0.0001) / groupSize);
+          const nextGroup = beatGroupAt(startBeat);
           if (beamRun.length && (nextGroup !== beamGroup || Math.abs(startBeat - beamRunEnd) > 0.01)) finishBeamRun();
           if (!beamRun.length) beamGroup = nextGroup;
           beamRun.push(cue);
@@ -236,7 +241,7 @@ function drawNotationSystem(song: LibrarySong, bars: TimelineBar[], view: Notati
           }
           if(cue.event.dynamic){context.font="italic 12px serif";context.fillText(cue.event.dynamic,x,staffBottom+37);}
           if(cue.event.articulation){context.font="14px serif";context.fillText(cue.event.articulation==="staccato"?"•":cue.event.articulation==="tenuto"?"—":"^",x,staffTop-12);}
-          const writtenPitches = cue.pitches.map((midi) => midi + (track.instrument === "guitar" ? 12 : 0));
+          const writtenPitches = cue.pitches.map((midi) => midi + writtenPitchOffset(track.instrument));
           const noteYs = writtenPitches.map((midi) => track.instrument === "percussion" ? percussionStaffY(midi, staffTop, staffBottom, lineGap) : staffBottom - (staffStep(midi, scoreKey) - baseStep) * (lineGap / 2));
           writtenPitches.forEach((midi, pitchIndex) => {
             const y = noteYs[pitchIndex];
@@ -292,7 +297,7 @@ function drawNotationSystem(song: LibrarySong, bars: TimelineBar[], view: Notati
           });
         }
         for(const group of beamGroups){
-          const points=group.map(cue=>({cue,x:x1+15+keyPadding+(cue.event.startBeat/bar.measureBeats)*Math.max(1,barWidth-30-keyPadding),y:staffBottom-(staffStep((cue.pitches[0]??64)+(track.instrument==="guitar"?12:0),scoreKey)-baseStep)*lineGap/2}));
+          const points=group.map(cue=>({cue,x:x1+15+keyPadding+(cue.event.startBeat/bar.measureBeats)*Math.max(1,barWidth-30-keyPadding),y:staffBottom-(staffStep((cue.pitches[0]??64)+writtenPitchOffset(track.instrument),scoreKey)-baseStep)*lineGap/2}));
           const up=Math.min(...points.map(point=>point.y))-25>top+48;const beamY=up?Math.min(...points.map(point=>point.y))-25:Math.max(...points.map(point=>point.y))+25;
           context.strokeStyle=ink;context.lineWidth=4;context.beginPath();context.moveTo(points[0].x+(up?6:-6),beamY);context.lineTo(points.at(-1)!.x+(up?6:-6),beamY);context.stroke();
           for(const point of points){context.lineWidth=1.4;context.beginPath();context.moveTo(point.x+(up?6:-6),point.y);context.lineTo(point.x+(up?6:-6),beamY);context.stroke();}
@@ -434,9 +439,11 @@ export function renderNotationPages(song: LibrarySong, view: NotationView, secti
   return notationPageGroups(song, bars, view, layout).map((_, index) => drawNotationPage(song, bars, view, index, cursor, layout));
 }
 
-export function renderLeadSheetPages(song: LibrarySong, sectionId?: string) {
+export function renderLeadSheetPages(song: LibrarySong, sectionId?: string, chartMode: NashvilleChartMode = "chords", chordTrackId?: string) {
   const sections = (song.composition?.sections ?? []).filter((section) => !sectionId || section.id === sectionId);
   if (!sections.length) throw new Error("There is no composition section to export.");
+  const hasChordEvents = (track: NonNullable<LibrarySong["composition"]>["tracks"][number]) => track.instrument !== "percussion" && sections.some((section) => (section.measuresByTrack[track.id] ?? []).some((measure) => measure.events.some((event) => event.kind === "chord")));
+  const chosenTrack = song.composition?.tracks.find((track) => track.id === chordTrackId && hasChordEvents(track)) ?? song.composition?.tracks.find(hasChordEvents);
   const pages: HTMLCanvasElement[] = [];
   const makePage = () => {
     const canvas = document.createElement("canvas");
@@ -446,7 +453,9 @@ export function renderLeadSheetPages(song: LibrarySong, sectionId?: string) {
     clearPage(context);
     context.fillStyle = ink; context.font = "700 30px Georgia, serif"; context.fillText(song.title || "Untitled song", 62, 58, 820);
     context.fillStyle = muted; context.font = "16px Arial, sans-serif";
-    context.fillText(`${song.artist || "Original composition"} · ${song.composition?.key ?? song.key} · ${song.composition?.bpm ?? song.bpm} BPM · ${song.composition?.timeSignature ?? song.timeSignature}`, 64, 86, 1070);
+    const displayedKey = displayKeyForLeadSheet(song.composition?.key ?? song.key, chosenTrack, chartMode);
+    const chartLabel = chartMode === "chords" ? "Chord symbols" : chartMode === "capo-numbers" ? `Nashville · capo ${chosenTrack?.capo ?? 0}` : "Nashville numbers";
+    context.fillText(`${song.artist || "Original composition"} · ${displayedKey}${chartMode === "capo-numbers" ? ` (sounding ${song.composition?.key ?? song.key})` : ""} · ${song.composition?.bpm ?? song.bpm} BPM · ${song.composition?.timeSignature ?? song.timeSignature} · ${chartLabel}`, 64, 86, 1070);
     context.strokeStyle = "#d8d1c5"; context.beginPath(); context.moveTo(62, 108); context.lineTo(1138, 108); context.stroke();
     pages.push(canvas);
     return { canvas, context, y: 140 };
@@ -465,15 +474,16 @@ export function renderLeadSheetPages(song: LibrarySong, sectionId?: string) {
   let page = makePage();
   for (const section of sections) {
     if (page.y > 710) page = makePage();
-    page.context.fillStyle = teal; page.context.font = "700 20px Georgia, serif"; page.context.fillText(`${section.title}${section.key ? ` · Key ${section.key}` : ""}`, 64, page.y); page.y += 28;
+    page.context.fillStyle = teal; page.context.font = "700 20px Georgia, serif"; page.context.fillText(`${section.title}${section.key ? ` · Key ${displayKeyForLeadSheet(section.key, chosenTrack, chartMode)}` : ""}`, 64, page.y); page.y += 28;
     const measureTotal = Math.max(1, ...song.composition!.tracks.map((track) => section.measuresByTrack[track.id]?.length ?? 0));
-    const chordTrack = song.composition!.tracks.find((track) => (section.measuresByTrack[track.id] ?? []).some((bar) => bar.events.some((event) => event.kind === "chord")));
+    const chordTrack = chosenTrack && (section.measuresByTrack[chosenTrack.id] ?? []).some((bar) => bar.events.some((event) => event.kind === "chord")) ? chosenTrack : song.composition!.tracks.find((track) => (section.measuresByTrack[track.id] ?? []).some((bar) => bar.events.some((event) => event.kind === "chord")));
     if (chordTrack) {
       page.context.font = "700 15px Arial, sans-serif"; page.context.fillStyle = ink;
+      const chartKey = displayKeyForLeadSheet(section.key ?? song.composition!.key, chordTrack, chartMode);
       for (let start = 0; start < measureTotal; start += 4) {
         if (page.y > 770) page = makePage();
         const entries = Array.from({ length: Math.min(4, measureTotal - start) }, (_, index) => {
-          const chords = (section.measuresByTrack[chordTrack.id]?.[start + index]?.events ?? []).filter((event) => event.kind === "chord").map((event) => event.chord).filter(Boolean).join(" / ");
+          const chords = (section.measuresByTrack[chordTrack.id]?.[start + index]?.events ?? []).filter((event) => event.kind === "chord").map((event) => event.chord ? displayChordForLeadSheet(event.chord, chartKey, chartMode, chordTrack) : "").filter(Boolean).join(" / ");
           return `${start + index + 1}. ${chords || "—"}`;
         });
         entries.forEach((entry, index) => page.context.fillText(entry, 68 + index * 265, page.y, 245));

@@ -210,7 +210,7 @@ export function createSongBuilderAudio(provided?: OfflineAudioContext): Omit<Son
       const start = Math.max(context.currentTime, when);
       const end = start + Math.max(0.09, Math.min(64, technique === "palm-mute" ? duration * 0.35 : expression?.articulation === "staccato" ? duration * 0.5 : duration));
       const sampleMidi = sampleFor(midi);
-      const synthesized = ["synth", "electric", "organ", "bell", "round-bass", "upright-bass", "soft-piano", "nylon", "overdrive", "chorus", "marimba", "synth-bass"].includes(track?.sound ?? "");
+      const synthesized = ["synth", "electric", "organ", "bell", "round-bass", "upright-bass", "soft-piano", "nylon", "overdrive", "chorus", "marimba", "synth-bass"].includes(track?.sound ?? "") || ["violin", "cello", "flute", "clarinet", "trumpet", "alto-sax"].includes(instrument);
       const modeledBass = instrument === "bass" && !["synth-bass", "electric", "overdrive", "organ", "bell", "marimba"].includes(track?.sound ?? "");
       const modeledUkulele = instrument === "ukulele" && !["electric", "synth", "organ", "bell", "overdrive", "chorus", "marimba"].includes(track?.sound ?? "");
       const soundFontSample = getSoundFontSample(midi, instrument, track, Math.round((expression?.velocity ?? 0.75) * 127));
